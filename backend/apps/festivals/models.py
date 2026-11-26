@@ -1,0 +1,168 @@
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+
+
+BS_MONTHS = {
+    1: ('Baisakh', 'बैशाख'),
+    2: ('Jestha', 'जेठ'),
+    3: ('Ashadh', 'असार'),
+    4: ('Shrawan', 'श्रावण'),
+    5: ('Bhadra', 'भाद्र'),
+    6: ('Ashwin', 'असोज'),
+    7: ('Kartik', 'कार्तिक'),
+    8: ('Mangsir', 'मंसिर'),
+    9: ('Poush', 'पुष'),
+    10: ('Magh', 'माघ'),
+    11: ('Falgun', 'फाल्गुन'),
+    12: ('Chaitra', 'चैत'),
+}
+
+_NEPALI_DIGITS = str.maketrans('0123456789', '०१२३४५६७८९')
+
+
+def to_nepali_digits(value):
+    """Convert ASCII digits in a number or string to Devanagari numerals."""
+    return str(value).translate(_NEPALI_DIGITS)
+
+
+class Festival(models.Model):
+    """
+    A Nepali festival / चाडपर्व.
+    Stores bilingual info, AD and structured BS dates, and significance.
+    """
+
+    name_en = models.CharField(max_length=200)
+    name_ne = models.CharField(max_length=200)  # Nepali name, e.g. 'दशैँ'
+    slug = models.SlugField(unique=True)
+
+    description_en = models.TextField(blank=True)
+    description_ne = models.TextField(blank=True)
+
+    significance_en = models.TextField(blank=True)
+    significance_ne = models.TextField(blank=True)
+
+    # Gregorian (AD) date fields
+    date_start = models.DateField()
+    date_end = models.DateField(blank=True, null=True)  # Multi-day festivals
+
+    # Structured Bikram Sambat (BS) date fields (entered from official calendar)
+    bs_year = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(2000), MaxValueValidator(2100)]
+    )
+    bs_month = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(12)]
+    )
+    bs_day = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(32)]
+    )
+    bs_end_year = models.PositiveSmallIntegerField(
+        blank=True,
+        null=True,
+        validators=[MinValueValidator(2000), MaxValueValidator(2100)],
+    )
+    bs_end_month = models.PositiveSmallIntegerField(
+        blank=True,
+        null=True,
+        validators=[MinValueValidator(1), MaxValueValidator(12)],
+    )
+    bs_end_day = models.PositiveSmallIntegerField(
+        blank=True,
+        null=True,
+        validators=[MinValueValidator(1), MaxValueValidator(32)],
+    )
+
+    image = models.ImageField(upload_to='festivals/', blank=True, null=True)
+    banner = models.ImageField(upload_to='festivals/banners/', blank=True, null=True)
+
+    is_national_holiday = models.BooleanField(default=False)
+    is_featured = models.BooleanField(default=False)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['date_start']
+
+    def clean(self):
+        super().clean()
+        if self.date_end and self.date_start and self.date_end < self.date_start:
+            raise ValidationError({'date_end': 'End date must be on or after start date.'})
+
+        bs_end_parts = [self.bs_end_year, self.bs_end_month, self.bs_end_day]
+        if any(p is not None for p in bs_end_parts) and not all(p is not None for p in bs_end_parts):
+            raise ValidationError(
+                'bs_end_year, bs_end_month, and bs_end_day must all be provided together.'
+            )
+
+    def format_ad_date(self):
+        if self.date_end:
+            return f'{self.date_start.isoformat()} – {self.date_end.isoformat()}'
+        return self.date_start.isoformat()
+
+    def format_bs_date(self):
+        month_en, month_ne = BS_MONTHS[self.bs_month]
+        start_en = f'{self.bs_year} {month_en} {self.bs_day}'
+        start_ne = f'{to_nepali_digits(self.bs_year)} {month_ne} {to_nepali_digits(self.bs_day)}'
+
+        if self.bs_end_year and self.bs_end_month and self.bs_end_day:
+            end_month_en, end_month_ne = BS_MONTHS[self.bs_end_month]
+            end_en = f'{self.bs_end_year} {end_month_en} {self.bs_end_day}'
+            end_ne = (
+                f'{to_nepali_digits(self.bs_end_year)} {end_month_ne} '
+                f'{to_nepali_digits(self.bs_end_day)}'
+            )
+            return {'en': f'{start_en} – {end_en}', 'ne': f'{start_ne} – {end_ne}'}
+
+        return {'en': start_en, 'ne': start_ne}
+
+    def __str__(self):
+        return f'{self.name_en} / {self.name_ne}'
+
+
+class RitualStep(models.Model):
+    """
+    A step in the puja / ritual process for a festival.
+    """
+
+    festival = models.ForeignKey(
+        Festival, on_delete=models.CASCADE, related_name='ritual_steps'
+    )
+    order = models.PositiveIntegerField()
+    title_en = models.CharField(max_length=200)
+    title_ne = models.CharField(max_length=200)
+    description_en = models.TextField(blank=True)
+    description_ne = models.TextField(blank=True)
+    image = models.ImageField(upload_to='rituals/', blank=True, null=True)
+
+    class Meta:
+        ordering = ['festival', 'order']
+        unique_together = ['festival', 'order']
+
+    def __str__(self):
+        return f'{self.festival.name_en} — Step {self.order}: {self.title_en}'
+
+
+class PujaItem(models.Model):
+    """
+    An item needed for a festival's puja checklist.
+    """
+
+    festival = models.ForeignKey(
+        Festival, on_delete=models.CASCADE, related_name='puja_items'
+    )
+    name_en = models.CharField(max_length=200)
+    name_ne = models.CharField(max_length=200)
+    quantity = models.CharField(max_length=50)  # e.g., "1 bundle", "5 pieces"
+    is_essential = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['-is_essential', 'name_en']
+
+    def clean(self):
+        super().clean()
+        if not self.quantity or not self.quantity.strip():
+            raise ValidationError({'quantity': 'Quantity cannot be empty.'})
+
+    def __str__(self):
+        return f'{self.name_en} for {self.festival.name_en}'

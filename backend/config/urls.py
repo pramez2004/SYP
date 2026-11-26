@@ -12,9 +12,15 @@ from drf_spectacular.views import (
     SpectacularRedocView,
 )
 from apps.authentication.views import LoginView
+from apps.festivals.views import RitualStepViewSet, PujaItemViewSet
+from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import (
     TokenRefreshView,
 )
+
+festivals_extra_router = DefaultRouter()
+festivals_extra_router.register('festival-rituals', RitualStepViewSet, basename='festival-ritual')
+festivals_extra_router.register('festival-items', PujaItemViewSet, basename='festival-item')
 
 urlpatterns = [
     # Admin
@@ -26,6 +32,8 @@ urlpatterns = [
 
     # App API endpoints
     path('api/auth/', include('apps.authentication.urls')),
+    path('api/festivals/', include('apps.festivals.urls')),
+    path('api/', include(festivals_extra_router.urls)),
 
     # API Documentation
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
