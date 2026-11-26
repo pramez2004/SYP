@@ -21,6 +21,7 @@ drf-spectacular (Swagger docs), Docker Compose (database).
 backend/
   config/                  settings, urls, test settings
   apps/authentication/     User model, serializers, views, permissions, tests
+  apps/festivals/          Festival, RitualStep, PujaItem models, views, seed_data, tests
 docker-compose.yml         PostgreSQL for development
 ```
 
@@ -33,6 +34,7 @@ pip install -r requirements.txt
 cp .env.example .env                      # edit values if needed
 python manage.py migrate
 python manage.py createsuperuser          # creates an ADMIN (role is set automatically)
+python manage.py seed_data                # idempotent: seeds 8 Nepali festivals + Dashain rituals/items
 python manage.py runserver
 ```
 API docs (Swagger): http://localhost:8000/api/docs/
@@ -75,6 +77,21 @@ python manage.py test --settings=config.settings_test
 | GET | `/api/auth/demo/customer-area/` | Demo: proves role check | Customer |
 | GET | `/api/auth/demo/seller-area/` | Demo: proves role check | Seller |
 | GET | `/api/auth/demo/admin-area/` | Demo: proves role check | Admin |
+| GET | `/api/festivals/` | List festivals (filter: `?is_national_holiday=`, `?is_featured=`, `?search=`) | Public |
+| POST | `/api/festivals/` | Create festival | Admin |
+| GET | `/api/festivals/{slug}/` | Festival detail with AD/BS dates, rituals & puja items | Public |
+| PUT/PATCH/DELETE | `/api/festivals/{slug}/` | Update / delete festival | Admin |
+| GET | `/api/festivals/{slug}/rituals/` | Ordered ritual steps for a festival | Public |
+| GET | `/api/festivals/{slug}/checklist/` | Puja checklist split into `essential` & `optional` | Public |
+| GET | `/api/festivals/upcoming/` | Upcoming festivals (`date_start >= today`, limit 10) | Public |
+| GET | `/api/festivals/today/` | Festival(s) happening today | Public |
+| GET | `/api/festivals/calendar/` | Calendar view (`?year=YYYY&month=M`; 400 on invalid) | Public |
+| GET | `/api/festival-rituals/` | List ritual steps (`?festival=slug_or_id`) | Public |
+| POST/PUT/PATCH/DELETE | `/api/festival-rituals/{id}/` | Create / update / delete ritual step | Admin |
+| GET | `/api/festival-items/` | List puja checklist items (`?festival=slug_or_id`) | Public |
+| POST/PUT/PATCH/DELETE | `/api/festival-items/{id}/` | Create / update / delete puja item | Admin |
+
+Note on language toggle: festival endpoints return both English (`_en`) and Nepali (`_ne`) fields (plus `date_bs.en` / `date_bs.ne`) in every response so the client handles language switching without a backend `?lang=` query parameter.
 
 The three `demo` endpoints only exist to show role-based access working
 (wrong role gets `403 Forbidden`). They are removed once real features use the roles.
