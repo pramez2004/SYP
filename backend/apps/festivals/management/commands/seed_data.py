@@ -26,6 +26,9 @@ FESTIVAL_SEED_DATES = {
         'bs_year': 2083,
         'bs_month': 6,
         'bs_day': 25,
+        'bs_end_year': 2083,
+        'bs_end_month': 7,
+        'bs_end_day': 8,
     },
     # Tihar 2026: 7-11 Nov (single source, confirm).
     'tihar': {
