@@ -1,16 +1,11 @@
-# Chaad Baad (चाडबाड) - Authentication & Authorization
+# Chaad Baad (चाडबाड) - Backend API (Authentication & Festivals)
 
-Second Year Project (SYP), initial phase. This branch contains **only** the
-authentication and authorization module of the Chaad Baad platform:
+Second Year Project (SYP), Sprint 2. This branch contains the **authentication and authorization** module (Sprint 1) and the **festival calendar, ritual guide, and puja checklist** module (Sprint 2):
 
-- User registration
-- Login / logout
-- Password management (change, reset)
-- User roles (customer, seller, admin)
-- Role-based access / permissions
+- User registration, login/logout, password management, and role-based access (`customer`, `seller`, `admin`)
+- Nepali festival calendar with structured BS/AD dates, ritual steps, puja checklists, and admin CRUD
 
-The rest of the system (festivals, marketplace, orders, mobile app) is built in
-later sprints and is kept on the `full-system` branch.
+Marketplace, orders, and the mobile app are built in later sprints/phases and are still on the `full-system` branch.
 
 ## Tech stack
 Django 5, Django REST Framework, SimpleJWT (JSON Web Tokens), PostgreSQL,
