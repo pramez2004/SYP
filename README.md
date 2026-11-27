@@ -20,18 +20,28 @@ backend/
 docker-compose.yml         PostgreSQL for development
 ```
 
-## Setup
+## Run the app
+
+### 1. Backend
 ```bash
 docker compose up -d                      # PostgreSQL
 cd backend
-python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env                      # edit values if needed
+source venv/bin/activate
 python manage.py migrate
-python manage.py createsuperuser          # creates an ADMIN (role is set automatically)
 python manage.py seed_data                # idempotent: seeds 8 Nepali festivals + Dashain rituals/items
-python manage.py runserver
+python manage.py createsuperuser          # creates an ADMIN (role is set automatically)
+python manage.py runserver 0.0.0.0:8000   # listen on LAN so a phone on WiFi can connect
 ```
+If testing from a physical phone on WiFi, add your Mac's LAN IP (or `*`) to `ALLOWED_HOSTS` in `backend/.env` (for example `ALLOWED_HOSTS=localhost,127.0.0.1,192.168.1.100`).
+
+### 2. Mobile (Expo)
+```bash
+cd mobile
+npm install
+cp .env.example .env                      # set EXPO_PUBLIC_API_URL (localhost, 10.0.2.2, or Mac LAN IP)
+npx expo start                            # open with Expo Go on phone, iOS simulator, or Android emulator
+```
+
 API docs (Swagger): http://localhost:8000/api/docs/
 
 Run the tests (uses in-memory SQLite, no PostgreSQL needed):

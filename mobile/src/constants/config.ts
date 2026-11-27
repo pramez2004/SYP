@@ -1,0 +1,39 @@
+/**
+ * API Configuration for Chaad Baad (चाडबाड)
+ *
+ * Set EXPO_PUBLIC_API_URL in mobile/.env:
+ * - iOS Simulator: http://localhost:8000
+ * - Android Emulator: http://10.0.2.2:8000
+ * - Real Phone (Expo Go on same WiFi): http://<my-Mac-LAN-IP>:8000
+ */
+export const API_BASE_URL = (
+  process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8000'
+).replace(/\/+$/, '');
+
+export const API_ENDPOINTS = {
+  // Auth (Sprint 1)
+  TOKEN: '/api/token/',
+  TOKEN_REFRESH: '/api/token/refresh/',
+  REGISTER: '/api/auth/register/',
+  PROFILE: '/api/auth/profile/',
+  LOGOUT: '/api/auth/logout/',
+  CHANGE_PASSWORD: '/api/auth/change-password/',
+  PASSWORD_RESET: '/api/auth/password-reset/',
+  PASSWORD_RESET_CONFIRM: '/api/auth/password-reset/confirm/',
+
+  // Festivals (Sprint 2)
+  FESTIVALS: '/api/festivals/',
+  FESTIVALS_UPCOMING: '/api/festivals/upcoming/',
+  FESTIVALS_TODAY: '/api/festivals/today/',
+  FESTIVALS_CALENDAR: '/api/festivals/calendar/',
+  festivalDetail: (slug: string) => `/api/festivals/${slug}/`,
+  festivalRituals: (slug: string) => `/api/festivals/${slug}/rituals/`,
+  festivalChecklist: (slug: string) => `/api/festivals/${slug}/checklist/`,
+};
+
+export const APP_CONFIG = {
+  APP_NAME: 'Chaad Baad',
+  APP_NAME_NE: 'चाडबाड',
+  DEFAULT_LANGUAGE: 'ne' as const,
+  SUPPORTED_CITIES: ['Damak', 'Birtamod', 'Itahari'],
+};
