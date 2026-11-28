@@ -1,9 +1,12 @@
-import React, { createContext, useContext, useState, ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { en } from '../i18n/en';
 import { ne } from '../i18n/ne';
 
-type Language = 'en' | 'ne';
-type Translations = typeof en;
+export type Language = 'en' | 'ne';
+export type Translations = typeof en;
+
+const LANGUAGE_STORAGE_KEY = 'app_language';
 
 interface LanguageContextType {
   language: Language;
@@ -17,10 +20,33 @@ const translations = { en, ne };
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [language, setLanguage] = useState<Language>('ne');
+  const [language, setLanguageState] = useState<Language>('ne');
+
+  useEffect(() => {
+    let mounted = true;
+    AsyncStorage.getItem(LANGUAGE_STORAGE_KEY)
+      .then((stored) => {
+        if (mounted && (stored === 'en' || stored === 'ne')) {
+          setLanguageState(stored);
+        }
+      })
+      .catch(() => {
+        // Ignore storage read failure and keep default
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const setLanguage = (lang: Language) => {
+    setLanguageState(lang);
+    AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, lang).catch(() => {
+      // Ignore storage write failure
+    });
+  };
 
   const toggleLanguage = () => {
-    setLanguage((prev) => (prev === 'en' ? 'ne' : 'en'));
+    setLanguage(language === 'en' ? 'ne' : 'en');
   };
 
   return (

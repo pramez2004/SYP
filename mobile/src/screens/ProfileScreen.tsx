@@ -1,23 +1,23 @@
 import React, { useState } from 'react';
 import {
-  View,
-  Text,
+  ActivityIndicator,
+  Alert,
   ScrollView,
   StyleSheet,
-  TouchableOpacity,
+  Text,
   TextInput,
-  Alert,
-  ActivityIndicator,
+  TouchableOpacity,
+  View,
 } from 'react-native';
-import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constants/theme';
-import { useLanguage } from '../context/LanguageContext';
+import { BORDER_RADIUS, COLORS, FONT_SIZES, SHADOWS, SPACING } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+import { extractReadableError } from '../utils/errorMessages';
 
-export default function ProfileScreen({ navigation }: any) {
+export default function ProfileScreen() {
   const { t, language, setLanguage } = useLanguage();
   const { user, logout, changePassword } = useAuth();
 
-  // Change password state
   const [showPasswordForm, setShowPasswordForm] = useState(false);
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -27,10 +27,17 @@ export default function ProfileScreen({ navigation }: any) {
   const [passError, setPassError] = useState('');
 
   const isSeller = user?.role === 'seller';
+  const isAdmin = user?.role === 'admin';
+
+  const getRoleLabel = () => {
+    if (isAdmin) return `🛡️ ${t.auth.admin}`;
+    if (isSeller) return `🏪 ${t.auth.seller}`;
+    return `👤 ${t.auth.customer}`;
+  };
 
   const handleChangePassword = async () => {
     if (!oldPassword || !newPassword || !newPassword2) {
-      setPassError('Please fill in all password fields.');
+      setPassError(t.common.required);
       return;
     }
     if (newPassword !== newPassword2) {
@@ -49,13 +56,10 @@ export default function ProfileScreen({ navigation }: any) {
       setNewPassword2('');
       setShowPasswordForm(false);
       Alert.alert(t.common.success, t.auth.changePasswordSuccess);
-    } catch (error: any) {
-      const detail =
-        error.response?.data?.old_password?.[0] ||
-        error.response?.data?.new_password?.[0] ||
-        error.response?.data?.detail ||
-        t.auth.changePasswordFailed;
-      setPassError(detail);
+    } catch (error) {
+      setPassError(
+        extractReadableError(error, t.auth.changePasswordFailed, t.common.networkError),
+      );
     } finally {
       setChangingPass(false);
     }
@@ -89,9 +93,9 @@ export default function ProfileScreen({ navigation }: any) {
         <Text style={styles.userEmail}>{user?.email}</Text>
 
         <View style={styles.badgeRow}>
-          <View style={[styles.roleChip, isSeller ? styles.sellerChip : styles.customerChip]}>
-            <Text style={[styles.roleChipText, isSeller ? styles.sellerChipText : styles.customerChipText]}>
-              {isSeller ? `🏪 ${t.auth.seller}` : `👤 ${t.auth.customer}`}
+          <View style={[styles.roleChip, isSeller || isAdmin ? styles.sellerChip : styles.customerChip]}>
+            <Text style={[styles.roleChipText, isSeller || isAdmin ? styles.sellerChipText : styles.customerChipText]}>
+              {getRoleLabel()}
             </Text>
           </View>
           {user?.city ? (
@@ -111,7 +115,7 @@ export default function ProfileScreen({ navigation }: any) {
             onPress={() => setLanguage('ne')}
           >
             <Text style={[styles.langBtnText, language === 'ne' && styles.langBtnTextActive]}>
-              नेपाली
+              {t.profile.nepali}
             </Text>
           </TouchableOpacity>
 
@@ -120,7 +124,7 @@ export default function ProfileScreen({ navigation }: any) {
             onPress={() => setLanguage('en')}
           >
             <Text style={[styles.langBtnText, language === 'en' && styles.langBtnTextActive]}>
-              English
+              {t.profile.english}
             </Text>
           </TouchableOpacity>
         </View>
@@ -201,6 +205,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: SPACING.md,
+    paddingTop: 60,
     paddingBottom: SPACING.xxl,
   },
   userCard: {
@@ -295,19 +300,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-  },
-  menuItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: SPACING.md,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.divider,
-  },
-  menuItemText: {
-    fontSize: FONT_SIZES.bodyLarge,
-    fontWeight: '500',
-    color: COLORS.textPrimary,
   },
   menuArrow: {
     fontSize: 20,

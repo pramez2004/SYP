@@ -15,6 +15,7 @@ import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constant
 import { useLanguage } from '../context/LanguageContext';
 import apiClient from '../services/apiClient';
 import { API_ENDPOINTS } from '../constants/config';
+import { extractReadableError } from '../utils/errorMessages';
 
 export default function ForgotPasswordScreen({ navigation }: any) {
   const { t, language, toggleLanguage } = useLanguage();
@@ -44,9 +45,10 @@ export default function ForgotPasswordScreen({ navigation }: any) {
       });
       setMessage(t.auth.resetLinkSent);
       setStep('confirm');
-    } catch (error: any) {
-      const err = error.response?.data?.email?.[0] || error.response?.data?.detail || t.common.error;
-      setErrorMessage(err);
+    } catch (error) {
+      setErrorMessage(
+        extractReadableError(error, t.common.error, t.common.networkError),
+      );
     } finally {
       setLoading(false);
     }
@@ -80,16 +82,10 @@ export default function ForgotPasswordScreen({ navigation }: any) {
           onPress: () => navigation.navigate('Login'),
         },
       ]);
-    } catch (error: any) {
-      const data = error.response?.data;
-      const err =
-        data?.detail ||
-        data?.new_password?.[0] ||
-        data?.new_password2?.[0] ||
-        data?.token?.[0] ||
-        data?.uid?.[0] ||
-        t.auth.resetPasswordFailed;
-      setErrorMessage(err);
+    } catch (error) {
+      setErrorMessage(
+        extractReadableError(error, t.auth.resetPasswordFailed, t.common.networkError),
+      );
     } finally {
       setLoading(false);
     }
@@ -105,7 +101,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
         <View style={styles.topBar}>
           <TouchableOpacity style={styles.langBadge} onPress={toggleLanguage}>
             <Text style={styles.langBadgeText}>
-              🌐 {language === 'en' ? 'नेपाली' : 'English'}
+              🌐 {language === 'en' ? t.profile.nepali : t.profile.english}
             </Text>
           </TouchableOpacity>
         </View>
@@ -113,9 +109,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
         {/* Header */}
         <View style={styles.header}>
           <Text style={styles.logoEmoji}>🔐</Text>
-          <Text style={styles.appTitle}>
-            {language === 'ne' ? 'चाडबाड' : 'Chaad Baad'}
-          </Text>
+          <Text style={styles.appTitle}>{t.app.name}</Text>
           <Text style={styles.subtitle}>{t.auth.resetPassword}</Text>
         </View>
 

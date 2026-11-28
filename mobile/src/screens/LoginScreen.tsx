@@ -14,6 +14,7 @@ import {
 import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
+import { extractReadableError } from '../utils/errorMessages';
 
 export default function LoginScreen({ navigation }: any) {
   const { t, language, toggleLanguage } = useLanguage();
@@ -26,7 +27,7 @@ export default function LoginScreen({ navigation }: any) {
 
   const handleLogin = async () => {
     if (!username.trim() || !password.trim()) {
-      setErrorMessage(t.auth.loginFailed);
+      setErrorMessage(t.common.required);
       return;
     }
 
@@ -34,9 +35,10 @@ export default function LoginScreen({ navigation }: any) {
     setErrorMessage('');
     try {
       await login(username.trim(), password);
-    } catch (error: any) {
-      const msg = error.response?.data?.detail || t.auth.loginFailed;
-      setErrorMessage(msg);
+    } catch (error) {
+      setErrorMessage(
+        extractReadableError(error, t.auth.loginFailed, t.common.networkError),
+      );
     } finally {
       setLoading(false);
     }
@@ -52,7 +54,7 @@ export default function LoginScreen({ navigation }: any) {
         <View style={styles.topBar}>
           <TouchableOpacity style={styles.langBadge} onPress={toggleLanguage}>
             <Text style={styles.langBadgeText}>
-              {language === 'ne' ? 'English' : 'नेपाली'}
+              {language === 'ne' ? t.profile.english : t.profile.nepali}
             </Text>
           </TouchableOpacity>
         </View>

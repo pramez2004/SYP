@@ -1,62 +1,69 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  View,
-  Text,
-  ScrollView,
-  StyleSheet,
-  TouchableOpacity,
   ActivityIndicator,
-  Image,
-  Dimensions,
+  FlatList,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
-import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constants/theme';
+import { BORDER_RADIUS, COLORS, FONT_SIZES, SHADOWS, SPACING } from '../constants/theme';
+import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { getTodayFestivals, getUpcomingFestivals } from '../services/festivalService';
 import { FestivalSummary } from '../types/api';
-
-const { width } = Dimensions.get('window');
+import { formatDaysUntilLabel } from '../utils/dateUtils';
+import { extractReadableError } from '../utils/errorMessages';
 
 export default function HomeScreen({ navigation }: any) {
+  const { user } = useAuth();
   const { t, language, toggleLanguage } = useLanguage();
   const [upcomingFestivals, setUpcomingFestivals] = useState<FestivalSummary[]>([]);
   const [todayFestival, setTodayFestival] = useState<FestivalSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
 
-  useEffect(() => {
-    loadData();
-  }, []);
-
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
+    setErrorMessage('');
     try {
       const [upcomingRes, todayRes] = await Promise.all([
-        getUpcomingFestivals().catch(() => []),
-        getTodayFestivals().catch(() => []),
+        getUpcomingFestivals(),
+        getTodayFestivals(),
       ]);
       setUpcomingFestivals(upcomingRes);
       setTodayFestival(todayRes.length > 0 ? todayRes[0] : null);
-    } catch (e) {
-      // Silently handle - might be offline
+    } catch (error) {
+      setErrorMessage(
+        extractReadableError(error, t.common.loadFailed, t.common.networkError),
+      );
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
+  }, [t.common.loadFailed, t.common.networkError]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    loadData();
   };
 
   const getFestivalName = (f: FestivalSummary) => (language === 'ne' ? f.name_ne : f.name_en);
   const getBsDate = (f: FestivalSummary) => (language === 'ne' ? f.date_bs.ne : f.date_bs.en);
+  const displayName = user?.first_name?.trim() || user?.username || '';
 
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString(language === 'ne' ? 'ne-NP' : 'en-US', {
-      month: 'long',
-      day: 'numeric',
-    });
-  };
-
-  return (
-    <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
-      {/* Header */}
+  const renderHeader = () => (
+    <View>
       <View style={styles.header}>
-        <View>
+        <View style={styles.headerTextWrap}>
+          <Text style={styles.greeting}>
+            {t.festivals.greeting}{displayName ? `, ${displayName}` : ''}
+          </Text>
           <Text style={styles.appName}>{t.app.name}</Text>
           <Text style={styles.tagline}>{t.app.tagline}</Text>
         </View>
@@ -65,8 +72,7 @@ export default function HomeScreen({ navigation }: any) {
         </TouchableOpacity>
       </View>
 
-      {/* Today's Festival Banner */}
-      {todayFestival && (
+      {todayFestival ? (
         <TouchableOpacity
           style={styles.todayBanner}
           onPress={() => navigation.navigate('FestivalDetail', { slug: todayFestival.slug })}
@@ -76,50 +82,11 @@ export default function HomeScreen({ navigation }: any) {
           </View>
           <Text style={styles.todayName}>{getFestivalName(todayFestival)}</Text>
           <Text style={styles.todayDate}>
-            {getBsDate(todayFestival)} ({todayFestival.date_ad})
+            {getBsDate(todayFestival)} · {todayFestival.date_ad}
           </Text>
         </TouchableOpacity>
-      )}
+      ) : null}
 
-      {/* Upcoming Festivals */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>{t.festivals.upcoming}</Text>
-
-        {loading ? (
-          <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 20 }} />
-        ) : upcomingFestivals.length === 0 ? (
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyEmoji}>🎪</Text>
-            <Text style={styles.emptyText}>{t.festivals.noUpcoming}</Text>
-          </View>
-        ) : (
-          upcomingFestivals.map((festival) => (
-            <TouchableOpacity
-              key={festival.id}
-              style={styles.festivalCard}
-              onPress={() => navigation.navigate('FestivalDetail', { slug: festival.slug })}
-            >
-              <View style={styles.festivalIcon}>
-                <Text style={styles.festivalEmoji}>
-                  {festival.is_national_holiday ? '🏳️' : '🪔'}
-                </Text>
-              </View>
-              <View style={styles.festivalInfo}>
-                <Text style={styles.festivalName}>{getFestivalName(festival)}</Text>
-                <Text style={styles.festivalDate}>
-                  {formatDate(festival.date_start)} · {getBsDate(festival)}
-                </Text>
-              </View>
-              <View style={styles.daysUntil}>
-                <Text style={styles.daysNumber}>{festival.days_until}</Text>
-                <Text style={styles.daysLabel}>{t.festivals.days}</Text>
-              </View>
-            </TouchableOpacity>
-          ))
-        )}
-      </View>
-
-      {/* Quick Actions */}
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>{t.common.quickAccess}</Text>
         <View style={styles.quickActions}>
@@ -140,8 +107,86 @@ export default function HomeScreen({ navigation }: any) {
         </View>
       </View>
 
-      <View style={{ height: SPACING.xxl }} />
-    </ScrollView>
+      <View style={styles.sectionHeaderRow}>
+        <Text style={styles.sectionTitle}>{t.festivals.upcoming}</Text>
+      </View>
+    </View>
+  );
+
+  const renderFestivalItem = ({ item }: { item: FestivalSummary }) => {
+    const statusText = formatDaysUntilLabel(item.days_until, t.festivals);
+    return (
+      <TouchableOpacity
+        style={styles.festivalCard}
+        onPress={() => navigation.navigate('FestivalDetail', { slug: item.slug })}
+      >
+        <View style={styles.festivalIcon}>
+          <Text style={styles.festivalEmoji}>{item.is_national_holiday ? '🏳️' : '🪔'}</Text>
+        </View>
+        <View style={styles.festivalInfo}>
+          <Text style={styles.festivalName}>{getFestivalName(item)}</Text>
+          <Text style={styles.festivalDate}>
+            {t.festivals.bsDateLabel}: {getBsDate(item)}
+          </Text>
+          <Text style={styles.festivalDate}>
+            {t.festivals.adDateLabel}: {item.date_ad}
+          </Text>
+        </View>
+        <View style={styles.daysBadge}>
+          <Text style={styles.daysBadgeText}>{statusText}</Text>
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  const renderEmptyOrError = () => {
+    if (loading) {
+      return (
+        <View style={styles.stateBox}>
+          <ActivityIndicator size="large" color={COLORS.primary} />
+          <Text style={styles.stateText}>{t.common.loading}</Text>
+        </View>
+      );
+    }
+
+    if (errorMessage) {
+      return (
+        <View style={styles.stateBox}>
+          <Text style={styles.errorText}>{errorMessage}</Text>
+          <TouchableOpacity style={styles.retryBtn} onPress={loadData}>
+            <Text style={styles.retryBtnText}>{t.common.retry}</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.stateBox}>
+        <Text style={styles.emptyEmoji}>🎪</Text>
+        <Text style={styles.stateText}>{t.festivals.noUpcoming}</Text>
+      </View>
+    );
+  };
+
+  return (
+    <FlatList
+      style={styles.container}
+      contentContainerStyle={styles.listContent}
+      data={errorMessage ? [] : upcomingFestivals}
+      keyExtractor={(item) => String(item.id)}
+      renderItem={renderFestivalItem}
+      ListHeaderComponent={renderHeader}
+      ListEmptyComponent={renderEmptyOrError}
+      showsVerticalScrollIndicator={false}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          colors={[COLORS.primary]}
+          tintColor={COLORS.primary}
+        />
+      }
+    />
   );
 }
 
@@ -150,6 +195,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
+  listContent: {
+    paddingBottom: SPACING.xxl,
+  },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -157,6 +205,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
     paddingTop: 60,
     paddingBottom: SPACING.md,
+  },
+  headerTextWrap: {
+    flex: 1,
+    paddingRight: SPACING.sm,
+  },
+  greeting: {
+    fontSize: FONT_SIZES.body,
+    color: COLORS.textSecondary,
+    fontWeight: '600',
   },
   appName: {
     fontSize: FONT_SIZES.heading,
@@ -208,11 +265,15 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   todayDate: {
-    color: 'rgba(255,255,255,0.8)',
+    color: 'rgba(255,255,255,0.9)',
     fontSize: FONT_SIZES.body,
     marginTop: SPACING.xs,
   },
   section: {
+    marginTop: SPACING.lg,
+    paddingHorizontal: SPACING.lg,
+  },
+  sectionHeaderRow: {
     marginTop: SPACING.lg,
     paddingHorizontal: SPACING.lg,
   },
@@ -226,6 +287,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: COLORS.surface,
+    marginHorizontal: SPACING.lg,
     padding: SPACING.md,
     borderRadius: BORDER_RADIUS.md,
     marginBottom: SPACING.sm,
@@ -245,6 +307,7 @@ const styles = StyleSheet.create({
   festivalInfo: {
     flex: 1,
     marginLeft: SPACING.md,
+    marginRight: SPACING.sm,
   },
   festivalName: {
     fontSize: FONT_SIZES.bodyLarge,
@@ -256,22 +319,16 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     marginTop: 2,
   },
-  daysUntil: {
-    alignItems: 'center',
+  daysBadge: {
     backgroundColor: COLORS.surfaceElevated,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xs,
     borderRadius: BORDER_RADIUS.md,
   },
-  daysNumber: {
-    fontSize: FONT_SIZES.subtitle,
-    fontWeight: '800',
+  daysBadgeText: {
+    fontSize: FONT_SIZES.caption,
+    fontWeight: '700',
     color: COLORS.primary,
-  },
-  daysLabel: {
-    fontSize: 10,
-    color: COLORS.textMuted,
-    fontWeight: '500',
   },
   quickActions: {
     flexDirection: 'row',
@@ -296,16 +353,36 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     textAlign: 'center',
   },
-  emptyState: {
+  stateBox: {
     alignItems: 'center',
+    paddingHorizontal: SPACING.lg,
     paddingVertical: SPACING.xl,
   },
   emptyEmoji: {
     fontSize: 48,
     marginBottom: SPACING.sm,
   },
-  emptyText: {
+  stateText: {
     fontSize: FONT_SIZES.body,
     color: COLORS.textMuted,
+    marginTop: SPACING.sm,
+    textAlign: 'center',
+  },
+  errorText: {
+    fontSize: FONT_SIZES.body,
+    color: COLORS.error,
+    textAlign: 'center',
+    marginBottom: SPACING.md,
+  },
+  retryBtn: {
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.sm,
+    borderRadius: BORDER_RADIUS.md,
+  },
+  retryBtnText: {
+    color: COLORS.textOnPrimary,
+    fontWeight: '700',
+    fontSize: FONT_SIZES.body,
   },
 });

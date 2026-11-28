@@ -14,6 +14,7 @@ import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constant
 import { APP_CONFIG } from '../constants/config';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
+import { extractReadableError } from '../utils/errorMessages';
 
 export default function RegisterScreen({ navigation }: any) {
   const { t } = useLanguage();
@@ -34,8 +35,8 @@ export default function RegisterScreen({ navigation }: any) {
   const [errorMessage, setErrorMessage] = useState('');
 
   const handleRegister = async () => {
-    if (!username.trim() || !email.trim() || !password.trim()) {
-      setErrorMessage(t.auth.registrationFailed);
+    if (!username.trim() || !email.trim() || !password.trim() || !password2.trim()) {
+      setErrorMessage(t.common.required);
       return;
     }
 
@@ -58,16 +59,10 @@ export default function RegisterScreen({ navigation }: any) {
         role,
         city,
       });
-    } catch (error: any) {
-      const data = error.response?.data;
-      if (typeof data === 'object') {
-        const firstErrorKey = Object.keys(data)[0];
-        const val = data[firstErrorKey];
-        const msg = Array.isArray(val) ? val[0] : typeof val === 'string' ? val : t.auth.registrationFailed;
-        setErrorMessage(`${firstErrorKey}: ${msg}`);
-      } else {
-        setErrorMessage(t.auth.registrationFailed);
-      }
+    } catch (error) {
+      setErrorMessage(
+        extractReadableError(error, t.auth.registrationFailed, t.common.networkError),
+      );
     } finally {
       setLoading(false);
     }
@@ -181,7 +176,7 @@ export default function RegisterScreen({ navigation }: any) {
             <Text style={styles.label}>{t.auth.phone}</Text>
             <TextInput
               style={styles.input}
-              placeholder="9800000000"
+              placeholder={t.auth.phonePlaceholder}
               placeholderTextColor={COLORS.textMuted}
               value={phoneNumber}
               onChangeText={setPhoneNumber}
