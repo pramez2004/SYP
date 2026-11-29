@@ -1,15 +1,16 @@
-# Chaad Baad (चाडबाड) - Backend API (Authentication & Festivals)
+# Chaad Baad (चाडबाड) - Backend & Mobile App (Sprints 1 & 2)
 
-Second Year Project (SYP), Sprint 2. This branch contains the **authentication and authorization** module (Sprint 1) and the **festival calendar, ritual guide, and puja checklist** module (Sprint 2):
+Second Year Project (SYP), Sprint 2. This branch contains the **authentication and authorization** module (Sprint 1), the **festival calendar, ritual guide, and puja checklist** backend (Sprint 2), and the **Expo React Native mobile app** covering Sprints 1 & 2:
 
 - User registration, login/logout, password management, and role-based access (`customer`, `seller`, `admin`)
 - Nepali festival calendar with structured BS/AD dates, ritual steps, puja checklists, and admin CRUD
+- Mobile app screens: Login, Register, Forgot Password, Home, Calendar (month/year selector), Festival Detail (rituals + persistent puja checklist), and Profile (persisted Nepali/English language switch, change password, logout)
 
-Marketplace, orders, and the mobile app are built in later sprints/phases and are still on the `full-system` branch.
+Marketplace, orders, and seller shop/product screens are built in later sprints and remain on the `full-system` branch.
 
 ## Tech stack
 Django 5, Django REST Framework, SimpleJWT (JSON Web Tokens), PostgreSQL,
-drf-spectacular (Swagger docs), Docker Compose (database).
+drf-spectacular (Swagger docs), Docker Compose (database), Expo React Native + TypeScript.
 
 ## Structure
 ```
@@ -17,6 +18,19 @@ backend/
   config/                  settings, urls, test settings
   apps/authentication/     User model, serializers, views, permissions, tests
   apps/festivals/          Festival, RitualStep, PujaItem models, views, seed_data, tests
+mobile/
+  src/constants/           API config (EXPO_PUBLIC_API_URL) and theme
+  src/context/             AuthContext (JWT + shared 401 refresh) and LanguageContext (persisted en/ne)
+  src/i18n/                English (en.ts) and Nepali (ne.ts) dictionaries
+  src/navigation/          Auth stack and bottom-tab AppNavigator
+  src/screens/             Login, Register, ForgotPassword, Home, Calendar, FestivalDetail, Profile
+  src/services/            apiClient (axios) and festivalService
+  src/types/               TypeScript API contracts
+  src/utils/               Date formatting and readable error helpers
+docs/
+  sprint-2-review.md       Sprint 2 deliverables, curl demo script, and limitations
+  sprint-2-retrospective.md
+  sprint-2-mobile-test.md  Manual mobile QA checklist
 docker-compose.yml         PostgreSQL for development
 ```
 
@@ -39,8 +53,13 @@ If testing from a physical phone on WiFi, add your Mac's LAN IP (or `*`) to `ALL
 cd mobile
 npm install
 cp .env.example .env                      # set EXPO_PUBLIC_API_URL (localhost, 10.0.2.2, or Mac LAN IP)
-npx expo start                            # open with Expo Go on phone, iOS simulator, or Android emulator
+npx expo start -c                         # open with Expo Go on phone, iOS simulator, or Android emulator
 ```
+TypeScript check:
+```bash
+cd mobile && npx tsc --noEmit
+```
+> **Note (Expo Go compatibility):** `@react-native-async-storage/async-storage` is pinned to `2.2.0` because `3.x` is not included in the Expo Go runtime. See [docs/sprint-2-mobile-test.md](docs/sprint-2-mobile-test.md) for the manual verification script.
 
 API docs (Swagger): http://localhost:8000/api/docs/
 

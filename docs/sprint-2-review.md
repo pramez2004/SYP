@@ -17,13 +17,24 @@
   - Preserved Django admin inlines (`RitualStepInline`, `PujaItemInline`).
 - **1.3.4 Language toggle**:
   - Backend returns `*_en` and `*_ne` fields plus `date_bs.en` / `date_bs.ne` in all payloads (no backend `?lang=` parameter).
-  - The actual toggle is done on the client and is part of the mobile work, not finished yet.
+  - Client-side language switch (`en` / `ne`) is now implemented in `LanguageContext.tsx` (persisted via `AsyncStorage`), `en.ts`/`ne.ts`, `ProfileScreen.tsx`, `HomeScreen.tsx`, `LoginScreen.tsx`, and `ForgotPasswordScreen.tsx`, updating UI labels and festival content (`*_en`/`*_ne` and `date_bs.en`/`date_bs.ne`) immediately.
 - **1.3.5 Feature testing**:
-  - Added `APITestCase` coverage for all festival endpoints, RBAC, validation rules, and seed idempotency (27 tests total: 16 auth + 11 festivals).
+  - Backend: `APITestCase` coverage for all festival endpoints, RBAC, validation rules, timezone local-date handling, and seed idempotency (28 tests total: 16 auth + 12 festivals).
+  - Mobile: TypeScript check (`npx tsc --noEmit`), Android bundle export (`npx expo export --platform android`), and manual mobile test script in `docs/sprint-2-mobile-test.md`.
 - **1.3.6 Sprint review**:
   - This document (`docs/sprint-2-review.md`).
 - **1.3.7 Retrospective**:
   - Recorded in `docs/sprint-2-retrospective.md`.
+
+---
+
+## Mobile App Files (Sprints 1 & 2 Subset on `sprint-2`)
+- Root & config: `mobile/App.tsx`, `mobile/index.ts`, `mobile/app.json`, `mobile/package.json`, `mobile/package-lock.json`, `mobile/tsconfig.json`, `mobile/.env.example`, `mobile/.gitignore`
+- Constants & types: `mobile/src/constants/config.ts`, `mobile/src/constants/theme.ts`, `mobile/src/types/api.ts`
+- Context & navigation: `mobile/src/context/AuthContext.tsx`, `mobile/src/context/LanguageContext.tsx`, `mobile/src/navigation/AppNavigator.tsx`
+- Services & utilities: `mobile/src/services/apiClient.ts`, `mobile/src/services/festivalService.ts`, `mobile/src/utils/dateUtils.ts`, `mobile/src/utils/errorMessages.ts`
+- i18n dictionaries: `mobile/src/i18n/en.ts`, `mobile/src/i18n/ne.ts`
+- Screens: `mobile/src/screens/LoginScreen.tsx`, `mobile/src/screens/RegisterScreen.tsx`, `mobile/src/screens/ForgotPasswordScreen.tsx`, `mobile/src/screens/HomeScreen.tsx`, `mobile/src/screens/CalendarScreen.tsx`, `mobile/src/screens/FestivalDetailScreen.tsx`, `mobile/src/screens/ProfileScreen.tsx`
 
 ---
 
@@ -42,8 +53,11 @@
 
 Command: `python manage.py test --settings=config.settings_test`
 
-- **Total tests:** 27 (16 authentication tests + 11 festival tests)
-- **Result:** `OK` (all 27 passed in ~0.24s on in-memory SQLite)
+- **Total tests:** 28 (16 authentication tests + 12 festival tests)
+- **Result:** `OK` (all 28 passed in ~0.27s on in-memory SQLite under both `TZ=UTC` and `TZ=Asia/Kathmandu`)
+
+### Found During Testing
+- **Timezone local-date bug fixed:** Running tests at `01:24 +05:45` (still `19:39 UTC` of the previous calendar day) exposed that `festivals/views.py` (`upcoming`, `today`, `calendar`) and `festivals/serializers.py` (`get_days_until`) used `timezone.now().date()` / `timezone.now().year` (UTC) instead of `Asia/Kathmandu` local date (`timezone.localdate()`). Updated `views.py`, `serializers.py`, and `tests.py` to use `timezone.localdate()`, and added a mocked-clock regression test (`2026-11-28 20:00 UTC` = `2026-11-29 01:45 +05:45`).
 
 ---
 
@@ -129,5 +143,6 @@ curl -i -X DELETE "$BASE_URL/api/festivals/demo-fest/" \
 ## Known Limitations
 1. **Unverified festival dates:** Seed dates in `seed_data.py` are sourced from public holiday lists for 2083/2084 BS and must still be verified against the official Nepali Patro (Nepal Panchanga Nirnayak Samiti). **Buddha Jayanti (2027)** and **Maghe Sankranti (2083)** are omitted until confirmed.
 2. **No backend `?lang=` parameter:** Both `_en` and `_ne` fields are returned together; language selection is handled client-side.
-3. **Mobile part of Sprint 2 not done yet:** The mobile part of Sprint 2 (calendar, festival detail, language switch) is not done yet.
-4. **Optional `bs_end_*` when `date_end` is set:** Multi-day festivals allow `date_end` without `bs_end_*` (tested and documented; in that case `date_ad` shows the AD range and `date_bs` shows the BS start date).
+3. **Expo Go AsyncStorage compatibility:** `@react-native-async-storage/async-storage` must stay pinned at `2.2.0` (3.x is not bundled in Expo Go and fails at runtime).
+4. **Marketplace / cart deferred to Sprint 3:** Marketplace, cart, orders, and seller shop/product mobile screens remain on `full-system` until Sprint 3.
+5. **Optional `bs_end_*` when `date_end` is set:** Multi-day festivals allow `date_end` without `bs_end_*` (tested and documented; in that case `date_ad` shows the AD range and `date_bs` shows the BS start date).
