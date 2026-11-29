@@ -45,7 +45,7 @@ class FestivalDateMixin:
         return obj.format_bs_date()
 
     def get_days_until(self, obj):
-        today = timezone.now().date()
+        today = timezone.localdate()
         return (obj.date_start - today).days
 
     def validate(self, attrs):

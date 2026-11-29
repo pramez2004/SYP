@@ -60,16 +60,16 @@ class FestivalViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], permission_classes=[permissions.AllowAny])
     def upcoming(self, request):
-        """Return festivals with date_start >= today, limited to 10."""
-        today = timezone.now().date()
+        """Return festivals with date_start >= today (Asia/Kathmandu), limited to 10."""
+        today = timezone.localdate()
         festivals = Festival.objects.filter(date_start__gte=today)[:10]
         serializer = FestivalListSerializer(festivals, many=True, context={'request': request})
         return Response(serializer.data)
 
     @action(detail=False, methods=['get'], permission_classes=[permissions.AllowAny])
     def today(self, request):
-        """Return festival(s) happening today."""
-        today = timezone.now().date()
+        """Return festival(s) happening today (Asia/Kathmandu)."""
+        today = timezone.localdate()
         festivals = Festival.objects.filter(
             Q(date_start=today) | Q(date_start__lte=today, date_end__gte=today)
         )
@@ -81,7 +81,7 @@ class FestivalViewSet(viewsets.ModelViewSet):
         """Return festivals for calendar display (validates optional year and month)."""
         raw_year = request.query_params.get('year')
         if raw_year is None or raw_year == '':
-            year = timezone.now().year
+            year = timezone.localdate().year
         else:
             try:
                 year = int(raw_year)

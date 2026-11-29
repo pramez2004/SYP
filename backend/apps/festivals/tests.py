@@ -1,9 +1,11 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 from io import StringIO
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -14,7 +16,7 @@ User = get_user_model()
 
 class FestivalAPITests(APITestCase):
     def setUp(self):
-        self.today = date.today()
+        self.today = timezone.localdate()
         self.tomorrow = self.today + timedelta(days=1)
         self.yesterday = self.today - timedelta(days=1)
 
@@ -395,3 +397,55 @@ class FestivalAPITests(APITestCase):
         self.assertEqual(Festival.objects.count(), 11)
         self.assertEqual(RitualStep.objects.filter(festival__slug='dashain').count(), 5)
         self.assertEqual(PujaItem.objects.filter(festival__slug='dashain').count(), 7)
+
+    # --- Timezone Regression ---
+
+    def test_asia_kathmandu_local_date_after_midnight_before_utc_midnight(self):
+        """
+        Regression: at 2026-11-28 20:00 UTC (2026-11-29 01:45 Asia/Kathmandu),
+        a festival on 2026-11-29 is today (days_until == 0) and one on 2026-11-28 is past.
+        """
+        ktm_today_fest = Festival.objects.create(
+            name_en='KTM Today',
+            name_ne='काठमाडौं आज',
+            slug='ktm-today',
+            date_start=date(2026, 11, 29),
+            bs_year=2083,
+            bs_month=8,
+            bs_day=13,
+        )
+        ktm_past_fest = Festival.objects.create(
+            name_en='KTM Yesterday',
+            name_ne='काठमाडौं हिजो',
+            slug='ktm-yesterday',
+            date_start=date(2026, 11, 28),
+            bs_year=2083,
+            bs_month=8,
+            bs_day=12,
+        )
+
+        mock_now = datetime(2026, 11, 28, 20, 0, 0, tzinfo=dt_timezone.utc)
+        with patch('django.utils.timezone.now', return_value=mock_now):
+            detail_today = self.client.get(
+                reverse('festivals:festival-detail', kwargs={'slug': ktm_today_fest.slug})
+            )
+            self.assertEqual(detail_today.status_code, status.HTTP_200_OK)
+            self.assertEqual(detail_today.data['days_until'], 0)
+
+            detail_past = self.client.get(
+                reverse('festivals:festival-detail', kwargs={'slug': ktm_past_fest.slug})
+            )
+            self.assertEqual(detail_past.status_code, status.HTTP_200_OK)
+            self.assertEqual(detail_past.data['days_until'], -1)
+
+            today_res = self.client.get(reverse('festivals:festival-today'))
+            self.assertEqual(today_res.status_code, status.HTTP_200_OK)
+            today_slugs = [f['slug'] for f in today_res.data]
+            self.assertIn('ktm-today', today_slugs)
+            self.assertNotIn('ktm-yesterday', today_slugs)
+
+            upcoming_res = self.client.get(reverse('festivals:festival-upcoming'))
+            self.assertEqual(upcoming_res.status_code, status.HTTP_200_OK)
+            upcoming_slugs = [f['slug'] for f in upcoming_res.data]
+            self.assertIn('ktm-today', upcoming_slugs)
+            self.assertNotIn('ktm-yesterday', upcoming_slugs)
