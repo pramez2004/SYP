@@ -32,7 +32,9 @@ export function RitualStepCard({
     <View style={[styles.row, style]} testID={testID}>
       <View style={styles.timelineCol}>
         <View style={styles.circle}>
-          <Text style={styles.circleText}>{stepNumber}</Text>
+          <Text maxFontSizeMultiplier={1.3} style={styles.circleText}>
+            {stepNumber}
+          </Text>
         </View>
         {!isLast ? <View style={styles.line} /> : null}
       </View>
@@ -81,6 +83,7 @@ const styles = StyleSheet.create({
   },
   contentCol: {
     flex: 1,
+    minWidth: 0,
     marginLeft: SPACING.md,
   },
   contentSpacing: {

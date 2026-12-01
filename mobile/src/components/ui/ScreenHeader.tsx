@@ -29,7 +29,15 @@ export function ScreenHeader({
     <View style={[styles.container, { paddingTop: topPadding }, style]}>
       <View style={styles.row}>
         <View style={styles.textColumn}>
-          {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
+          {eyebrow ? (
+            <Text
+              numberOfLines={2}
+              ellipsizeMode="tail"
+              style={styles.eyebrow}
+            >
+              {eyebrow}
+            </Text>
+          ) : null}
           <Text accessibilityRole="header" style={styles.title}>
             {title}
           </Text>
@@ -50,12 +58,13 @@ const styles = StyleSheet.create({
   },
   row: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: SPACING.md,
   },
   textColumn: {
     flex: 1,
+    minWidth: 0,
   },
   eyebrow: {
     ...TYPOGRAPHY.body,

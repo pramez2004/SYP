@@ -424,6 +424,7 @@ const styles = StyleSheet.create({
   },
   userCenter: {
     alignItems: 'center',
+    width: '100%',
   },
   avatarCircle: {
     width: COMPONENT_SIZES.profileAvatarSize,
@@ -445,11 +446,13 @@ const styles = StyleSheet.create({
     fontWeight: FONT_WEIGHTS.bold,
     color: COLORS.textPrimary,
     textAlign: 'center',
+    maxWidth: '100%',
   },
   userEmail: {
     ...TYPOGRAPHY.body,
     color: COLORS.textSecondary,
     textAlign: 'center',
+    maxWidth: '100%',
     marginTop: SPACING.xxs,
   },
   badgeRow: {

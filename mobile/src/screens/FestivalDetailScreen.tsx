@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { memo, useCallback, useEffect, useState } from 'react';
 import {
   RefreshControl,
   ScrollView,
@@ -46,6 +46,47 @@ import { extractReadableError } from '../utils/errorMessages';
 
 const CHECKLIST_STORAGE_PREFIX = 'festival_checklist_ticks_';
 const FULL_PERCENT = 100;
+
+interface MemoChecklistItemProps {
+  item: PujaItem;
+  language: string;
+  checked: boolean;
+  isEssential: boolean;
+  badgeLabel: string;
+  quantityLabel: string;
+  isLast: boolean;
+  onToggleId: (id: number) => void;
+}
+
+const FestivalChecklistItem = memo(function FestivalChecklistItem({
+  item,
+  language,
+  checked,
+  isEssential,
+  badgeLabel,
+  quantityLabel,
+  isLast,
+  onToggleId,
+}: MemoChecklistItemProps) {
+  const handleToggle = useCallback(() => {
+    onToggleId(item.id);
+  }, [item.id, onToggleId]);
+
+  const itemName = language === 'ne' ? item.name_ne : item.name_en;
+
+  return (
+    <ChecklistRow
+      label={itemName}
+      checked={checked}
+      onToggle={handleToggle}
+      badgeLabel={badgeLabel}
+      isEssential={isEssential}
+      quantity={item.quantity}
+      quantityLabel={quantityLabel}
+      isLast={isLast}
+    />
+  );
+});
 
 export default function FestivalDetailScreen({ route }: any) {
   const insets = useSafeAreaInsets();
@@ -112,15 +153,18 @@ export default function FestivalDetailScreen({ route }: any) {
     loadDetail();
   };
 
-  const toggleChecklistItem = (itemId: number) => {
-    setCheckedIds((prev) => {
-      const next = { ...prev, [itemId]: !prev[itemId] };
-      AsyncStorage.setItem(storageKey, JSON.stringify(next)).catch(() => {
-        // Ignore storage write error
+  const toggleChecklistItem = useCallback(
+    (itemId: number) => {
+      setCheckedIds((prev) => {
+        const next = { ...prev, [itemId]: !prev[itemId] };
+        AsyncStorage.setItem(storageKey, JSON.stringify(next)).catch(() => {
+          // Ignore storage write error
+        });
+        return next;
       });
-      return next;
-    });
-  };
+    },
+    [storageKey],
+  );
 
   if (loading) {
     return (
@@ -166,7 +210,10 @@ export default function FestivalDetailScreen({ route }: any) {
     .replace('{total}', String(allItems.length));
   const progressPercent =
     allItems.length > 0
-      ? Math.round((completedCount / allItems.length) * FULL_PERCENT)
+      ? Math.min(
+          FULL_PERCENT,
+          Math.max(0, Math.round((completedCount / allItems.length) * FULL_PERCENT)),
+        )
       : 0;
   const allDone = allItems.length > 0 && completedCount === allItems.length;
 
@@ -174,22 +221,19 @@ export default function FestivalDetailScreen({ route }: any) {
     item: PujaItem,
     isEssential: boolean,
     isLast: boolean,
-  ) => {
-    const itemName = language === 'ne' ? item.name_ne : item.name_en;
-    return (
-      <ChecklistRow
-        key={item.id}
-        label={itemName}
-        checked={!!checkedIds[item.id]}
-        onToggle={() => toggleChecklistItem(item.id)}
-        badgeLabel={isEssential ? t.festivals.essential : t.festivals.optional}
-        isEssential={isEssential}
-        quantity={item.quantity}
-        quantityLabel={t.festivals.quantity}
-        isLast={isLast}
-      />
-    );
-  };
+  ) => (
+    <FestivalChecklistItem
+      key={item.id}
+      item={item}
+      language={language}
+      checked={!!checkedIds[item.id]}
+      isEssential={isEssential}
+      badgeLabel={isEssential ? t.festivals.essential : t.festivals.optional}
+      quantityLabel={t.festivals.quantity}
+      isLast={isLast}
+      onToggleId={toggleChecklistItem}
+    />
+  );
 
   return (
     <ScrollView
@@ -423,14 +467,16 @@ const styles = StyleSheet.create({
   },
   headerTopRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     gap: SPACING.sm,
     marginBottom: SPACING.sm,
   },
   festivalName: {
-    flex: 1,
+    flexGrow: 1,
     flexShrink: 1,
+    minWidth: COMPONENT_SIZES.detailTitleMinWidth,
     ...TYPOGRAPHY.heading,
     color: COLORS.primary,
   },
@@ -477,13 +523,15 @@ const styles = StyleSheet.create({
   },
   progressLabelRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: SPACING.sm,
     marginBottom: SPACING.xs,
   },
   progressText: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
     ...TYPOGRAPHY.body,
     fontWeight: FONT_WEIGHTS.medium,
     color: COLORS.textSecondary,

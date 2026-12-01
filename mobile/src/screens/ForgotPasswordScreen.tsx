@@ -185,11 +185,15 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                       color={COLORS.primary}
                     />
                   ) : (
-                    <Text style={styles.stepNumberActive}>1</Text>
+                    <Text
+                      maxFontSizeMultiplier={1.3}
+                      style={styles.stepNumberActive}
+                    >
+                      1
+                    </Text>
                   )}
                 </View>
                 <Text
-                  numberOfLines={1}
                   style={[
                     styles.stepLabel,
                     !isConfirmStep && styles.stepLabelActive,
@@ -226,6 +230,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                   ]}
                 >
                   <Text
+                    maxFontSizeMultiplier={1.3}
                     style={
                       isConfirmStep
                         ? styles.stepNumberActive
@@ -236,7 +241,6 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                   </Text>
                 </View>
                 <Text
-                  numberOfLines={1}
                   style={[
                     styles.stepLabel,
                     isConfirmStep && styles.stepLabelActive,
@@ -453,6 +457,7 @@ const styles = StyleSheet.create({
   },
   stepperRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'center',
     gap: SPACING.sm,

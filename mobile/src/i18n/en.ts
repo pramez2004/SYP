@@ -119,6 +119,7 @@ export const en = {
     role: 'Account Role',
     language: 'App Language',
     switchLanguage: 'Switch to Nepali (नेपाली)',
+    switchShort: 'ने',
     english: 'English',
     nepali: 'नेपाली',
     editProfile: 'Edit Profile',

@@ -433,12 +433,13 @@ const styles = StyleSheet.create({
   },
   roleContainer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING.sm,
     marginBottom: SPACING.md,
   },
   roleOption: {
     flex: 1,
-    minWidth: 0,
+    minWidth: COMPONENT_SIZES.roleOptionMinWidth,
     minHeight: TOUCH_TARGET.min,
     flexDirection: 'row',
     alignItems: 'center',
@@ -467,11 +468,12 @@ const styles = StyleSheet.create({
   },
   nameRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING.sm,
   },
   halfCol: {
     flex: 1,
-    minWidth: 0,
+    minWidth: COMPONENT_SIZES.halfInputMinWidth,
   },
   lastInput: {
     marginBottom: 0,

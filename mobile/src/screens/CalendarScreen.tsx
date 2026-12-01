@@ -91,8 +91,6 @@ export default function CalendarScreen({ navigation }: any) {
   };
 
   const months = t.festivals.months;
-  const getName = (f: FestivalSummary) => (language === 'ne' ? f.name_ne : f.name_en);
-  const getBsDate = (f: FestivalSummary) => (language === 'ne' ? f.date_bs.ne : f.date_bs.en);
 
   const renderHeader = () => (
     <View>
@@ -117,7 +115,9 @@ export default function CalendarScreen({ navigation }: any) {
             />
           </Pressable>
 
-          <Text style={styles.selectorText}>{selectedYear}</Text>
+          <Text maxFontSizeMultiplier={1.4} style={styles.selectorText}>
+            {selectedYear}
+          </Text>
 
           <Pressable
             onPress={() => setSelectedYear((y) => y + 1)}
@@ -154,7 +154,11 @@ export default function CalendarScreen({ navigation }: any) {
             />
           </Pressable>
 
-          <Text style={styles.monthText} numberOfLines={1}>
+          <Text
+            maxFontSizeMultiplier={1.4}
+            style={styles.monthText}
+            numberOfLines={2}
+          >
             {months[selectedMonth - 1]}
           </Text>
 
@@ -178,19 +182,22 @@ export default function CalendarScreen({ navigation }: any) {
     </View>
   );
 
-  const renderItem = ({ item }: { item: FestivalSummary }) => (
-    <FestivalListCard
-      festival={item}
-      name={getName(item)}
-      bsDate={getBsDate(item)}
-      bsDateLabel={t.festivals.bsDateLabel}
-      adDateLabel={t.festivals.adDateLabel}
-      statusLabel={formatDaysUntilLabel(item.days_until, t.festivals)}
-      holidayLabel={t.festivals.holiday}
-      featuredLabel={t.festivals.featured}
-      showMetaBadges
-      onPress={() => navigation.navigate('FestivalDetail', { slug: item.slug })}
-    />
+  const renderItem = useCallback(
+    ({ item }: { item: FestivalSummary }) => (
+      <FestivalListCard
+        festival={item}
+        name={language === 'ne' ? item.name_ne : item.name_en}
+        bsDate={language === 'ne' ? item.date_bs.ne : item.date_bs.en}
+        bsDateLabel={t.festivals.bsDateLabel}
+        adDateLabel={t.festivals.adDateLabel}
+        statusLabel={formatDaysUntilLabel(item.days_until, t.festivals)}
+        holidayLabel={t.festivals.holiday}
+        featuredLabel={t.festivals.featured}
+        showMetaBadges
+        onPress={() => navigation.navigate('FestivalDetail', { slug: item.slug })}
+      />
+    ),
+    [language, navigation, t.festivals],
   );
 
   const renderEmpty = () => {
@@ -229,6 +236,9 @@ export default function CalendarScreen({ navigation }: any) {
       renderItem={renderItem}
       ListHeaderComponent={renderHeader}
       ListEmptyComponent={renderEmpty}
+      initialNumToRender={10}
+      maxToRenderPerBatch={10}
+      windowSize={7}
       showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl

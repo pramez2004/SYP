@@ -46,7 +46,11 @@ export function AuthTopBar({
             size={ICON_SIZES.sm}
             color={COLORS.textPrimary}
           />
-          {backLabel ? <Text style={styles.backText}>{backLabel}</Text> : null}
+          {backLabel ? (
+            <Text numberOfLines={1} style={styles.backText}>
+              {backLabel}
+            </Text>
+          ) : null}
         </Pressable>
       ) : (
         <View />
@@ -62,7 +66,9 @@ export function AuthTopBar({
         ]}
       >
         <AppIcon name="globe" size={ICON_SIZES.sm} color={COLORS.primary} />
-        <Text style={styles.langText}>{languageLabel}</Text>
+        <Text numberOfLines={1} style={styles.langText}>
+          {languageLabel}
+        </Text>
       </Pressable>
     </View>
   );
@@ -139,6 +145,7 @@ export function PasswordToggle({
 const styles = StyleSheet.create({
   topBar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: SPACING.sm,
@@ -147,6 +154,7 @@ const styles = StyleSheet.create({
   backButton: {
     minHeight: TOUCH_TARGET.min,
     minWidth: TOUCH_TARGET.min,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.xs,
@@ -157,9 +165,11 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.body,
     fontWeight: FONT_WEIGHTS.medium,
     color: COLORS.textPrimary,
+    flexShrink: 1,
   },
   langPill: {
     minHeight: TOUCH_TARGET.min,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.xs,
@@ -174,6 +184,7 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.body,
     color: COLORS.primary,
     fontWeight: FONT_WEIGHTS.semibold,
+    flexShrink: 1,
   },
   controlPressed: {
     opacity: OPACITY.pressed,

@@ -88,32 +88,41 @@ export function FestivalListCard({
   onPress,
 }: FestivalListCardProps) {
   const dayNumber = getDayFromIsoDate(festival.date_start);
+  const safeName = name.trim() || festival.name_en.trim() || festival.slug;
+  const safeBsDate = bsDate.trim();
+  const safeAdDate = festival.date_ad?.trim();
 
   return (
     <Card
       variant="default"
       padding="md"
       onPress={onPress}
-      accessibilityLabel={`${name}, ${bsDateLabel} ${bsDate}, ${statusLabel}`}
+      accessibilityLabel={`${safeName}, ${bsDateLabel} ${safeBsDate}, ${statusLabel}`}
       style={styles.card}
     >
       <View style={styles.row}>
         <View style={styles.dayCircle}>
-          <Text style={styles.dayText}>{dayNumber}</Text>
+          <Text maxFontSizeMultiplier={1.35} style={styles.dayText}>
+            {dayNumber}
+          </Text>
         </View>
 
         <View style={styles.infoCol}>
           <View style={styles.topRow}>
-            <Text style={styles.name}>{name}</Text>
+            <Text style={styles.name}>{safeName}</Text>
             <StatusPill label={statusLabel} daysUntil={festival.days_until} />
           </View>
 
-          <Text style={styles.dateLine}>
-            {bsDateLabel}: {bsDate}
-          </Text>
-          <Text style={styles.dateLine}>
-            {adDateLabel}: {festival.date_ad}
-          </Text>
+          {safeBsDate ? (
+            <Text style={styles.dateLine}>
+              {bsDateLabel}: {safeBsDate}
+            </Text>
+          ) : null}
+          {safeAdDate ? (
+            <Text style={styles.dateLine}>
+              {adDateLabel}: {safeAdDate}
+            </Text>
+          ) : null}
 
           {showMetaBadges ? (
             <FestivalMetaChips
@@ -159,6 +168,7 @@ const styles = StyleSheet.create({
   },
   topRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: SPACING.sm,
@@ -167,8 +177,9 @@ const styles = StyleSheet.create({
   name: {
     ...TYPOGRAPHY.subtitle,
     color: COLORS.textPrimary,
-    flex: 1,
+    flexGrow: 1,
     flexShrink: 1,
+    minWidth: COMPONENT_SIZES.cardTitleMinWidth,
   },
   dateLine: {
     ...TYPOGRAPHY.body,

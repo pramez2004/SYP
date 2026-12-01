@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { memo, useEffect, useRef } from 'react';
 import {
   Animated,
   Pressable,
@@ -38,7 +38,7 @@ export interface ChecklistRowProps {
   testID?: string;
 }
 
-export function ChecklistRow({
+export const ChecklistRow = memo(function ChecklistRow({
   label,
   checked,
   onToggle,
@@ -158,6 +158,7 @@ export function ChecklistRow({
           >
             <Text
               numberOfLines={1}
+              maxFontSizeMultiplier={1.4}
               style={[
                 styles.chipText,
                 isEssential
@@ -176,7 +177,7 @@ export function ChecklistRow({
       </View>
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: {
@@ -218,6 +219,7 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
+    minWidth: 0,
   },
   titleRow: {
     flexDirection: 'row',

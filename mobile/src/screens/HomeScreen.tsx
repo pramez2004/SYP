@@ -100,8 +100,8 @@ export default function HomeScreen({ navigation }: any) {
             ]}
           >
             <AppIcon name="globe" size={ICON_SIZES.sm} color={COLORS.primary} />
-            <Text style={styles.langButtonText}>
-              {language === 'en' ? t.profile.nepali : t.profile.english}
+            <Text maxFontSizeMultiplier={1.4} style={styles.langButtonText}>
+              {t.profile.switchShort}
             </Text>
           </Pressable>
         }
@@ -181,16 +181,19 @@ export default function HomeScreen({ navigation }: any) {
     </View>
   );
 
-  const renderFestivalItem = ({ item }: { item: FestivalSummary }) => (
-    <FestivalListCard
-      festival={item}
-      name={getFestivalName(item)}
-      bsDate={getBsDate(item)}
-      bsDateLabel={t.festivals.bsDateLabel}
-      adDateLabel={t.festivals.adDateLabel}
-      statusLabel={formatDaysUntilLabel(item.days_until, t.festivals)}
-      onPress={() => navigation.navigate('FestivalDetail', { slug: item.slug })}
-    />
+  const renderFestivalItem = useCallback(
+    ({ item }: { item: FestivalSummary }) => (
+      <FestivalListCard
+        festival={item}
+        name={language === 'ne' ? item.name_ne : item.name_en}
+        bsDate={language === 'ne' ? item.date_bs.ne : item.date_bs.en}
+        bsDateLabel={t.festivals.bsDateLabel}
+        adDateLabel={t.festivals.adDateLabel}
+        statusLabel={formatDaysUntilLabel(item.days_until, t.festivals)}
+        onPress={() => navigation.navigate('FestivalDetail', { slug: item.slug })}
+      />
+    ),
+    [language, navigation, t.festivals],
   );
 
   const renderEmptyOrError = () => {
@@ -229,6 +232,9 @@ export default function HomeScreen({ navigation }: any) {
       renderItem={renderFestivalItem}
       ListHeaderComponent={renderHeader}
       ListEmptyComponent={renderEmptyOrError}
+      initialNumToRender={10}
+      maxToRenderPerBatch={10}
+      windowSize={7}
       showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl

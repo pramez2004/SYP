@@ -80,6 +80,7 @@ export function StatusPill({
       {icon ? <View style={styles.iconWrap}>{icon}</View> : null}
       <Text
         numberOfLines={1}
+        maxFontSizeMultiplier={1.35}
         style={[styles.text, { color: palette.textColor }, textStyle]}
       >
         {label}
@@ -94,6 +95,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'flex-start',
     flexShrink: 0,
+    maxWidth: '100%',
     gap: SPACING.xs,
     borderRadius: BORDER_RADIUS.full,
     paddingHorizontal: COMPONENT_SIZES.statusPillPaddingX,
@@ -105,5 +107,6 @@ const styles = StyleSheet.create({
   text: {
     ...TYPOGRAPHY.caption,
     fontWeight: FONT_WEIGHTS.semibold,
+    flexShrink: 1,
   },
 });

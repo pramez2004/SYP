@@ -119,6 +119,7 @@ export const ne = {
     role: 'खाता भूमिका',
     language: 'एपको भाषा',
     switchLanguage: 'अंग्रेजीमा बदल्नुहोस् (English)',
+    switchShort: 'EN',
     english: 'English',
     nepali: 'नेपाली',
     editProfile: 'प्रोफाइल सम्पादन',
