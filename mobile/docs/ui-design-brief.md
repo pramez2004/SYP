@@ -28,11 +28,11 @@ All colours are tested for WCAG AA contrast against their intended background.
 
 | Token Name        | Hex       | Used For                                              | Contrast Notes                     |
 |-------------------|-----------|-------------------------------------------------------|------------------------------------|
-| `primary`         | `#C5451A` | Primary buttons, active tab, links, today's banner    | 5.2:1 on `#FFFAF6` (AA ✓)         |
+| `primary`         | `#C5451A` | Primary buttons, active tab, links, today's banner    | 4.78:1 on `#FFFAF6` (AA ✓)        |
 | `primaryDark`     | `#9E3614` | Pressed state of primary buttons                      | 7.0:1 on `#FFFAF6` (AAA ✓)        |
 | `primaryLight`    | `#FCEEE8` | Subtle primary tint for selected chips, light fills   | Background use only                |
 | `secondary`       | `#7A3B1E` | Section titles (Significance, Rituals), secondary CTA | 7.6:1 on `#FFFFFF` (AAA ✓)        |
-| `accent`          | `#D4890A` | Gold highlights: featured badge, today badge on banner | 3.4:1 on `#FFFFFF` — used at 18px+ bold only (large text AA ✓) |
+| `accent`          | `#B45309` | Gold highlights: featured badge, today badge on banner | 5.02:1 on `#FFFFFF` (AA ✓)        |
 | `accentLight`     | `#FFF3D6` | Accent chip background (featured festivals)           | Background use only                |
 | `background`      | `#FFFAF6` | App background — warm off-white like unbleached cotton | —                                  |
 | `surface`         | `#FFFFFF` | Cards, inputs, modals                                 | —                                  |
@@ -40,10 +40,10 @@ All colours are tested for WCAG AA contrast against their intended background.
 | `textPrimary`     | `#1C1917` | Headings, body text, festival names                   | 15.5:1 on `#FFFAF6` (AAA ✓)       |
 | `textSecondary`   | `#57534E` | Dates, descriptions, secondary info                   | 6.3:1 on `#FFFAF6` (AA ✓)         |
 | `textMuted`       | `#A8A29E` | Placeholders, disabled text, captions                 | 3.1:1 on `#FFFFFF` — decorative only, never sole info carrier |
-| `textOnPrimary`   | `#FFFFFF` | Text on primary-coloured backgrounds                  | 5.2:1 on `#C5451A` (AA ✓)         |
-| `success`         | `#16A34A` | Success messages, checklist completion                 | 4.6:1 on `#FFFFFF` (AA ✓)         |
+| `textOnPrimary`   | `#FFFFFF` | Text on primary-coloured backgrounds                  | 4.98:1 on `#C5451A` (AA ✓)        |
+| `success`         | `#15803D` | Success messages, checklist completion                 | 5.02:1 on `#FFFFFF` (AA ✓)        |
 | `error`           | `#DC2626` | Errors, destructive actions                           | 4.6:1 on `#FFFFFF` (AA ✓)         |
-| `warning`         | `#D97706` | Warnings                                              | Large text use only                |
+| `warning`         | `#B45309` | Warnings                                              | 5.02:1 on `#FFFFFF` (AA ✓)        |
 | `border`          | `#E7DDD5` | Input borders, card borders, dividers                 | Decorative                         |
 | `divider`         | `#F0E6DE` | List separators, section dividers                     | Decorative                         |
 
@@ -54,7 +54,7 @@ All colours are tested for WCAG AA contrast against their intended background.
 | Today      | `#C5451A`   | `#FFFFFF`   | High-attention, sindoor red          |
 | Tomorrow   | `#FFF3D6`   | `#92400E`   | Warm gold, anticipation              |
 | In N days  | `#FFF5EE`   | `#7A3B1E`   | Neutral warm, no urgency             |
-| Ended      | `#F5F5F4`   | `#78716C`   | Muted stone, past tense              |
+| Ended      | `#F5F5F4`   | `#57534E`   | Muted stone, past tense (6.99:1 AA ✓)|
 
 ---
 
@@ -62,9 +62,7 @@ All colours are tested for WCAG AA contrast against their intended background.
 
 ### Font strategy
 
-React Native on Android uses **Roboto** by default; on iOS it uses **San Francisco**. Both handle Devanagari glyphs reasonably well via system fallback. We will **not add a custom font package** at this stage — this keeps the app lightweight and avoids a new dependency.
-
-> **If I later decide to add a Devanagari-optimised font** (like Noto Sans Devanagari), I will tell you, and we will use `expo-font` to load it. For now, system fonts only.
+React Native on Android uses **Roboto** by default; on iOS it uses **San Francisco**. Both handle Devanagari glyphs cleanly via system fallback. **Confirmed decision:** we use **system fonts only** (no `expo-font` or custom font packages), keeping the app lightweight and zero-dependency.
 
 ### Type scale (in dp)
 
@@ -273,15 +271,10 @@ We use three elevation levels. Shadows are subtle and warm-toned (not pure black
 
 ---
 
-## 11. Font Question (STOP POINT)
+## 11. Confirmed Decisions
 
-**Current plan:** Use system fonts only (Roboto on Android, San Francisco on iOS). No new package needed.
-
-**If you'd like a custom Devanagari font later**, options include:
-1. `expo-font` + Google Fonts (Noto Sans Devanagari) — free, works in Expo Go
-2. `expo-font` + Mukta (Devanagari) — free, clean and modern
-
-**I will proceed with system fonts unless you say otherwise.**
+1. **Remove the Quick Access grid on Home (Approved):** The bottom tab bar already provides Home, Calendar, and Profile navigation, so removing Quick Access avoids duplication and gives more space to today's and upcoming festivals.
+2. **Use system fonts only (Approved):** Use Roboto on Android and San Francisco on iOS without adding `expo-font` or custom font packages. Keep `package.json` minimal and lightweight.
 
 ---
 
