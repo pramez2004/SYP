@@ -249,6 +249,12 @@ export const COMPONENT_SIZES = {
   badgeContainerSize: 56,
   authBadgeSize: 48,
   authCardMaxWidth: 480,
+  dayBadgeSize: 48,
+  progressBarHeight: 8,
+  calendarYearMinWidth: 144,
+  calendarMonthMinWidth: 180,
+  skeletonLineHeight: 12,
+  skeletonHeroHeight: 144,
   iconStrokeWidth: 2,
 } as const;
 

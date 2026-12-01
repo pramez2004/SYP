@@ -1,28 +1,54 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { BORDER_RADIUS, COLORS, FONT_SIZES, SHADOWS, SPACING } from '../constants/theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FestivalMetaChips } from '../components/festivals/FestivalListCard';
+import { FestivalDetailSkeleton } from '../components/festivals/FestivalSkeletons';
+import {
+  AppIcon,
+  Card,
+  ChecklistRow,
+  EmptyState,
+  ErrorState,
+  RitualStepCard,
+  SectionHeader,
+  StatusPill,
+} from '../components/ui';
+import {
+  BORDER_RADIUS,
+  COLORS,
+  COMPONENT_SIZES,
+  FONT_WEIGHTS,
+  ICON_SIZES,
+  SPACING,
+  TYPOGRAPHY,
+} from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
 import {
   getFestivalChecklist,
   getFestivalDetail,
   getFestivalRituals,
 } from '../services/festivalService';
-import { FestivalChecklistResponse, FestivalDetail, PujaItem, RitualStep } from '../types/api';
+import {
+  FestivalChecklistResponse,
+  FestivalDetail,
+  PujaItem,
+  RitualStep,
+} from '../types/api';
 import { formatDaysUntilLabel } from '../utils/dateUtils';
 import { extractReadableError } from '../utils/errorMessages';
 
 const CHECKLIST_STORAGE_PREFIX = 'festival_checklist_ticks_';
+const FULL_PERCENT = 100;
 
 export default function FestivalDetailScreen({ route }: any) {
+  const insets = useSafeAreaInsets();
   const { slug } = route.params;
   const { t, language } = useLanguage();
 
@@ -98,27 +124,38 @@ export default function FestivalDetailScreen({ route }: any) {
 
   if (loading) {
     return (
-      <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
-        <Text style={styles.loadingText}>{t.common.loading}</Text>
-      </View>
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={{
+          paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.xl,
+        }}
+        showsVerticalScrollIndicator={false}
+      >
+        <FestivalDetailSkeleton />
+      </ScrollView>
     );
   }
 
   if (errorMessage || !festival) {
     return (
       <View style={styles.centerContainer}>
-        <Text style={styles.errorText}>{errorMessage || t.common.loadFailed}</Text>
-        <TouchableOpacity style={styles.retryBtn} onPress={loadDetail}>
-          <Text style={styles.retryBtnText}>{t.common.retry}</Text>
-        </TouchableOpacity>
+        <ErrorState
+          message={errorMessage || t.common.loadFailed}
+          retryLabel={t.common.retry}
+          onRetry={loadDetail}
+          retrying={refreshing}
+        />
       </View>
     );
   }
 
   const name = language === 'ne' ? festival.name_ne : festival.name_en;
-  const description = language === 'ne' ? festival.description_ne : festival.description_en;
-  const significance = language === 'ne' ? festival.significance_ne : festival.significance_en;
+  const description = (
+    language === 'ne' ? festival.description_ne : festival.description_en
+  )?.trim();
+  const significance = (
+    language === 'ne' ? festival.significance_ne : festival.significance_en
+  )?.trim();
   const bsDate = language === 'ne' ? festival.date_bs.ne : festival.date_bs.en;
   const statusLabel = formatDaysUntilLabel(festival.days_until, t.festivals);
 
@@ -127,45 +164,41 @@ export default function FestivalDetailScreen({ route }: any) {
   const progressText = t.festivals.checklistProgress
     .replace('{done}', String(completedCount))
     .replace('{total}', String(allItems.length));
+  const progressPercent =
+    allItems.length > 0
+      ? Math.round((completedCount / allItems.length) * FULL_PERCENT)
+      : 0;
+  const allDone = allItems.length > 0 && completedCount === allItems.length;
 
-  const renderChecklistRow = (item: PujaItem, isEssential: boolean) => {
+  const renderChecklistItem = (
+    item: PujaItem,
+    isEssential: boolean,
+    isLast: boolean,
+  ) => {
     const itemName = language === 'ne' ? item.name_ne : item.name_en;
-    const isChecked = !!checkedIds[item.id];
     return (
-      <TouchableOpacity
+      <ChecklistRow
         key={item.id}
-        style={styles.checklistItem}
-        onPress={() => toggleChecklistItem(item.id)}
-        activeOpacity={0.7}
-      >
-        <View style={[styles.checkbox, isChecked && styles.checkboxChecked]}>
-          <Text style={styles.checkboxMark}>{isChecked ? '✓' : ''}</Text>
-        </View>
-        <View style={styles.checkItemInfo}>
-          <View style={styles.checkItemHeader}>
-            <Text style={[styles.checkItemName, isChecked && styles.checkItemDone]}>
-              {itemName}
-            </Text>
-            <View style={isEssential ? styles.essentialChip : styles.optionalChip}>
-              <Text style={isEssential ? styles.essentialText : styles.optionalText}>
-                {isEssential ? t.festivals.essential : t.festivals.optional}
-              </Text>
-            </View>
-          </View>
-          {item.quantity ? (
-            <Text style={styles.checkItemQty}>
-              {t.festivals.quantity}: {item.quantity}
-            </Text>
-          ) : null}
-        </View>
-      </TouchableOpacity>
+        label={itemName}
+        checked={!!checkedIds[item.id]}
+        onToggle={() => toggleChecklistItem(item.id)}
+        badgeLabel={isEssential ? t.festivals.essential : t.festivals.optional}
+        isEssential={isEssential}
+        quantity={item.quantity}
+        quantityLabel={t.festivals.quantity}
+        isLast={isLast}
+      />
     );
   };
 
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[
+        styles.content,
+        { paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.xl },
+      ]}
+      showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -175,92 +208,199 @@ export default function FestivalDetailScreen({ route }: any) {
         />
       }
     >
-      {/* Banner / Title Header */}
-      <View style={styles.headerCard}>
+      {/* Header Card */}
+      <Card variant="default" padding="lg" style={styles.sectionCard}>
         <View style={styles.headerTopRow}>
-          <Text style={styles.festivalName}>{name}</Text>
-          <View style={styles.statusChip}>
-            <Text style={styles.statusChipText}>{statusLabel}</Text>
+          <Text accessibilityRole="header" style={styles.festivalName}>
+            {name}
+          </Text>
+          <StatusPill label={statusLabel} daysUntil={festival.days_until} />
+        </View>
+
+        <View style={styles.datesList}>
+          <View style={styles.dateRow}>
+            <AppIcon
+              name="calendar"
+              size={ICON_SIZES.sm}
+              color={COLORS.secondary}
+            />
+            <Text style={styles.bsDateText}>
+              {t.festivals.bsDateLabel}: {bsDate}
+            </Text>
+          </View>
+
+          <View style={styles.dateRow}>
+            <AppIcon
+              name="calendar"
+              size={ICON_SIZES.sm}
+              color={COLORS.textSecondary}
+            />
+            <Text style={styles.adDateText}>
+              {t.festivals.adDateLabel}: {festival.date_ad}
+            </Text>
           </View>
         </View>
 
-        <Text style={styles.dateRow}>
-          📅 {t.festivals.bsDateLabel}: {bsDate}
-        </Text>
-        <Text style={styles.adDateRow}>
-          🗓️ {t.festivals.adDateLabel}: {festival.date_ad}
-        </Text>
+        <FestivalMetaChips
+          isNationalHoliday={festival.is_national_holiday}
+          isFeatured={festival.is_featured}
+          holidayLabel={t.festivals.holiday}
+          featuredLabel={t.festivals.featured}
+          style={styles.badgesRow}
+        />
 
-        {festival.is_national_holiday ? (
-          <View style={styles.holidayChip}>
-            <Text style={styles.holidayChipText}>🏳️ {t.festivals.holiday}</Text>
-          </View>
+        {description ? (
+          <Text style={styles.description}>{description}</Text>
         ) : null}
-
-        {description ? <Text style={styles.description}>{description}</Text> : null}
-      </View>
+      </Card>
 
       {/* Significance Section */}
       {significance ? (
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>📖 {t.festivals.significance}</Text>
+        <Card variant="default" padding="lg" style={styles.sectionCard}>
+          <SectionHeader
+            title={t.festivals.significance}
+            icon={
+              <AppIcon
+                name="book"
+                size={ICON_SIZES.md}
+                color={COLORS.secondary}
+              />
+            }
+          />
           <Text style={styles.sectionBody}>{significance}</Text>
-        </View>
+        </Card>
       ) : null}
 
-      {/* Ritual Steps */}
-      <View style={styles.sectionCard}>
-        <Text style={styles.sectionTitle}>🙏 {t.festivals.rituals}</Text>
+      {/* Ritual Steps Timeline */}
+      <Card variant="default" padding="lg" style={styles.sectionCard}>
+        <SectionHeader
+          title={t.festivals.rituals}
+          icon={
+            <AppIcon
+              name="flame"
+              size={ICON_SIZES.md}
+              color={COLORS.secondary}
+            />
+          }
+        />
+
         {rituals.length === 0 ? (
-          <Text style={styles.emptySectionText}>{t.festivals.noRituals}</Text>
+          <EmptyState
+            iconName="book"
+            message={t.festivals.noRituals}
+            style={styles.inlineEmptyState}
+          />
         ) : (
-          rituals.map((step) => {
-            const stepTitle = language === 'ne' ? step.title_ne : step.title_en;
-            const stepDesc = language === 'ne' ? step.description_ne : step.description_en;
-            return (
-              <View key={step.id} style={styles.stepItem}>
-                <View style={styles.stepBadge}>
-                  <Text style={styles.stepBadgeText}>{step.order}</Text>
-                </View>
-                <View style={styles.stepContent}>
-                  <Text style={styles.stepTitle}>{stepTitle}</Text>
-                  {stepDesc ? <Text style={styles.stepDesc}>{stepDesc}</Text> : null}
-                </View>
-              </View>
-            );
-          })
+          <View>
+            {rituals.map((step, index) => {
+              const stepTitle = language === 'ne' ? step.title_ne : step.title_en;
+              const stepDesc =
+                language === 'ne' ? step.description_ne : step.description_en;
+              return (
+                <RitualStepCard
+                  key={step.id}
+                  stepNumber={step.order}
+                  title={stepTitle}
+                  description={stepDesc}
+                  isLast={index === rituals.length - 1}
+                />
+              );
+            })}
+          </View>
         )}
-      </View>
+      </Card>
 
       {/* Puja Checklist (Essential & Optional with AsyncStorage ticks) */}
-      <View style={styles.sectionCard}>
-        <View style={styles.checklistHeaderRow}>
-          <Text style={styles.sectionTitle}>🪔 {t.festivals.checklist}</Text>
-          {allItems.length > 0 ? (
-            <Text style={styles.progressText}>{progressText}</Text>
-          ) : null}
-        </View>
+      <Card variant="default" padding="lg" style={styles.sectionCard}>
+        <SectionHeader
+          title={t.festivals.checklist}
+          icon={
+            <AppIcon
+              name="check"
+              size={ICON_SIZES.md}
+              color={COLORS.secondary}
+            />
+          }
+        />
 
         {allItems.length === 0 ? (
-          <Text style={styles.emptySectionText}>{t.festivals.noChecklist}</Text>
+          <EmptyState
+            iconName="calendar"
+            message={t.festivals.noChecklist}
+            style={styles.inlineEmptyState}
+          />
         ) : (
           <>
+            <View style={styles.progressWrap}>
+              <View style={styles.progressLabelRow}>
+                <Text
+                  style={[
+                    styles.progressText,
+                    allDone && styles.progressTextComplete,
+                  ]}
+                >
+                  {progressText}
+                </Text>
+                <Text
+                  style={[
+                    styles.progressCount,
+                    allDone && styles.progressTextComplete,
+                  ]}
+                >
+                  {progressPercent}%
+                </Text>
+              </View>
+              <View
+                style={styles.progressTrack}
+                accessibilityRole="progressbar"
+                accessibilityValue={{
+                  min: 0,
+                  max: allItems.length,
+                  now: completedCount,
+                }}
+              >
+                <View
+                  style={[
+                    styles.progressFill,
+                    { width: `${progressPercent}%` },
+                    allDone && styles.progressFillComplete,
+                  ]}
+                />
+              </View>
+            </View>
+
             {checklist.essential.length > 0 ? (
               <View style={styles.subsectionBlock}>
-                <Text style={styles.subsectionTitle}>{t.festivals.essential}</Text>
-                {checklist.essential.map((item) => renderChecklistRow(item, true))}
+                <Text style={styles.subsectionTitle}>
+                  {t.festivals.essential}
+                </Text>
+                {checklist.essential.map((item, idx) =>
+                  renderChecklistItem(
+                    item,
+                    true,
+                    idx === checklist.essential.length - 1,
+                  ),
+                )}
               </View>
             ) : null}
 
             {checklist.optional.length > 0 ? (
-              <View style={styles.subsectionBlock}>
-                <Text style={styles.subsectionTitle}>{t.festivals.optional}</Text>
-                {checklist.optional.map((item) => renderChecklistRow(item, false))}
+              <View style={styles.subsectionBlockLast}>
+                <Text style={styles.subsectionTitle}>
+                  {t.festivals.optional}
+                </Text>
+                {checklist.optional.map((item, idx) =>
+                  renderChecklistItem(
+                    item,
+                    false,
+                    idx === checklist.optional.length - 1,
+                  ),
+                )}
               </View>
             ) : null}
           </>
         )}
-      </View>
+      </Card>
     </ScrollView>
   );
 }
@@ -272,244 +412,113 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: SPACING.md,
-    paddingBottom: SPACING.xxl,
   },
   centerContainer: {
     flex: 1,
     justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: SPACING.lg,
     backgroundColor: COLORS.background,
   },
-  loadingText: {
-    marginTop: SPACING.sm,
-    color: COLORS.textMuted,
-    fontSize: FONT_SIZES.body,
-  },
-  errorText: {
-    color: COLORS.error,
-    fontSize: FONT_SIZES.bodyLarge,
-    textAlign: 'center',
+  sectionCard: {
     marginBottom: SPACING.md,
-  },
-  retryBtn: {
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.sm,
-    borderRadius: BORDER_RADIUS.md,
-  },
-  retryBtnText: {
-    color: COLORS.textOnPrimary,
-    fontWeight: '700',
-    fontSize: FONT_SIZES.body,
-  },
-  headerCard: {
-    backgroundColor: COLORS.surface,
-    padding: SPACING.lg,
-    borderRadius: BORDER_RADIUS.lg,
-    marginBottom: SPACING.md,
-    ...SHADOWS.sm,
   },
   headerTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     gap: SPACING.sm,
+    marginBottom: SPACING.sm,
   },
   festivalName: {
     flex: 1,
-    fontSize: FONT_SIZES.heading,
-    fontWeight: 'bold',
+    flexShrink: 1,
+    ...TYPOGRAPHY.heading,
     color: COLORS.primary,
   },
-  statusChip: {
-    backgroundColor: '#FFF0ED',
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  statusChipText: {
-    fontSize: FONT_SIZES.caption,
-    fontWeight: '700',
-    color: COLORS.primary,
+  datesList: {
+    gap: SPACING.xs,
   },
   dateRow: {
-    fontSize: FONT_SIZES.body,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  bsDateText: {
+    flex: 1,
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.semibold,
     color: COLORS.secondary,
-    fontWeight: '600',
-    marginTop: SPACING.xs,
   },
-  adDateRow: {
-    fontSize: FONT_SIZES.caption,
+  adDateText: {
+    flex: 1,
+    ...TYPOGRAPHY.body,
     color: COLORS.textSecondary,
-    marginTop: 2,
   },
-  holidayChip: {
-    alignSelf: 'flex-start',
-    backgroundColor: COLORS.surfaceElevated,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 2,
-    borderRadius: BORDER_RADIUS.full,
+  badgesRow: {
     marginTop: SPACING.sm,
-  },
-  holidayChipText: {
-    fontSize: FONT_SIZES.caption,
-    color: COLORS.textSecondary,
-    fontWeight: '600',
   },
   description: {
-    fontSize: FONT_SIZES.bodyLarge,
+    ...TYPOGRAPHY.bodyLarge,
     color: COLORS.textPrimary,
-    marginTop: SPACING.sm,
-    lineHeight: 22,
-  },
-  sectionCard: {
-    backgroundColor: COLORS.surface,
-    padding: SPACING.lg,
-    borderRadius: BORDER_RADIUS.lg,
-    marginBottom: SPACING.md,
-    ...SHADOWS.sm,
-  },
-  sectionTitle: {
-    fontSize: FONT_SIZES.subtitle,
-    fontWeight: 'bold',
-    color: COLORS.secondary,
-    marginBottom: SPACING.md,
+    marginTop: SPACING.md,
   },
   sectionBody: {
-    fontSize: FONT_SIZES.body,
+    ...TYPOGRAPHY.bodyLarge,
     color: COLORS.textSecondary,
-    lineHeight: 22,
   },
-  emptySectionText: {
-    fontSize: FONT_SIZES.body,
-    color: COLORS.textMuted,
+  inlineEmptyState: {
+    paddingVertical: SPACING.md,
+    paddingHorizontal: SPACING.sm,
   },
-  stepItem: {
-    flexDirection: 'row',
+  progressWrap: {
     marginBottom: SPACING.md,
-    alignItems: 'flex-start',
+    padding: SPACING.sm,
+    borderRadius: BORDER_RADIUS.md,
+    backgroundColor: COLORS.surfaceElevated,
   },
-  stepBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: COLORS.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: SPACING.sm,
-    marginTop: 2,
-  },
-  stepBadgeText: {
-    color: COLORS.textOnPrimary,
-    fontWeight: 'bold',
-    fontSize: FONT_SIZES.caption,
-  },
-  stepContent: {
-    flex: 1,
-  },
-  stepTitle: {
-    fontSize: FONT_SIZES.bodyLarge,
-    fontWeight: 'bold',
-    color: COLORS.textPrimary,
-  },
-  stepDesc: {
-    fontSize: FONT_SIZES.body,
-    color: COLORS.textSecondary,
-    marginTop: 2,
-    lineHeight: 20,
-  },
-  checklistHeaderRow: {
+  progressLabelRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    marginBottom: SPACING.xs,
   },
   progressText: {
-    fontSize: FONT_SIZES.caption,
+    flex: 1,
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.medium,
     color: COLORS.textSecondary,
-    fontWeight: '600',
-    marginBottom: SPACING.md,
+  },
+  progressCount: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.textSecondary,
+  },
+  progressTextComplete: {
+    color: COLORS.success,
+  },
+  progressTrack: {
+    height: COMPONENT_SIZES.progressBarHeight,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.border,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.primary,
+  },
+  progressFillComplete: {
+    backgroundColor: COLORS.success,
   },
   subsectionBlock: {
     marginBottom: SPACING.md,
   },
+  subsectionBlockLast: {
+    marginBottom: 0,
+  },
   subsectionTitle: {
-    fontSize: FONT_SIZES.body,
-    fontWeight: '700',
+    ...TYPOGRAPHY.subtitle,
     color: COLORS.textPrimary,
     marginBottom: SPACING.xs,
-  },
-  checklistItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: SPACING.sm,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.divider,
-  },
-  checkbox: {
-    width: 24,
-    height: 24,
-    borderRadius: BORDER_RADIUS.sm,
-    borderWidth: 2,
-    borderColor: COLORS.border,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: SPACING.sm,
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  checkboxChecked: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  checkboxMark: {
-    color: COLORS.textOnPrimary,
-    fontWeight: 'bold',
-    fontSize: 14,
-  },
-  checkItemInfo: {
-    flex: 1,
-  },
-  checkItemHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: SPACING.xs,
-  },
-  checkItemName: {
-    fontSize: FONT_SIZES.bodyLarge,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
-  },
-  checkItemDone: {
-    textDecorationLine: 'line-through',
-    color: COLORS.textMuted,
-  },
-  essentialChip: {
-    backgroundColor: '#FFF0ED',
-    paddingHorizontal: SPACING.xs,
-    paddingVertical: 2,
-    borderRadius: BORDER_RADIUS.sm,
-  },
-  essentialText: {
-    fontSize: 10,
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  optionalChip: {
-    backgroundColor: COLORS.surfaceElevated,
-    paddingHorizontal: SPACING.xs,
-    paddingVertical: 2,
-    borderRadius: BORDER_RADIUS.sm,
-  },
-  optionalText: {
-    fontSize: 10,
-    color: COLORS.textSecondary,
-    fontWeight: '700',
-  },
-  checkItemQty: {
-    fontSize: FONT_SIZES.caption,
-    color: COLORS.textMuted,
-    marginTop: 2,
   },
 });

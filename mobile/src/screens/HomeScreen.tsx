@@ -1,14 +1,35 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
+  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
-import { BORDER_RADIUS, COLORS, FONT_SIZES, SHADOWS, SPACING } from '../constants/theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FestivalListCard } from '../components/festivals/FestivalListCard';
+import { HomeSkeleton } from '../components/festivals/FestivalSkeletons';
+import {
+  AppIcon,
+  Card,
+  EmptyState,
+  ErrorState,
+  ScreenHeader,
+  SectionHeader,
+} from '../components/ui';
+import {
+  BORDER_RADIUS,
+  BORDER_WIDTH,
+  COLORS,
+  FONT_WEIGHTS,
+  ICON_SIZES,
+  OPACITY,
+  SHADOWS,
+  SPACING,
+  TOUCH_TARGET,
+  TYPOGRAPHY,
+} from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { getTodayFestivals, getUpcomingFestivals } from '../services/festivalService';
@@ -17,8 +38,10 @@ import { formatDaysUntilLabel } from '../utils/dateUtils';
 import { extractReadableError } from '../utils/errorMessages';
 
 export default function HomeScreen({ navigation }: any) {
+  const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { t, language, toggleLanguage } = useLanguage();
+
   const [upcomingFestivals, setUpcomingFestivals] = useState<FestivalSummary[]>([]);
   const [todayFestival, setTodayFestival] = useState<FestivalSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -56,123 +79,152 @@ export default function HomeScreen({ navigation }: any) {
   const getFestivalName = (f: FestivalSummary) => (language === 'ne' ? f.name_ne : f.name_en);
   const getBsDate = (f: FestivalSummary) => (language === 'ne' ? f.date_bs.ne : f.date_bs.en);
   const displayName = user?.first_name?.trim() || user?.username || '';
+  const greetingEyebrow = displayName
+    ? `${t.festivals.greeting}, ${displayName}`
+    : t.festivals.greeting;
 
   const renderHeader = () => (
     <View>
-      <View style={styles.header}>
-        <View style={styles.headerTextWrap}>
-          <Text style={styles.greeting}>
-            {t.festivals.greeting}{displayName ? `, ${displayName}` : ''}
-          </Text>
-          <Text style={styles.appName}>{t.app.name}</Text>
-          <Text style={styles.tagline}>{t.app.tagline}</Text>
-        </View>
-        <TouchableOpacity style={styles.langButton} onPress={toggleLanguage}>
-          <Text style={styles.langButtonText}>{language === 'en' ? 'ने' : 'EN'}</Text>
-        </TouchableOpacity>
-      </View>
+      <ScreenHeader
+        eyebrow={greetingEyebrow}
+        title={t.app.name}
+        subtitle={t.app.tagline}
+        rightAccessory={
+          <Pressable
+            onPress={toggleLanguage}
+            accessibilityRole="button"
+            accessibilityLabel={t.profile.switchLanguage}
+            style={({ pressed }) => [
+              styles.langButton,
+              pressed && styles.langButtonPressed,
+            ]}
+          >
+            <AppIcon name="globe" size={ICON_SIZES.sm} color={COLORS.primary} />
+            <Text style={styles.langButtonText}>
+              {language === 'en' ? t.profile.nepali : t.profile.english}
+            </Text>
+          </Pressable>
+        }
+      />
 
-      {todayFestival ? (
-        <TouchableOpacity
+      {!loading && !errorMessage && todayFestival ? (
+        <Card
+          variant="default"
+          padding="lg"
+          onPress={() =>
+            navigation.navigate('FestivalDetail', { slug: todayFestival.slug })
+          }
+          accessibilityLabel={`${t.festivals.today}: ${getFestivalName(todayFestival)}`}
           style={styles.todayBanner}
-          onPress={() => navigation.navigate('FestivalDetail', { slug: todayFestival.slug })}
         >
-          <View style={styles.todayBadge}>
-            <Text style={styles.todayBadgeText}>{t.festivals.today}</Text>
+          <View style={styles.todayTopRow}>
+            <View style={styles.todayBadge}>
+              <AppIcon
+                name="flame"
+                size={ICON_SIZES.xs}
+                color={COLORS.primaryDark}
+              />
+              <Text style={styles.todayBadgeText}>{t.festivals.today}</Text>
+            </View>
+
+            {todayFestival.is_national_holiday ? (
+              <View style={styles.todayHolidayBadge}>
+                <AppIcon
+                  name="flag"
+                  size={ICON_SIZES.xs}
+                  color={COLORS.textOnPrimary}
+                />
+                <Text style={styles.todayHolidayText}>
+                  {t.festivals.holiday}
+                </Text>
+              </View>
+            ) : null}
           </View>
+
           <Text style={styles.todayName}>{getFestivalName(todayFestival)}</Text>
-          <Text style={styles.todayDate}>
-            {getBsDate(todayFestival)} · {todayFestival.date_ad}
-          </Text>
-        </TouchableOpacity>
+
+          <View style={styles.todayDateBlock}>
+            <Text style={styles.todayDate}>
+              {t.festivals.bsDateLabel}: {getBsDate(todayFestival)}
+            </Text>
+            <Text style={styles.todayDate}>
+              {t.festivals.adDateLabel}: {todayFestival.date_ad}
+            </Text>
+          </View>
+
+          <View style={styles.todayCtaRow}>
+            <Text style={styles.todayCtaText}>{t.festivals.viewDetails}</Text>
+            <AppIcon
+              name="chevron-right"
+              size={ICON_SIZES.sm}
+              color={COLORS.textOnPrimary}
+            />
+          </View>
+        </Card>
       ) : null}
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>{t.common.quickAccess}</Text>
-        <View style={styles.quickActions}>
-          <TouchableOpacity
-            style={styles.quickAction}
-            onPress={() => navigation.navigate('CalendarTab')}
-          >
-            <Text style={styles.quickActionEmoji}>📅</Text>
-            <Text style={styles.quickActionText}>{t.tabs.calendar}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.quickAction}
-            onPress={() => navigation.navigate('ProfileTab')}
-          >
-            <Text style={styles.quickActionEmoji}>👤</Text>
-            <Text style={styles.quickActionText}>{t.tabs.profile}</Text>
-          </TouchableOpacity>
+      {!loading && !errorMessage ? (
+        <View style={styles.sectionHeaderWrap}>
+          <SectionHeader
+            title={t.festivals.upcoming}
+            icon={
+              <AppIcon
+                name="calendar"
+                size={ICON_SIZES.md}
+                color={COLORS.secondary}
+              />
+            }
+            style={styles.sectionHeader}
+          />
         </View>
-      </View>
-
-      <View style={styles.sectionHeaderRow}>
-        <Text style={styles.sectionTitle}>{t.festivals.upcoming}</Text>
-      </View>
+      ) : null}
     </View>
   );
 
-  const renderFestivalItem = ({ item }: { item: FestivalSummary }) => {
-    const statusText = formatDaysUntilLabel(item.days_until, t.festivals);
-    return (
-      <TouchableOpacity
-        style={styles.festivalCard}
-        onPress={() => navigation.navigate('FestivalDetail', { slug: item.slug })}
-      >
-        <View style={styles.festivalIcon}>
-          <Text style={styles.festivalEmoji}>{item.is_national_holiday ? '🏳️' : '🪔'}</Text>
-        </View>
-        <View style={styles.festivalInfo}>
-          <Text style={styles.festivalName}>{getFestivalName(item)}</Text>
-          <Text style={styles.festivalDate}>
-            {t.festivals.bsDateLabel}: {getBsDate(item)}
-          </Text>
-          <Text style={styles.festivalDate}>
-            {t.festivals.adDateLabel}: {item.date_ad}
-          </Text>
-        </View>
-        <View style={styles.daysBadge}>
-          <Text style={styles.daysBadgeText}>{statusText}</Text>
-        </View>
-      </TouchableOpacity>
-    );
-  };
+  const renderFestivalItem = ({ item }: { item: FestivalSummary }) => (
+    <FestivalListCard
+      festival={item}
+      name={getFestivalName(item)}
+      bsDate={getBsDate(item)}
+      bsDateLabel={t.festivals.bsDateLabel}
+      adDateLabel={t.festivals.adDateLabel}
+      statusLabel={formatDaysUntilLabel(item.days_until, t.festivals)}
+      onPress={() => navigation.navigate('FestivalDetail', { slug: item.slug })}
+    />
+  );
 
   const renderEmptyOrError = () => {
     if (loading) {
-      return (
-        <View style={styles.stateBox}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-          <Text style={styles.stateText}>{t.common.loading}</Text>
-        </View>
-      );
+      return <HomeSkeleton />;
     }
 
     if (errorMessage) {
       return (
-        <View style={styles.stateBox}>
-          <Text style={styles.errorText}>{errorMessage}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={loadData}>
-            <Text style={styles.retryBtnText}>{t.common.retry}</Text>
-          </TouchableOpacity>
-        </View>
+        <ErrorState
+          message={errorMessage}
+          retryLabel={t.common.retry}
+          onRetry={loadData}
+          retrying={refreshing}
+        />
       );
     }
 
     return (
-      <View style={styles.stateBox}>
-        <Text style={styles.emptyEmoji}>🎪</Text>
-        <Text style={styles.stateText}>{t.festivals.noUpcoming}</Text>
-      </View>
+      <EmptyState
+        iconName="calendar"
+        message={t.festivals.noUpcoming}
+      />
     );
   };
 
   return (
     <FlatList
       style={styles.container}
-      contentContainerStyle={styles.listContent}
-      data={errorMessage ? [] : upcomingFestivals}
+      contentContainerStyle={[
+        styles.listContent,
+        { paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.lg },
+      ]}
+      data={loading || errorMessage ? [] : upcomingFestivals}
       keyExtractor={(item) => String(item.id)}
       renderItem={renderFestivalItem}
       ListHeaderComponent={renderHeader}
@@ -196,193 +248,102 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.background,
   },
   listContent: {
-    paddingBottom: SPACING.xxl,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: SPACING.lg,
-    paddingTop: 60,
-    paddingBottom: SPACING.md,
-  },
-  headerTextWrap: {
-    flex: 1,
-    paddingRight: SPACING.sm,
-  },
-  greeting: {
-    fontSize: FONT_SIZES.body,
-    color: COLORS.textSecondary,
-    fontWeight: '600',
-  },
-  appName: {
-    fontSize: FONT_SIZES.heading,
-    fontWeight: '800',
-    color: COLORS.primary,
-  },
-  tagline: {
-    fontSize: FONT_SIZES.caption,
-    color: COLORS.textSecondary,
-    marginTop: 2,
+    flexGrow: 1,
   },
   langButton: {
-    backgroundColor: COLORS.surfaceElevated,
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    backgroundColor: COLORS.surface,
     paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
     borderRadius: BORDER_RADIUS.full,
-    borderWidth: 1,
+    borderWidth: BORDER_WIDTH.hairline,
     borderColor: COLORS.border,
+    ...SHADOWS.sm,
+  },
+  langButtonPressed: {
+    opacity: OPACITY.pressed,
+    backgroundColor: COLORS.surfaceElevated,
   },
   langButtonText: {
-    fontSize: FONT_SIZES.body,
-    fontWeight: '700',
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.semibold,
     color: COLORS.primary,
   },
   todayBanner: {
     marginHorizontal: SPACING.lg,
-    marginTop: SPACING.md,
-    padding: SPACING.lg,
-    borderRadius: BORDER_RADIUS.lg,
+    marginTop: SPACING.xs,
+    marginBottom: SPACING.lg,
+    borderRadius: BORDER_RADIUS.xl,
     backgroundColor: COLORS.primary,
-    ...SHADOWS.md,
+    borderColor: COLORS.primaryDark,
+    ...SHADOWS.lg,
+  },
+  todayTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: SPACING.sm,
+    marginBottom: SPACING.sm,
   },
   todayBadge: {
-    backgroundColor: 'rgba(255,255,255,0.25)',
-    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    backgroundColor: COLORS.surface,
     paddingHorizontal: SPACING.sm,
     paddingVertical: SPACING.xs,
     borderRadius: BORDER_RADIUS.full,
-    marginBottom: SPACING.sm,
   },
   todayBadgeText: {
-    color: COLORS.textOnPrimary,
-    fontSize: FONT_SIZES.caption,
-    fontWeight: '600',
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.primaryDark,
   },
-  todayName: {
-    color: COLORS.textOnPrimary,
-    fontSize: FONT_SIZES.title,
-    fontWeight: '800',
-  },
-  todayDate: {
-    color: 'rgba(255,255,255,0.9)',
-    fontSize: FONT_SIZES.body,
-    marginTop: SPACING.xs,
-  },
-  section: {
-    marginTop: SPACING.lg,
-    paddingHorizontal: SPACING.lg,
-  },
-  sectionHeaderRow: {
-    marginTop: SPACING.lg,
-    paddingHorizontal: SPACING.lg,
-  },
-  sectionTitle: {
-    fontSize: FONT_SIZES.subtitle,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.md,
-  },
-  festivalCard: {
+  todayHolidayBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    marginHorizontal: SPACING.lg,
-    padding: SPACING.md,
-    borderRadius: BORDER_RADIUS.md,
-    marginBottom: SPACING.sm,
-    ...SHADOWS.sm,
-  },
-  festivalIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: BORDER_RADIUS.md,
-    backgroundColor: COLORS.surfaceElevated,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  festivalEmoji: {
-    fontSize: 24,
-  },
-  festivalInfo: {
-    flex: 1,
-    marginLeft: SPACING.md,
-    marginRight: SPACING.sm,
-  },
-  festivalName: {
-    fontSize: FONT_SIZES.bodyLarge,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
-  },
-  festivalDate: {
-    fontSize: FONT_SIZES.caption,
-    color: COLORS.textSecondary,
-    marginTop: 2,
-  },
-  daysBadge: {
-    backgroundColor: COLORS.surfaceElevated,
+    gap: SPACING.xs,
+    backgroundColor: COLORS.primaryDark,
     paddingHorizontal: SPACING.sm,
     paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.md,
+    borderRadius: BORDER_RADIUS.full,
   },
-  daysBadgeText: {
-    fontSize: FONT_SIZES.caption,
-    fontWeight: '700',
-    color: COLORS.primary,
-  },
-  quickActions: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  quickAction: {
-    flex: 1,
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    padding: SPACING.md,
-    borderRadius: BORDER_RADIUS.md,
-    marginHorizontal: SPACING.xs,
-    ...SHADOWS.sm,
-  },
-  quickActionEmoji: {
-    fontSize: 28,
-    marginBottom: SPACING.sm,
-  },
-  quickActionText: {
-    fontSize: FONT_SIZES.caption,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
-    textAlign: 'center',
-  },
-  stateBox: {
-    alignItems: 'center',
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.xl,
-  },
-  emptyEmoji: {
-    fontSize: 48,
-    marginBottom: SPACING.sm,
-  },
-  stateText: {
-    fontSize: FONT_SIZES.body,
-    color: COLORS.textMuted,
-    marginTop: SPACING.sm,
-    textAlign: 'center',
-  },
-  errorText: {
-    fontSize: FONT_SIZES.body,
-    color: COLORS.error,
-    textAlign: 'center',
-    marginBottom: SPACING.md,
-  },
-  retryBtn: {
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.sm,
-    borderRadius: BORDER_RADIUS.md,
-  },
-  retryBtnText: {
+  todayHolidayText: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.semibold,
     color: COLORS.textOnPrimary,
-    fontWeight: '700',
-    fontSize: FONT_SIZES.body,
+  },
+  todayName: {
+    ...TYPOGRAPHY.heading,
+    color: COLORS.textOnPrimary,
+  },
+  todayDateBlock: {
+    marginTop: SPACING.xs,
+    gap: SPACING.xxs,
+  },
+  todayDate: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.textOnPrimary,
+  },
+  todayCtaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: SPACING.xs,
+    marginTop: SPACING.md,
+  },
+  todayCtaText: {
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.textOnPrimary,
+  },
+  sectionHeaderWrap: {
+    paddingHorizontal: SPACING.lg,
+  },
+  sectionHeader: {
+    marginBottom: SPACING.sm,
   },
 });

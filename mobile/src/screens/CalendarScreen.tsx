@@ -1,30 +1,42 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
+  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
-import { BORDER_RADIUS, COLORS, FONT_SIZES, SHADOWS, SPACING } from '../constants/theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FestivalListCard } from '../components/festivals/FestivalListCard';
+import { FestivalListSkeleton } from '../components/festivals/FestivalSkeletons';
+import {
+  AppIcon,
+  EmptyState,
+  ErrorState,
+  ScreenHeader,
+} from '../components/ui';
+import {
+  BORDER_RADIUS,
+  BORDER_WIDTH,
+  COLORS,
+  COMPONENT_SIZES,
+  FONT_WEIGHTS,
+  ICON_SIZES,
+  OPACITY,
+  SHADOWS,
+  SPACING,
+  TOUCH_TARGET,
+  TYPOGRAPHY,
+} from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
 import { getCalendarFestivals } from '../services/festivalService';
 import { FestivalSummary } from '../types/api';
-import { formatDaysUntilLabel, getDayFromIsoDate } from '../utils/dateUtils';
+import { formatDaysUntilLabel } from '../utils/dateUtils';
 import { extractReadableError } from '../utils/errorMessages';
 
-const MONTHS_EN = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-];
-const MONTHS_NE = [
-  'जनवरी', 'फेब्रुअरी', 'मार्च', 'अप्रिल', 'मे', 'जुन',
-  'जुलाई', 'अगस्ट', 'सेप्टेम्बर', 'अक्टोबर', 'नोभेम्बर', 'डिसेम्बर',
-];
-
 export default function CalendarScreen({ navigation }: any) {
+  const insets = useSafeAreaInsets();
   const { t, language } = useLanguage();
   const now = new Date();
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
@@ -78,115 +90,140 @@ export default function CalendarScreen({ navigation }: any) {
     }
   };
 
-  const months = language === 'ne' ? MONTHS_NE : MONTHS_EN;
+  const months = t.festivals.months;
   const getName = (f: FestivalSummary) => (language === 'ne' ? f.name_ne : f.name_en);
   const getBsDate = (f: FestivalSummary) => (language === 'ne' ? f.date_bs.ne : f.date_bs.en);
 
   const renderHeader = () => (
-    <View style={styles.headerBlock}>
-      <Text style={styles.title}>{t.tabs.calendar}</Text>
+    <View>
+      <ScreenHeader title={t.tabs.calendar} />
 
       <View style={styles.selectorsRow}>
         {/* Year selector */}
-        <View style={styles.selectorPill}>
-          <TouchableOpacity onPress={() => setSelectedYear((y) => y - 1)}>
-            <Text style={styles.arrow}>◀</Text>
-          </TouchableOpacity>
+        <View style={[styles.selectorPill, styles.yearPill]}>
+          <Pressable
+            onPress={() => setSelectedYear((y) => y - 1)}
+            accessibilityRole="button"
+            accessibilityLabel={t.festivals.previousYear}
+            style={({ pressed }) => [
+              styles.navButton,
+              pressed && styles.navButtonPressed,
+            ]}
+          >
+            <AppIcon
+              name="chevron-left"
+              size={ICON_SIZES.md}
+              color={COLORS.primary}
+            />
+          </Pressable>
+
           <Text style={styles.selectorText}>{selectedYear}</Text>
-          <TouchableOpacity onPress={() => setSelectedYear((y) => y + 1)}>
-            <Text style={styles.arrow}>▶</Text>
-          </TouchableOpacity>
+
+          <Pressable
+            onPress={() => setSelectedYear((y) => y + 1)}
+            accessibilityRole="button"
+            accessibilityLabel={t.festivals.nextYear}
+            style={({ pressed }) => [
+              styles.navButton,
+              pressed && styles.navButtonPressed,
+            ]}
+          >
+            <AppIcon
+              name="chevron-right"
+              size={ICON_SIZES.md}
+              color={COLORS.primary}
+            />
+          </Pressable>
         </View>
 
         {/* Month selector */}
         <View style={[styles.selectorPill, styles.monthPill]}>
-          <TouchableOpacity onPress={handlePrevMonth}>
-            <Text style={styles.arrow}>◀</Text>
-          </TouchableOpacity>
-          <Text style={styles.selectorText} numberOfLines={1}>
+          <Pressable
+            onPress={handlePrevMonth}
+            accessibilityRole="button"
+            accessibilityLabel={t.festivals.previousMonth}
+            style={({ pressed }) => [
+              styles.navButton,
+              pressed && styles.navButtonPressed,
+            ]}
+          >
+            <AppIcon
+              name="chevron-left"
+              size={ICON_SIZES.md}
+              color={COLORS.primary}
+            />
+          </Pressable>
+
+          <Text style={styles.monthText} numberOfLines={1}>
             {months[selectedMonth - 1]}
           </Text>
-          <TouchableOpacity onPress={handleNextMonth}>
-            <Text style={styles.arrow}>▶</Text>
-          </TouchableOpacity>
+
+          <Pressable
+            onPress={handleNextMonth}
+            accessibilityRole="button"
+            accessibilityLabel={t.festivals.nextMonth}
+            style={({ pressed }) => [
+              styles.navButton,
+              pressed && styles.navButtonPressed,
+            ]}
+          >
+            <AppIcon
+              name="chevron-right"
+              size={ICON_SIZES.md}
+              color={COLORS.primary}
+            />
+          </Pressable>
         </View>
       </View>
     </View>
   );
 
-  const renderItem = ({ item }: { item: FestivalSummary }) => {
-    const statusLabel = formatDaysUntilLabel(item.days_until, t.festivals);
-    return (
-      <TouchableOpacity
-        style={styles.calendarItem}
-        onPress={() => navigation.navigate('FestivalDetail', { slug: item.slug })}
-      >
-        <View style={styles.dateBox}>
-          <Text style={styles.dateDay}>{getDayFromIsoDate(item.date_start)}</Text>
-        </View>
-        <View style={styles.calendarInfo}>
-          <Text style={styles.calendarName}>{getName(item)}</Text>
-          <Text style={styles.dateLine}>
-            {t.festivals.bsDateLabel}: {getBsDate(item)}
-          </Text>
-          <Text style={styles.dateLine}>
-            {t.festivals.adDateLabel}: {item.date_ad}
-          </Text>
-          <View style={styles.badges}>
-            <View style={styles.statusBadge}>
-              <Text style={styles.statusBadgeText}>{statusLabel}</Text>
-            </View>
-            {item.is_national_holiday ? (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>🏳️ {t.festivals.holiday}</Text>
-              </View>
-            ) : null}
-            {item.is_featured ? (
-              <View style={[styles.badge, styles.featuredBadge]}>
-                <Text style={[styles.badgeText, styles.featuredBadgeText]}>
-                  ⭐ {t.festivals.featured}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-        </View>
-      </TouchableOpacity>
-    );
-  };
+  const renderItem = ({ item }: { item: FestivalSummary }) => (
+    <FestivalListCard
+      festival={item}
+      name={getName(item)}
+      bsDate={getBsDate(item)}
+      bsDateLabel={t.festivals.bsDateLabel}
+      adDateLabel={t.festivals.adDateLabel}
+      statusLabel={formatDaysUntilLabel(item.days_until, t.festivals)}
+      holidayLabel={t.festivals.holiday}
+      featuredLabel={t.festivals.featured}
+      showMetaBadges
+      onPress={() => navigation.navigate('FestivalDetail', { slug: item.slug })}
+    />
+  );
 
   const renderEmpty = () => {
     if (loading) {
-      return (
-        <View style={styles.stateBox}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-          <Text style={styles.stateText}>{t.common.loading}</Text>
-        </View>
-      );
+      return <FestivalListSkeleton count={4} />;
     }
 
     if (errorMessage) {
       return (
-        <View style={styles.stateBox}>
-          <Text style={styles.errorText}>{errorMessage}</Text>
-          <TouchableOpacity style={styles.retryBtn} onPress={loadCalendar}>
-            <Text style={styles.retryBtnText}>{t.common.retry}</Text>
-          </TouchableOpacity>
-        </View>
+        <ErrorState
+          message={errorMessage}
+          retryLabel={t.common.retry}
+          onRetry={loadCalendar}
+          retrying={refreshing}
+        />
       );
     }
 
     return (
-      <View style={styles.stateBox}>
-        <Text style={styles.emptyEmoji}>📅</Text>
-        <Text style={styles.stateText}>{t.festivals.noMonthFestivals}</Text>
-      </View>
+      <EmptyState
+        iconName="calendar"
+        message={t.festivals.noMonthFestivals}
+      />
     );
   };
 
   return (
     <FlatList
       style={styles.container}
-      contentContainerStyle={styles.listContent}
+      contentContainerStyle={[
+        styles.listContent,
+        { paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.lg },
+      ]}
       data={loading || errorMessage ? [] : festivals}
       keyExtractor={(item) => String(item.id)}
       renderItem={renderItem}
@@ -211,147 +248,54 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.background,
   },
   listContent: {
-    paddingBottom: SPACING.xxl,
-  },
-  headerBlock: {
-    paddingHorizontal: SPACING.lg,
-    paddingTop: 60,
-    paddingBottom: SPACING.md,
-  },
-  title: {
-    fontSize: FONT_SIZES.heading,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.md,
+    flexGrow: 1,
   },
   selectorsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING.sm,
+    paddingHorizontal: SPACING.lg,
+    marginBottom: SPACING.md,
   },
   selectorPill: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: COLORS.surface,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.sm,
     borderRadius: BORDER_RADIUS.full,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
     ...SHADOWS.sm,
+  },
+  yearPill: {
+    minWidth: COMPONENT_SIZES.calendarYearMinWidth,
   },
   monthPill: {
     flex: 1,
+    minWidth: COMPONENT_SIZES.calendarMonthMinWidth,
   },
-  arrow: {
-    fontSize: 14,
-    color: COLORS.primary,
-    paddingHorizontal: SPACING.sm,
+  navButton: {
+    minWidth: TOUCH_TARGET.min,
+    minHeight: TOUCH_TARGET.min,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: BORDER_RADIUS.full,
+  },
+  navButtonPressed: {
+    opacity: OPACITY.pressed,
+    backgroundColor: COLORS.surfaceElevated,
   },
   selectorText: {
-    fontSize: FONT_SIZES.bodyLarge,
-    fontWeight: '700',
+    ...TYPOGRAPHY.subtitle,
+    fontWeight: FONT_WEIGHTS.bold,
     color: COLORS.textPrimary,
-    marginHorizontal: SPACING.xs,
   },
-  calendarItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    marginHorizontal: SPACING.lg,
-    padding: SPACING.md,
-    borderRadius: BORDER_RADIUS.md,
-    marginBottom: SPACING.sm,
-    ...SHADOWS.sm,
-  },
-  dateBox: {
-    width: 48,
-    height: 48,
-    borderRadius: BORDER_RADIUS.md,
-    backgroundColor: COLORS.primaryLight + '20',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  dateDay: {
-    fontSize: FONT_SIZES.title,
-    fontWeight: '800',
-    color: COLORS.primary,
-  },
-  calendarInfo: {
+  monthText: {
+    ...TYPOGRAPHY.subtitle,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.textPrimary,
     flex: 1,
-    marginLeft: SPACING.md,
-  },
-  calendarName: {
-    fontSize: FONT_SIZES.bodyLarge,
-    fontWeight: '600',
-    color: COLORS.textPrimary,
-  },
-  dateLine: {
-    fontSize: FONT_SIZES.caption,
-    color: COLORS.textSecondary,
-    marginTop: 2,
-  },
-  badges: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginTop: SPACING.xs,
-    gap: SPACING.xs,
-  },
-  statusBadge: {
-    backgroundColor: '#FFF0ED',
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 2,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  statusBadgeText: {
-    fontSize: 11,
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  badge: {
-    backgroundColor: COLORS.surfaceElevated,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 2,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  badgeText: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-  },
-  featuredBadge: {
-    backgroundColor: COLORS.accentLight + '40',
-  },
-  featuredBadgeText: {
-    color: COLORS.accent,
-  },
-  stateBox: {
-    alignItems: 'center',
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.xxl,
-  },
-  emptyEmoji: {
-    fontSize: 44,
-    marginBottom: SPACING.sm,
-  },
-  stateText: {
-    fontSize: FONT_SIZES.body,
-    color: COLORS.textMuted,
-    marginTop: SPACING.sm,
     textAlign: 'center',
-  },
-  errorText: {
-    fontSize: FONT_SIZES.body,
-    color: COLORS.error,
-    textAlign: 'center',
-    marginBottom: SPACING.md,
-  },
-  retryBtn: {
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.sm,
-    borderRadius: BORDER_RADIUS.md,
-  },
-  retryBtnText: {
-    color: COLORS.textOnPrimary,
-    fontWeight: '700',
-    fontSize: FONT_SIZES.body,
+    paddingHorizontal: SPACING.xs,
   },
 });
