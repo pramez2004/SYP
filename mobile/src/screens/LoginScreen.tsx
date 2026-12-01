@@ -1,27 +1,42 @@
-import React, { useState } from 'react';
+import React, { ComponentRef, useRef, useState } from 'react';
 import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
-  Alert,
+  StyleSheet,
+  Text,
+  TextInput as RNTextInput,
+  View,
 } from 'react-native';
-import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constants/theme';
-import { useLanguage } from '../context/LanguageContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AuthTopBar, FeedbackBanner, PasswordToggle } from '../components/auth/AuthChrome';
+import { AppIcon, Button, Card, TextInput } from '../components/ui';
+import {
+  BORDER_RADIUS,
+  COLORS,
+  COMPONENT_SIZES,
+  FONT_WEIGHTS,
+  ICON_SIZES,
+  OPACITY,
+  SPACING,
+  TOUCH_TARGET,
+  TYPOGRAPHY,
+} from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { extractReadableError } from '../utils/errorMessages';
 
 export default function LoginScreen({ navigation }: any) {
+  const insets = useSafeAreaInsets();
   const { t, language, toggleLanguage } = useLanguage();
   const { login } = useAuth();
 
+  const passwordInputRef = useRef<ComponentRef<typeof RNTextInput>>(null);
+
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -44,88 +59,116 @@ export default function LoginScreen({ navigation }: any) {
     }
   };
 
+  const containerPaddingStyle = {
+    paddingTop: Math.max(insets.top, SPACING.md) + SPACING.sm,
+    paddingBottom: Math.max(insets.bottom, SPACING.lg) + SPACING.md,
+  };
+
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       style={styles.container}
     >
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* Language switcher button in header */}
-        <View style={styles.topBar}>
-          <TouchableOpacity style={styles.langBadge} onPress={toggleLanguage}>
-            <Text style={styles.langBadgeText}>
-              {language === 'ne' ? t.profile.english : t.profile.nepali}
-            </Text>
-          </TouchableOpacity>
-        </View>
+      <ScrollView
+        contentContainerStyle={[styles.scrollContent, containerPaddingStyle]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.innerWrap}>
+          <AuthTopBar
+            languageLabel={language === 'ne' ? t.profile.english : t.profile.nepali}
+            languageAccessibilityLabel={t.profile.switchLanguage}
+            onToggleLanguage={toggleLanguage}
+          />
 
-        {/* Header */}
-        <View style={styles.header}>
-          <Text style={styles.logoEmoji}>🪔</Text>
-          <Text style={styles.title}>{t.app.name}</Text>
-          <Text style={styles.subtitle}>{t.app.tagline}</Text>
-        </View>
-
-        {/* Login Card */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>{t.auth.login}</Text>
-
-          {errorMessage ? (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>{errorMessage}</Text>
+          <View style={styles.header}>
+            <View style={styles.brandBadge}>
+              <AppIcon
+                name="flame"
+                size={ICON_SIZES.brand}
+                color={COLORS.primary}
+              />
             </View>
-          ) : null}
+            <Text style={styles.title}>{t.app.name}</Text>
+            <Text style={styles.subtitle}>{t.app.tagline}</Text>
+          </View>
 
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>{t.auth.username}</Text>
+          <Card padding="lg" style={styles.card}>
+            <Text accessibilityRole="header" style={styles.cardTitle}>
+              {t.auth.login}
+            </Text>
+
+            <FeedbackBanner message={errorMessage} variant="error" />
+
             <TextInput
-              style={styles.input}
+              label={t.auth.username}
               placeholder={t.auth.username}
-              placeholderTextColor={COLORS.textMuted}
               value={username}
               onChangeText={setUsername}
               autoCapitalize="none"
               autoCorrect={false}
+              autoComplete="username"
+              textContentType="username"
+              returnKeyType="next"
+              onSubmitEditing={() => passwordInputRef.current?.focus()}
+              editable={!loading}
             />
-          </View>
 
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>{t.auth.password}</Text>
             <TextInput
-              style={styles.input}
+              ref={passwordInputRef}
+              label={t.auth.password}
               placeholder={t.auth.password}
-              placeholderTextColor={COLORS.textMuted}
               value={password}
               onChangeText={setPassword}
-              secureTextEntry
+              secureTextEntry={!showPassword}
+              autoComplete="password"
+              textContentType="password"
+              returnKeyType="done"
+              onSubmitEditing={handleLogin}
+              editable={!loading}
+              containerStyle={styles.passwordContainer}
+              rightAccessory={
+                <PasswordToggle
+                  visible={showPassword}
+                  onToggle={() => setShowPassword((prev) => !prev)}
+                  showLabel={t.auth.showPassword}
+                  hideLabel={t.auth.hidePassword}
+                />
+              }
+            />
+
+            <View style={styles.forgotRow}>
+              <Pressable
+                onPress={() => navigation.navigate('ForgotPassword')}
+                accessibilityRole="button"
+                accessibilityLabel={t.auth.forgotPassword}
+                style={({ pressed }) => [
+                  styles.forgotLink,
+                  pressed && styles.linkPressed,
+                ]}
+              >
+                <Text style={styles.forgotLinkText}>{t.auth.forgotPassword}</Text>
+              </Pressable>
+            </View>
+
+            <Button
+              title={t.auth.signIn}
+              onPress={handleLogin}
+              variant="primary"
+              fullWidth
+              loading={loading}
+              disabled={loading}
+            />
+          </Card>
+
+          <View style={styles.footerAction}>
+            <Button
+              title={t.auth.dontHaveAccount}
+              onPress={() => navigation.navigate('Register')}
+              variant="ghost"
+              disabled={loading}
             />
           </View>
-
-          <TouchableOpacity
-            style={styles.forgotPasswordLink}
-            onPress={() => navigation.navigate('ForgotPassword')}
-          >
-            <Text style={styles.forgotPasswordText}>{t.auth.forgotPassword}</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.loginBtn, loading && styles.btnDisabled]}
-            onPress={handleLogin}
-            disabled={loading}
-          >
-            {loading ? (
-              <ActivityIndicator color={COLORS.textOnPrimary} />
-            ) : (
-              <Text style={styles.loginBtnText}>{t.auth.signIn}</Text>
-            )}
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.registerLink}
-            onPress={() => navigation.navigate('Register')}
-          >
-            <Text style={styles.registerLinkText}>{t.auth.dontHaveAccount}</Text>
-          </TouchableOpacity>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -139,121 +182,67 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
+    paddingHorizontal: SPACING.lg,
     justifyContent: 'center',
-    padding: SPACING.lg,
   },
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    marginBottom: SPACING.md,
-  },
-  langBadge: {
-    backgroundColor: COLORS.surface,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  langBadgeText: {
-    fontSize: FONT_SIZES.caption,
-    color: COLORS.primary,
-    fontWeight: '600',
+  innerWrap: {
+    width: '100%',
+    maxWidth: COMPONENT_SIZES.authCardMaxWidth,
+    alignSelf: 'center',
   },
   header: {
     alignItems: 'center',
-    marginBottom: SPACING.xl,
+    marginBottom: SPACING.lg,
   },
-  logoEmoji: {
-    fontSize: 54,
-    marginBottom: SPACING.xs,
+  brandBadge: {
+    width: COMPONENT_SIZES.authBadgeSize,
+    height: COMPONENT_SIZES.authBadgeSize,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: SPACING.sm,
   },
   title: {
-    fontSize: FONT_SIZES.heading,
-    fontWeight: 'bold',
+    ...TYPOGRAPHY.heading,
     color: COLORS.primary,
+    textAlign: 'center',
   },
   subtitle: {
-    fontSize: FONT_SIZES.body,
+    ...TYPOGRAPHY.body,
     color: COLORS.textSecondary,
     marginTop: SPACING.xs,
     textAlign: 'center',
   },
   card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: BORDER_RADIUS.lg,
-    padding: SPACING.lg,
-    ...SHADOWS.md,
+    marginBottom: SPACING.md,
   },
   cardTitle: {
-    fontSize: FONT_SIZES.subtitle,
-    fontWeight: 'bold',
+    ...TYPOGRAPHY.title,
     color: COLORS.textPrimary,
     marginBottom: SPACING.md,
   },
-  errorBox: {
-    backgroundColor: '#FDE8E8',
-    padding: SPACING.sm,
-    borderRadius: BORDER_RADIUS.sm,
-    marginBottom: SPACING.md,
-    borderLeftWidth: 4,
-    borderLeftColor: COLORS.error,
-  },
-  errorText: {
-    color: COLORS.error,
-    fontSize: FONT_SIZES.body,
-  },
-  inputGroup: {
-    marginBottom: SPACING.md,
-  },
-  label: {
-    fontSize: FONT_SIZES.body,
-    fontWeight: '500',
-    color: COLORS.textPrimary,
+  passwordContainer: {
     marginBottom: SPACING.xs,
   },
-  input: {
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    fontSize: FONT_SIZES.bodyLarge,
-    color: COLORS.textPrimary,
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  forgotPasswordLink: {
-    alignSelf: 'flex-end',
+  forgotRow: {
+    alignItems: 'flex-end',
     marginBottom: SPACING.md,
-    marginTop: -SPACING.xs,
   },
-  forgotPasswordText: {
+  forgotLink: {
+    minHeight: TOUCH_TARGET.min,
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.xs,
+  },
+  forgotLinkText: {
+    ...TYPOGRAPHY.body,
     color: COLORS.primary,
-    fontSize: FONT_SIZES.caption,
-    fontWeight: '500',
+    fontWeight: FONT_WEIGHTS.medium,
   },
-  loginBtn: {
-    backgroundColor: COLORS.primary,
-    borderRadius: BORDER_RADIUS.md,
-    paddingVertical: SPACING.md,
+  linkPressed: {
+    opacity: OPACITY.pressed,
+  },
+  footerAction: {
     alignItems: 'center',
-    marginTop: SPACING.sm,
-  },
-  btnDisabled: {
-    opacity: 0.7,
-  },
-  loginBtnText: {
-    color: COLORS.textOnPrimary,
-    fontSize: FONT_SIZES.bodyLarge,
-    fontWeight: 'bold',
-  },
-  registerLink: {
-    marginTop: SPACING.lg,
-    alignItems: 'center',
-  },
-  registerLinkText: {
-    color: COLORS.primary,
-    fontSize: FONT_SIZES.body,
-    fontWeight: '600',
   },
 });

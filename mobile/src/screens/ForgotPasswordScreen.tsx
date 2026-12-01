@@ -1,23 +1,36 @@
 import React, { useState } from 'react';
 import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  StyleSheet,
-  ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
-  Alert,
+  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
-import { COLORS, SPACING, FONT_SIZES, BORDER_RADIUS, SHADOWS } from '../constants/theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AuthTopBar, FeedbackBanner, PasswordToggle } from '../components/auth/AuthChrome';
+import { AppIcon, Button, Card, TextInput } from '../components/ui';
+import { API_ENDPOINTS } from '../constants/config';
+import {
+  BORDER_RADIUS,
+  BORDER_WIDTH,
+  COLORS,
+  COMPONENT_SIZES,
+  FONT_WEIGHTS,
+  ICON_SIZES,
+  OPACITY,
+  SPACING,
+  TOUCH_TARGET,
+  TYPOGRAPHY,
+} from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
 import apiClient from '../services/apiClient';
-import { API_ENDPOINTS } from '../constants/config';
 import { extractReadableError } from '../utils/errorMessages';
 
 export default function ForgotPasswordScreen({ navigation }: any) {
+  const insets = useSafeAreaInsets();
   const { t, language, toggleLanguage } = useLanguage();
 
   const [step, setStep] = useState<'request' | 'confirm'>('request');
@@ -26,6 +39,8 @@ export default function ForgotPasswordScreen({ navigation }: any) {
   const [token, setToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newPassword2, setNewPassword2] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showNewPassword2, setShowNewPassword2] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -91,201 +106,298 @@ export default function ForgotPasswordScreen({ navigation }: any) {
     }
   };
 
+  const switchStep = (target: 'request' | 'confirm') => {
+    setStep(target);
+    setErrorMessage('');
+  };
+
+  const isConfirmStep = step === 'confirm';
+  const stepCounterText = t.auth.stepOf
+    .replace('{current}', isConfirmStep ? '2' : '1')
+    .replace('{total}', '2');
+
+  const containerPaddingStyle = {
+    paddingTop: Math.max(insets.top, SPACING.md) + SPACING.sm,
+    paddingBottom: Math.max(insets.bottom, SPACING.lg) + SPACING.md,
+  };
+
   return (
     <KeyboardAvoidingView
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* Language Switcher */}
-        <View style={styles.topBar}>
-          <TouchableOpacity style={styles.langBadge} onPress={toggleLanguage}>
-            <Text style={styles.langBadgeText}>
-              🌐 {language === 'en' ? t.profile.nepali : t.profile.english}
+      <ScrollView
+        contentContainerStyle={[styles.scrollContent, containerPaddingStyle]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.innerWrap}>
+          <AuthTopBar
+            onBack={() => navigation.navigate('Login')}
+            backLabel={t.common.back}
+            languageLabel={language === 'ne' ? t.profile.english : t.profile.nepali}
+            languageAccessibilityLabel={t.profile.switchLanguage}
+            onToggleLanguage={toggleLanguage}
+          />
+
+          <View style={styles.header}>
+            <View style={styles.brandBadge}>
+              <AppIcon
+                name="lock-reset"
+                size={ICON_SIZES.brand}
+                color={COLORS.primary}
+              />
+            </View>
+            <Text style={styles.appTitle}>{t.app.name}</Text>
+            <Text accessibilityRole="header" style={styles.subtitle}>
+              {t.auth.resetPassword}
             </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Header */}
-        <View style={styles.header}>
-          <Text style={styles.logoEmoji}>🔐</Text>
-          <Text style={styles.appTitle}>{t.app.name}</Text>
-          <Text style={styles.subtitle}>{t.auth.resetPassword}</Text>
-        </View>
-
-        {/* Card Form */}
-        <View style={styles.card}>
-          {/* Step Selector Tabs */}
-          <View style={styles.tabRow}>
-            <TouchableOpacity
-              style={[styles.tabBtn, step === 'request' && styles.tabBtnActive]}
-              onPress={() => {
-                setStep('request');
-                setErrorMessage('');
-              }}
-            >
-              <Text
-                style={[styles.tabBtnText, step === 'request' && styles.tabBtnTextActive]}
-              >
-                1. {t.auth.sendResetLink}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.tabBtn, step === 'confirm' && styles.tabBtnActive]}
-              onPress={() => {
-                setStep('confirm');
-                setErrorMessage('');
-              }}
-            >
-              <Text
-                style={[styles.tabBtnText, step === 'confirm' && styles.tabBtnTextActive]}
-              >
-                2. {t.auth.resetPassword}
-              </Text>
-            </TouchableOpacity>
           </View>
 
-          {/* Messages */}
-          {errorMessage ? (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>{errorMessage}</Text>
+          {/* Connected-circle step indicator */}
+          <View style={styles.stepperWrap}>
+            <Text style={styles.stepCounter}>{stepCounterText}</Text>
+
+            <View style={styles.stepperRow}>
+              <Pressable
+                onPress={() => switchStep('request')}
+                accessibilityRole="button"
+                accessibilityLabel={t.auth.stepRequestLabel}
+                accessibilityState={{ selected: !isConfirmStep }}
+                disabled={loading}
+                style={({ pressed }) => [
+                  styles.stepNode,
+                  pressed && styles.nodePressed,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.stepCircle,
+                    !isConfirmStep
+                      ? styles.stepCircleActive
+                      : styles.stepCircleDone,
+                  ]}
+                >
+                  {isConfirmStep ? (
+                    <AppIcon
+                      name="check"
+                      size={ICON_SIZES.xs}
+                      color={COLORS.primary}
+                    />
+                  ) : (
+                    <Text style={styles.stepNumberActive}>1</Text>
+                  )}
+                </View>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.stepLabel,
+                    !isConfirmStep && styles.stepLabelActive,
+                  ]}
+                >
+                  {t.auth.stepRequestLabel}
+                </Text>
+              </Pressable>
+
+              <View
+                style={[
+                  styles.stepConnector,
+                  isConfirmStep && styles.stepConnectorActive,
+                ]}
+              />
+
+              <Pressable
+                onPress={() => switchStep('confirm')}
+                accessibilityRole="button"
+                accessibilityLabel={t.auth.stepConfirmLabel}
+                accessibilityState={{ selected: isConfirmStep }}
+                disabled={loading}
+                style={({ pressed }) => [
+                  styles.stepNode,
+                  pressed && styles.nodePressed,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.stepCircle,
+                    isConfirmStep
+                      ? styles.stepCircleActive
+                      : styles.stepCircleIdle,
+                  ]}
+                >
+                  <Text
+                    style={
+                      isConfirmStep
+                        ? styles.stepNumberActive
+                        : styles.stepNumberIdle
+                    }
+                  >
+                    2
+                  </Text>
+                </View>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.stepLabel,
+                    isConfirmStep && styles.stepLabelActive,
+                  ]}
+                >
+                  {t.auth.stepConfirmLabel}
+                </Text>
+              </Pressable>
             </View>
-          ) : null}
+          </View>
 
-          {message ? (
-            <View style={styles.successBox}>
-              <Text style={styles.successText}>{message}</Text>
-            </View>
-          ) : null}
+          <Card padding="lg" style={styles.card}>
+            <FeedbackBanner message={errorMessage} variant="error" />
+            <FeedbackBanner message={message} variant="success" />
 
-          {step === 'request' ? (
-            /* Step 1: Request Reset */
-            <View>
-              <Text style={styles.instructionText}>
-                {t.auth.resetLinkSent}
-              </Text>
+            {!isConfirmStep ? (
+              <View>
+                <Text style={styles.instructionText}>
+                  {t.auth.requestResetInstruction}
+                </Text>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>{t.auth.email}</Text>
                 <TextInput
-                  style={styles.input}
-                  placeholder={t.auth.email}
-                  placeholderTextColor={COLORS.textMuted}
+                  label={t.auth.email}
+                  required
+                  placeholder={t.auth.emailPlaceholder}
                   value={email}
                   onChangeText={setEmail}
                   autoCapitalize="none"
+                  autoCorrect={false}
                   keyboardType="email-address"
+                  autoComplete="email"
+                  textContentType="emailAddress"
+                  returnKeyType="done"
+                  onSubmitEditing={handleRequestReset}
+                  editable={!loading}
                 />
+
+                <Button
+                  title={t.auth.sendResetLink}
+                  onPress={handleRequestReset}
+                  variant="primary"
+                  fullWidth
+                  loading={loading}
+                  disabled={loading}
+                />
+
+                <View style={styles.stepToggleWrap}>
+                  <Button
+                    title={t.auth.haveResetToken}
+                    onPress={() => switchStep('confirm')}
+                    variant="ghost"
+                    disabled={loading}
+                  />
+                </View>
               </View>
+            ) : (
+              <View>
+                <Text style={styles.instructionText}>
+                  {t.auth.enterResetDetails}
+                </Text>
 
-              <TouchableOpacity
-                style={[styles.submitBtn, loading && styles.btnDisabled]}
-                onPress={handleRequestReset}
-                disabled={loading}
-              >
-                {loading ? (
-                  <ActivityIndicator color={COLORS.textOnPrimary} />
-                ) : (
-                  <Text style={styles.submitBtnText}>{t.auth.sendResetLink}</Text>
-                )}
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.toggleStepLink}
-                onPress={() => {
-                  setStep('confirm');
-                  setErrorMessage('');
-                }}
-              >
-                <Text style={styles.toggleStepText}>{t.auth.haveResetToken}</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            /* Step 2: Confirm Reset */
-            <View>
-              <Text style={styles.instructionText}>
-                {t.auth.enterResetDetails}
-              </Text>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>{t.auth.resetUid}</Text>
                 <TextInput
-                  style={styles.input}
+                  label={t.auth.resetUid}
+                  required
                   placeholder={t.auth.resetUid}
-                  placeholderTextColor={COLORS.textMuted}
                   value={uid}
                   onChangeText={setUid}
                   autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!loading}
                 />
-              </View>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>{t.auth.resetToken}</Text>
                 <TextInput
-                  style={styles.input}
+                  label={t.auth.resetToken}
+                  required
                   placeholder={t.auth.resetToken}
-                  placeholderTextColor={COLORS.textMuted}
                   value={token}
                   onChangeText={setToken}
                   autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!loading}
                 />
-              </View>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>{t.auth.newPassword}</Text>
                 <TextInput
-                  style={styles.input}
+                  label={t.auth.newPassword}
+                  required
                   placeholder={t.auth.newPassword}
-                  placeholderTextColor={COLORS.textMuted}
                   value={newPassword}
                   onChangeText={setNewPassword}
-                  secureTextEntry
+                  secureTextEntry={!showNewPassword}
+                  autoComplete="new-password"
+                  textContentType="newPassword"
+                  editable={!loading}
+                  rightAccessory={
+                    <PasswordToggle
+                      visible={showNewPassword}
+                      onToggle={() => setShowNewPassword((prev) => !prev)}
+                      showLabel={t.auth.showPassword}
+                      hideLabel={t.auth.hidePassword}
+                    />
+                  }
                 />
-              </View>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.label}>{t.auth.confirmPassword}</Text>
                 <TextInput
-                  style={styles.input}
+                  label={t.auth.confirmPassword}
+                  required
                   placeholder={t.auth.confirmPassword}
-                  placeholderTextColor={COLORS.textMuted}
                   value={newPassword2}
                   onChangeText={setNewPassword2}
-                  secureTextEntry
+                  secureTextEntry={!showNewPassword2}
+                  autoComplete="new-password"
+                  textContentType="newPassword"
+                  returnKeyType="done"
+                  onSubmitEditing={handleConfirmReset}
+                  editable={!loading}
+                  rightAccessory={
+                    <PasswordToggle
+                      visible={showNewPassword2}
+                      onToggle={() => setShowNewPassword2((prev) => !prev)}
+                      showLabel={t.auth.showPassword}
+                      hideLabel={t.auth.hidePassword}
+                    />
+                  }
                 />
+
+                <Button
+                  title={t.auth.resetPassword}
+                  onPress={handleConfirmReset}
+                  variant="primary"
+                  fullWidth
+                  loading={loading}
+                  disabled={loading}
+                />
+
+                <View style={styles.stepToggleWrap}>
+                  <Button
+                    title={t.auth.requestNewToken}
+                    onPress={() => switchStep('request')}
+                    variant="ghost"
+                    disabled={loading}
+                  />
+                </View>
               </View>
+            )}
+          </Card>
 
-              <TouchableOpacity
-                style={[styles.submitBtn, loading && styles.btnDisabled]}
-                onPress={handleConfirmReset}
-                disabled={loading}
-              >
-                {loading ? (
-                  <ActivityIndicator color={COLORS.textOnPrimary} />
-                ) : (
-                  <Text style={styles.submitBtnText}>{t.auth.resetPassword}</Text>
-                )}
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.toggleStepLink}
-                onPress={() => {
-                  setStep('request');
-                  setErrorMessage('');
-                }}
-              >
-                <Text style={styles.toggleStepText}>{t.auth.requestNewToken}</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-
-          <TouchableOpacity
-            style={styles.backLink}
-            onPress={() => navigation.navigate('Login')}
-          >
-            <Text style={styles.backLinkText}>← {t.auth.backToLogin}</Text>
-          </TouchableOpacity>
+          <View style={styles.footerAction}>
+            <Button
+              title={t.auth.backToLogin}
+              onPress={() => navigation.navigate('Login')}
+              variant="ghost"
+              disabled={loading}
+              icon={
+                <AppIcon
+                  name="arrow-left"
+                  size={ICON_SIZES.sm}
+                  color={COLORS.primary}
+                />
+              }
+            />
+          </View>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -299,158 +411,127 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
+    paddingHorizontal: SPACING.lg,
     justifyContent: 'center',
-    padding: SPACING.lg,
   },
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    marginBottom: SPACING.md,
-  },
-  langBadge: {
-    backgroundColor: COLORS.surface,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  langBadgeText: {
-    fontSize: FONT_SIZES.caption,
-    color: COLORS.primary,
-    fontWeight: '600',
+  innerWrap: {
+    width: '100%',
+    maxWidth: COMPONENT_SIZES.authCardMaxWidth,
+    alignSelf: 'center',
   },
   header: {
     alignItems: 'center',
-    marginBottom: SPACING.xl,
+    marginBottom: SPACING.md,
   },
-  logoEmoji: {
-    fontSize: 54,
-    marginBottom: SPACING.xs,
+  brandBadge: {
+    width: COMPONENT_SIZES.authBadgeSize,
+    height: COMPONENT_SIZES.authBadgeSize,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: SPACING.sm,
   },
   appTitle: {
-    fontSize: FONT_SIZES.title,
-    fontWeight: 'bold',
+    ...TYPOGRAPHY.title,
+    fontWeight: FONT_WEIGHTS.bold,
     color: COLORS.primary,
   },
   subtitle: {
-    fontSize: FONT_SIZES.body,
+    ...TYPOGRAPHY.body,
     color: COLORS.textSecondary,
-    marginTop: SPACING.xs,
+    marginTop: SPACING.xxs,
   },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: BORDER_RADIUS.xl,
-    padding: SPACING.xl,
-    ...SHADOWS.md,
-  },
-  tabRow: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: BORDER_RADIUS.md,
-    padding: SPACING.xs,
-    marginBottom: SPACING.lg,
-  },
-  tabBtn: {
-    flex: 1,
-    paddingVertical: SPACING.sm,
-    alignItems: 'center',
-    borderRadius: BORDER_RADIUS.sm,
-  },
-  tabBtnActive: {
-    backgroundColor: COLORS.primary,
-  },
-  tabBtnText: {
-    fontSize: FONT_SIZES.caption,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
-  },
-  tabBtnTextActive: {
-    color: COLORS.textOnPrimary,
-  },
-  instructionText: {
-    fontSize: FONT_SIZES.body,
-    color: COLORS.textSecondary,
-    marginBottom: SPACING.md,
-    lineHeight: 20,
-  },
-  inputGroup: {
+  stepperWrap: {
     marginBottom: SPACING.md,
   },
-  label: {
-    fontSize: FONT_SIZES.body,
-    fontWeight: '500',
-    color: COLORS.textPrimary,
+  stepCounter: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
     marginBottom: SPACING.xs,
   },
-  input: {
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    fontSize: FONT_SIZES.body,
-    color: COLORS.textPrimary,
-    backgroundColor: COLORS.surfaceElevated,
+  stepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.sm,
   },
-  submitBtn: {
+  stepNode: {
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: BORDER_RADIUS.full,
+    flexShrink: 1,
+  },
+  nodePressed: {
+    opacity: OPACITY.pressed,
+  },
+  stepCircle: {
+    width: COMPONENT_SIZES.stepCircleSize,
+    height: COMPONENT_SIZES.stepCircleSize,
+    borderRadius: BORDER_RADIUS.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: BORDER_WIDTH.medium,
+    flexShrink: 0,
+  },
+  stepCircleActive: {
     backgroundColor: COLORS.primary,
-    borderRadius: BORDER_RADIUS.md,
-    paddingVertical: SPACING.md,
-    alignItems: 'center',
-    marginTop: SPACING.sm,
-    ...SHADOWS.sm,
+    borderColor: COLORS.primary,
   },
-  btnDisabled: {
-    opacity: 0.6,
+  stepCircleDone: {
+    backgroundColor: COLORS.primaryLight,
+    borderColor: COLORS.primary,
   },
-  submitBtnText: {
+  stepCircleIdle: {
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.border,
+  },
+  stepNumberActive: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.bold,
     color: COLORS.textOnPrimary,
-    fontSize: FONT_SIZES.bodyLarge,
-    fontWeight: 'bold',
   },
-  toggleStepLink: {
-    alignItems: 'center',
-    marginTop: SPACING.md,
-  },
-  toggleStepText: {
-    color: COLORS.primary,
-    fontSize: FONT_SIZES.body,
-    fontWeight: '500',
-  },
-  backLink: {
-    alignItems: 'center',
-    marginTop: SPACING.lg,
-    paddingTop: SPACING.md,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.divider,
-  },
-  backLinkText: {
+  stepNumberIdle: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.bold,
     color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.body,
   },
-  errorBox: {
-    backgroundColor: '#FFEBEE',
-    borderWidth: 1,
-    borderColor: COLORS.error,
-    borderRadius: BORDER_RADIUS.md,
-    padding: SPACING.sm,
+  stepLabel: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.textSecondary,
+    flexShrink: 1,
+  },
+  stepLabelActive: {
+    color: COLORS.textPrimary,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  stepConnector: {
+    flex: 1,
+    maxWidth: SPACING.xl,
+    height: COMPONENT_SIZES.stepLineThickness,
+    backgroundColor: COLORS.border,
+    borderRadius: BORDER_RADIUS.full,
+  },
+  stepConnectorActive: {
+    backgroundColor: COLORS.primary,
+  },
+  card: {
     marginBottom: SPACING.md,
   },
-  errorText: {
-    color: COLORS.error,
-    fontSize: FONT_SIZES.caption,
-  },
-  successBox: {
-    backgroundColor: '#E8F5E9',
-    borderWidth: 1,
-    borderColor: '#4CAF50',
-    borderRadius: BORDER_RADIUS.md,
-    padding: SPACING.sm,
+  instructionText: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.textSecondary,
     marginBottom: SPACING.md,
   },
-  successText: {
-    color: '#2E7D32',
-    fontSize: FONT_SIZES.caption,
+  stepToggleWrap: {
+    marginTop: SPACING.sm,
+    alignItems: 'center',
+  },
+  footerAction: {
+    alignItems: 'center',
   },
 });

@@ -1,0 +1,225 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  BORDER_RADIUS,
+  BORDER_WIDTH,
+  COLORS,
+  FONT_WEIGHTS,
+  ICON_SIZES,
+  OPACITY,
+  SHADOWS,
+  SPACING,
+  TOUCH_TARGET,
+  TYPOGRAPHY,
+} from '../../constants/theme';
+import { AppIcon } from '../ui';
+
+interface AuthTopBarProps {
+  languageLabel: string;
+  languageAccessibilityLabel: string;
+  onToggleLanguage: () => void;
+  onBack?: () => void;
+  backLabel?: string;
+}
+
+export function AuthTopBar({
+  languageLabel,
+  languageAccessibilityLabel,
+  onToggleLanguage,
+  onBack,
+  backLabel,
+}: AuthTopBarProps) {
+  return (
+    <View style={styles.topBar}>
+      {onBack ? (
+        <Pressable
+          onPress={onBack}
+          accessibilityRole="button"
+          accessibilityLabel={backLabel}
+          style={({ pressed }) => [
+            styles.backButton,
+            pressed && styles.controlPressed,
+          ]}
+        >
+          <AppIcon
+            name="arrow-left"
+            size={ICON_SIZES.sm}
+            color={COLORS.textPrimary}
+          />
+          {backLabel ? <Text style={styles.backText}>{backLabel}</Text> : null}
+        </Pressable>
+      ) : (
+        <View />
+      )}
+
+      <Pressable
+        onPress={onToggleLanguage}
+        accessibilityRole="button"
+        accessibilityLabel={languageAccessibilityLabel}
+        style={({ pressed }) => [
+          styles.langPill,
+          pressed && styles.controlPressed,
+        ]}
+      >
+        <AppIcon name="globe" size={ICON_SIZES.sm} color={COLORS.primary} />
+        <Text style={styles.langText}>{languageLabel}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+interface FeedbackBannerProps {
+  message: string;
+  variant: 'error' | 'success';
+}
+
+export function FeedbackBanner({ message, variant }: FeedbackBannerProps) {
+  if (!message) return null;
+
+  const isError = variant === 'error';
+  return (
+    <View
+      accessibilityLiveRegion="polite"
+      style={[
+        styles.banner,
+        isError ? styles.errorBanner : styles.successBanner,
+      ]}
+    >
+      <View style={styles.bannerIcon}>
+        <AppIcon
+          name={isError ? 'alert' : 'check'}
+          size={ICON_SIZES.sm}
+          color={isError ? COLORS.errorDark : COLORS.success}
+        />
+      </View>
+      <Text
+        style={[
+          styles.bannerText,
+          isError ? styles.errorBannerText : styles.successBannerText,
+        ]}
+      >
+        {message}
+      </Text>
+    </View>
+  );
+}
+
+interface PasswordToggleProps {
+  visible: boolean;
+  onToggle: () => void;
+  showLabel: string;
+  hideLabel: string;
+}
+
+export function PasswordToggle({
+  visible,
+  onToggle,
+  showLabel,
+  hideLabel,
+}: PasswordToggleProps) {
+  return (
+    <Pressable
+      onPress={onToggle}
+      accessibilityRole="button"
+      accessibilityLabel={visible ? hideLabel : showLabel}
+      style={({ pressed }) => [
+        styles.eyeButton,
+        pressed && styles.eyeButtonPressed,
+      ]}
+    >
+      <AppIcon
+        name={visible ? 'eye-off' : 'eye'}
+        size={ICON_SIZES.sm}
+        color={COLORS.textSecondary}
+      />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    marginBottom: SPACING.md,
+  },
+  backButton: {
+    minHeight: TOUCH_TARGET.min,
+    minWidth: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    paddingHorizontal: SPACING.sm,
+    borderRadius: BORDER_RADIUS.full,
+  },
+  backText: {
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.medium,
+    color: COLORS.textPrimary,
+  },
+  langPill: {
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: SPACING.md,
+    borderRadius: BORDER_RADIUS.full,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    ...SHADOWS.sm,
+  },
+  langText: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.primary,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  controlPressed: {
+    opacity: OPACITY.pressed,
+    backgroundColor: COLORS.surfaceElevated,
+  },
+  banner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: SPACING.sm,
+    padding: SPACING.md,
+    borderRadius: BORDER_RADIUS.md,
+    borderLeftWidth: BORDER_WIDTH.focus * 2,
+    marginBottom: SPACING.md,
+  },
+  errorBanner: {
+    backgroundColor: COLORS.errorLight,
+    borderLeftColor: COLORS.error,
+  },
+  successBanner: {
+    backgroundColor: COLORS.successLight,
+    borderLeftColor: COLORS.success,
+  },
+  bannerIcon: {
+    marginTop: SPACING.xxs,
+    flexShrink: 0,
+  },
+  bannerText: {
+    flex: 1,
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.medium,
+  },
+  errorBannerText: {
+    color: COLORS.errorDark,
+  },
+  successBannerText: {
+    color: COLORS.success,
+  },
+  eyeButton: {
+    minWidth: TOUCH_TARGET.min,
+    minHeight: TOUCH_TARGET.min,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -SPACING.sm,
+    borderRadius: BORDER_RADIUS.md,
+  },
+  eyeButtonPressed: {
+    backgroundColor: COLORS.surfaceElevated,
+  },
+});

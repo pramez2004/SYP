@@ -56,6 +56,17 @@ export const ne = {
     logoutConfirm: 'के तपाईं लग आउट गर्न निश्चित हुनुहुन्छ?',
     emailPlaceholder: 'उदा. puja@gmail.com',
     phonePlaceholder: '9800000000',
+    sectionAccount: 'खाता विवरण',
+    sectionPersonal: 'व्यक्तिगत विवरण',
+    sectionCity: 'तपाईंको शहर',
+    sectionSecurity: 'सुरक्षा',
+    stepOf: 'चरण {current} / {total}',
+    stepRequestLabel: 'टोकन माग',
+    stepConfirmLabel: 'नयाँ पासवर्ड',
+    requestResetInstruction:
+      'रिसेट UID र टोकन प्राप्त गर्न तपाईंको खाताको इमेल प्रविष्ट गर्नुहोस्।',
+    showPassword: 'पासवर्ड देखाउनुहोस्',
+    hidePassword: 'पासवर्ड लुकाउनुहोस्',
   },
   festivals: {
     title: 'चाडपर्वहरू',

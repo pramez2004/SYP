@@ -56,6 +56,17 @@ export const en = {
     logoutConfirm: 'Are you sure you want to log out?',
     emailPlaceholder: 'e.g. puja@gmail.com',
     phonePlaceholder: '9800000000',
+    sectionAccount: 'Account details',
+    sectionPersonal: 'Personal info',
+    sectionCity: 'Your city',
+    sectionSecurity: 'Security',
+    stepOf: 'Step {current} of {total}',
+    stepRequestLabel: 'Request token',
+    stepConfirmLabel: 'New password',
+    requestResetInstruction:
+      'Enter the email address for your account to receive a reset UID and token.',
+    showPassword: 'Show password',
+    hidePassword: 'Hide password',
   },
   festivals: {
     title: 'Festivals',

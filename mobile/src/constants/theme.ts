@@ -217,6 +217,7 @@ export const ICON_SIZES = {
   xs: 14,
   sm: 18,
   md: 22,
+  brand: 24,
   lg: 26,
   xl: 30,
 } as const;
@@ -241,9 +242,13 @@ export const COMPONENT_SIZES = {
   checkboxSize: 24,
   ritualCircleSize: 28,
   ritualLineWidth: 2,
+  stepCircleSize: 28,
+  stepLineThickness: 2,
   statusPillPaddingX: 10,
   statusPillPaddingY: 4,
   badgeContainerSize: 56,
+  authBadgeSize: 48,
+  authCardMaxWidth: 480,
   iconStrokeWidth: 2,
 } as const;
 
