@@ -1,19 +1,30 @@
 import React from 'react';
-import { View, Text, ActivityIndicator, StyleSheet } from 'react-native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { ActivityIndicator, PixelRatio, StyleSheet, Text, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { COLORS, FONT_SIZES } from '../constants/theme';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppIcon } from '../components/ui';
+import {
+  BORDER_RADIUS,
+  BORDER_WIDTH,
+  COLORS,
+  COMPONENT_SIZES,
+  FONT_WEIGHTS,
+  ICON_SIZES,
+  SPACING,
+  TYPOGRAPHY,
+} from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 
 // Screens (Sprints 1 & 2)
-import LoginScreen from '../screens/LoginScreen';
-import RegisterScreen from '../screens/RegisterScreen';
+import CalendarScreen from '../screens/CalendarScreen';
+import FestivalDetailScreen from '../screens/FestivalDetailScreen';
 import ForgotPasswordScreen from '../screens/ForgotPasswordScreen';
 import HomeScreen from '../screens/HomeScreen';
-import CalendarScreen from '../screens/CalendarScreen';
+import LoginScreen from '../screens/LoginScreen';
 import ProfileScreen from '../screens/ProfileScreen';
-import FestivalDetailScreen from '../screens/FestivalDetailScreen';
+import RegisterScreen from '../screens/RegisterScreen';
 
 export type AuthStackParamList = {
   Login: undefined;
@@ -36,33 +47,44 @@ const AuthStack = createNativeStackNavigator<AuthStackParamList>();
 const AppStack = createNativeStackNavigator<AppStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
-function TabIcon({ emoji, focused }: { emoji: string; focused: boolean }) {
+const TAB_LABEL_MAX_SCALE = 1.35;
+
+function TabBarLabel({ label, color }: { label: string; color: string }) {
   return (
-    <Text style={{ fontSize: focused ? 22 : 18, opacity: focused ? 1 : 0.6 }}>
-      {emoji}
+    <Text
+      numberOfLines={1}
+      maxFontSizeMultiplier={TAB_LABEL_MAX_SCALE}
+      style={[styles.tabLabel, { color }]}
+    >
+      {label}
     </Text>
   );
 }
 
 function MainTabNavigator() {
+  const insets = useSafeAreaInsets();
   const { t } = useLanguage();
+
+  const bottomPadding = Math.max(insets.bottom, SPACING.sm);
+  const clampedFontScale = Math.min(Math.max(PixelRatio.getFontScale(), 1), TAB_LABEL_MAX_SCALE);
+  const labelExtraHeight = Math.ceil((clampedFontScale - 1) * TYPOGRAPHY.caption.lineHeight);
+  const tabBarHeight = COMPONENT_SIZES.tabBarMinHeight + bottomPadding + labelExtraHeight;
 
   return (
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
+        animation: 'none',
         tabBarActiveTintColor: COLORS.primary,
-        tabBarInactiveTintColor: COLORS.textMuted,
+        tabBarInactiveTintColor: COLORS.textSecondary,
         tabBarStyle: {
           backgroundColor: COLORS.surface,
-          borderTopColor: COLORS.border,
-          height: 60,
-          paddingBottom: 8,
-          paddingTop: 6,
-        },
-        tabBarLabelStyle: {
-          fontSize: 11,
-          fontWeight: '600',
+          borderTopWidth: BORDER_WIDTH.hairline,
+          borderTopColor: COLORS.divider,
+          height: tabBarHeight,
+          paddingBottom: bottomPadding,
+          paddingTop: SPACING.xs,
+          elevation: 0,
         },
       }}
     >
@@ -70,24 +92,48 @@ function MainTabNavigator() {
         name="HomeTab"
         component={HomeScreen}
         options={{
-          tabBarLabel: t.tabs.home,
-          tabBarIcon: ({ focused }) => <TabIcon emoji="🪔" focused={focused} />,
+          tabBarLabel: ({ color }) => (
+            <TabBarLabel label={t.tabs.home} color={color} />
+          ),
+          tabBarIcon: ({ focused, color }) => (
+            <AppIcon
+              name="flame"
+              size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
+              color={color}
+            />
+          ),
         }}
       />
       <Tab.Screen
         name="CalendarTab"
         component={CalendarScreen}
         options={{
-          tabBarLabel: t.tabs.calendar,
-          tabBarIcon: ({ focused }) => <TabIcon emoji="📅" focused={focused} />,
+          tabBarLabel: ({ color }) => (
+            <TabBarLabel label={t.tabs.calendar} color={color} />
+          ),
+          tabBarIcon: ({ focused, color }) => (
+            <AppIcon
+              name="calendar"
+              size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
+              color={color}
+            />
+          ),
         }}
       />
       <Tab.Screen
         name="ProfileTab"
         component={ProfileScreen}
         options={{
-          tabBarLabel: t.tabs.profile,
-          tabBarIcon: ({ focused }) => <TabIcon emoji="👤" focused={focused} />,
+          tabBarLabel: ({ color }) => (
+            <TabBarLabel label={t.tabs.profile} color={color} />
+          ),
+          tabBarIcon: ({ focused, color }) => (
+            <AppIcon
+              name="user"
+              size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
+              color={color}
+            />
+          ),
         }}
       />
     </Tab.Navigator>
@@ -101,16 +147,27 @@ export default function AppNavigator() {
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <Text style={styles.loadingLogo}>🪔</Text>
+        <View style={styles.loadingBadge}>
+          <AppIcon name="flame" size={ICON_SIZES.xl} color={COLORS.primary} />
+        </View>
         <Text style={styles.loadingTitle}>{t.app.name}</Text>
-        <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 16 }} />
+        <ActivityIndicator
+          size="large"
+          color={COLORS.primary}
+          style={styles.loadingSpinner}
+        />
       </View>
     );
   }
 
   if (!isAuthenticated) {
     return (
-      <AuthStack.Navigator screenOptions={{ headerShown: false }}>
+      <AuthStack.Navigator
+        screenOptions={{
+          headerShown: false,
+          animation: 'none',
+        }}
+      >
         <AuthStack.Screen name="Login" component={LoginScreen} />
         <AuthStack.Screen name="Register" component={RegisterScreen} />
         <AuthStack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
@@ -126,9 +183,11 @@ export default function AppNavigator() {
         },
         headerTintColor: COLORS.primary,
         headerTitleStyle: {
-          fontWeight: 'bold',
+          ...TYPOGRAPHY.subtitle,
+          fontWeight: FONT_WEIGHTS.bold,
           color: COLORS.textPrimary,
         },
+        headerShadowVisible: false,
         headerBackTitle: t.common.back,
       }}
     >
@@ -152,14 +211,26 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: COLORS.background,
+    padding: SPACING.lg,
   },
-  loadingLogo: {
-    fontSize: 54,
-    marginBottom: 8,
+  loadingBadge: {
+    width: COMPONENT_SIZES.badgeContainerSize,
+    height: COMPONENT_SIZES.badgeContainerSize,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.primaryLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: SPACING.sm,
   },
   loadingTitle: {
-    fontSize: FONT_SIZES.heading,
-    fontWeight: '800',
+    ...TYPOGRAPHY.heading,
     color: COLORS.primary,
+  },
+  loadingSpinner: {
+    marginTop: SPACING.md,
+  },
+  tabLabel: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.semibold,
   },
 });

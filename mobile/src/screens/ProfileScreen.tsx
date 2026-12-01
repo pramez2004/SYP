@@ -1,20 +1,60 @@
 import React, { useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
-  TouchableOpacity,
   View,
 } from 'react-native';
-import { BORDER_RADIUS, COLORS, FONT_SIZES, SHADOWS, SPACING } from '../constants/theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FeedbackBanner, PasswordToggle } from '../components/auth/AuthChrome';
+import {
+  AppIcon,
+  Button,
+  Card,
+  ScreenHeader,
+  SectionHeader,
+  TextInput,
+} from '../components/ui';
+import {
+  BORDER_RADIUS,
+  BORDER_WIDTH,
+  COLORS,
+  COMPONENT_SIZES,
+  FONT_WEIGHTS,
+  ICON_SIZES,
+  OPACITY,
+  SPACING,
+  TOUCH_TARGET,
+  TYPOGRAPHY,
+} from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { extractReadableError } from '../utils/errorMessages';
 
+function getInitials(
+  firstName?: string,
+  lastName?: string,
+  username?: string,
+): string {
+  const first = firstName?.trim();
+  const last = lastName?.trim();
+  const handle = username?.trim();
+
+  if (first && last) {
+    const a = Array.from(first)[0] || '';
+    const b = Array.from(last)[0] || '';
+    return `${a}${b}`.toUpperCase();
+  }
+  const source = first || handle || 'U';
+  return (Array.from(source)[0] || 'U').toUpperCase();
+}
+
 export default function ProfileScreen() {
+  const insets = useSafeAreaInsets();
   const { t, language, setLanguage } = useLanguage();
   const { user, logout, changePassword } = useAuth();
 
@@ -22,6 +62,9 @@ export default function ProfileScreen() {
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newPassword2, setNewPassword2] = useState('');
+  const [showOldPass, setShowOldPass] = useState(false);
+  const [showNewPass, setShowNewPass] = useState(false);
+  const [showNewPass2, setShowNewPass2] = useState(false);
   const [changingPass, setChangingPass] = useState(false);
   const [passMessage, setPassMessage] = useState('');
   const [passError, setPassError] = useState('');
@@ -29,11 +72,34 @@ export default function ProfileScreen() {
   const isSeller = user?.role === 'seller';
   const isAdmin = user?.role === 'admin';
 
-  const getRoleLabel = () => {
-    if (isAdmin) return `🛡️ ${t.auth.admin}`;
-    if (isSeller) return `🏪 ${t.auth.seller}`;
-    return `👤 ${t.auth.customer}`;
-  };
+  const roleConfig = isAdmin
+    ? {
+        label: t.auth.admin,
+        icon: 'shield' as const,
+        bg: COLORS.accentLight,
+        fg: COLORS.statusTomorrowText,
+      }
+    : isSeller
+      ? {
+          label: t.auth.seller,
+          icon: 'storefront' as const,
+          bg: COLORS.primaryLight,
+          fg: COLORS.primaryDark,
+        }
+      : {
+          label: t.auth.customer,
+          icon: 'user' as const,
+          bg: COLORS.successLight,
+          fg: COLORS.success,
+        };
+
+  const fullName = [user?.first_name?.trim(), user?.last_name?.trim()]
+    .filter(Boolean)
+    .join(' ');
+  const displayName = fullName || user?.username?.trim() || '';
+  const displayEmail = user?.email?.trim() || '';
+  const displayCity = user?.city?.trim() || '';
+  const initials = getInitials(user?.first_name, user?.last_name, user?.username);
 
   const handleChangePassword = async () => {
     if (!oldPassword || !newPassword || !newPassword2) {
@@ -65,7 +131,7 @@ export default function ProfileScreen() {
     }
   };
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
     Alert.alert(t.auth.logout, t.auth.logoutConfirm, [
       { text: t.common.cancel, style: 'cancel' },
       {
@@ -79,122 +145,268 @@ export default function ProfileScreen() {
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
-      {/* User Info Card */}
-      <View style={styles.userCard}>
-        <View style={styles.avatarCircle}>
-          <Text style={styles.avatarText}>
-            {(user?.first_name?.[0] || user?.username?.[0] || 'U').toUpperCase()}
-          </Text>
-        </View>
-        <Text style={styles.userName}>
-          {user?.first_name ? `${user.first_name} ${user.last_name}` : user?.username}
-        </Text>
-        <Text style={styles.userEmail}>{user?.email}</Text>
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.xl },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <ScreenHeader title={t.profile.title} />
 
-        <View style={styles.badgeRow}>
-          <View style={[styles.roleChip, isSeller || isAdmin ? styles.sellerChip : styles.customerChip]}>
-            <Text style={[styles.roleChipText, isSeller || isAdmin ? styles.sellerChipText : styles.customerChipText]}>
-              {getRoleLabel()}
-            </Text>
+        {/* User Info Card */}
+        <Card variant="default" padding="lg" style={styles.sectionCard}>
+          <View style={styles.userCenter}>
+            <View style={styles.avatarCircle}>
+              <Text maxFontSizeMultiplier={1.3} style={styles.avatarText}>
+                {initials}
+              </Text>
+            </View>
+
+            {displayName ? (
+              <Text style={styles.userName}>{displayName}</Text>
+            ) : null}
+
+            {displayEmail ? (
+              <Text style={styles.userEmail}>{displayEmail}</Text>
+            ) : null}
+
+            <View style={styles.badgeRow}>
+              <View style={[styles.roleChip, { backgroundColor: roleConfig.bg }]}>
+                <AppIcon
+                  name={roleConfig.icon}
+                  size={ICON_SIZES.xs}
+                  color={roleConfig.fg}
+                />
+                <Text style={[styles.roleChipText, { color: roleConfig.fg }]}>
+                  {roleConfig.label}
+                </Text>
+              </View>
+
+              {displayCity ? (
+                <View style={styles.cityBadge}>
+                  <AppIcon
+                    name="pin"
+                    size={ICON_SIZES.xs}
+                    color={COLORS.textSecondary}
+                  />
+                  <Text style={styles.cityBadgeText}>{displayCity}</Text>
+                </View>
+              ) : null}
+            </View>
           </View>
-          {user?.city ? (
-            <View style={styles.cityBadge}>
-              <Text style={styles.cityBadgeText}>📍 {user.city}</Text>
+        </Card>
+
+        {/* Language Switch Card */}
+        <Card variant="default" padding="lg" style={styles.sectionCard}>
+          <SectionHeader
+            title={t.profile.language}
+            icon={
+              <AppIcon
+                name="globe"
+                size={ICON_SIZES.md}
+                color={COLORS.secondary}
+              />
+            }
+          />
+
+          <View
+            style={styles.langSelector}
+            accessibilityRole="radiogroup"
+            accessibilityLabel={t.profile.language}
+          >
+            <Pressable
+              onPress={() => setLanguage('ne')}
+              accessibilityRole="radio"
+              accessibilityLabel={t.profile.nepali}
+              accessibilityState={{ selected: language === 'ne' }}
+              style={({ pressed }) => [
+                styles.langBtn,
+                language === 'ne' && styles.langBtnActive,
+                pressed && styles.controlPressed,
+              ]}
+            >
+              {language === 'ne' ? (
+                <AppIcon
+                  name="check"
+                  size={ICON_SIZES.sm}
+                  color={COLORS.primaryDark}
+                />
+              ) : null}
+              <Text
+                style={[
+                  styles.langBtnText,
+                  language === 'ne' && styles.langBtnTextActive,
+                ]}
+              >
+                {t.profile.nepali}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => setLanguage('en')}
+              accessibilityRole="radio"
+              accessibilityLabel={t.profile.english}
+              accessibilityState={{ selected: language === 'en' }}
+              style={({ pressed }) => [
+                styles.langBtn,
+                language === 'en' && styles.langBtnActive,
+                pressed && styles.controlPressed,
+              ]}
+            >
+              {language === 'en' ? (
+                <AppIcon
+                  name="check"
+                  size={ICON_SIZES.sm}
+                  color={COLORS.primaryDark}
+                />
+              ) : null}
+              <Text
+                style={[
+                  styles.langBtnText,
+                  language === 'en' && styles.langBtnTextActive,
+                ]}
+              >
+                {t.profile.english}
+              </Text>
+            </Pressable>
+          </View>
+        </Card>
+
+        {/* Password Management Card */}
+        <Card variant="default" padding="lg" style={styles.sectionCard}>
+          <Pressable
+            onPress={() => {
+              setShowPasswordForm((prev) => !prev);
+              setPassError('');
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={t.auth.changePassword}
+            accessibilityState={{ expanded: showPasswordForm }}
+            style={({ pressed }) => [
+              styles.collapseHeader,
+              pressed && styles.collapseHeaderPressed,
+            ]}
+          >
+            <View style={styles.collapseTitleRow}>
+              <AppIcon
+                name="lock-reset"
+                size={ICON_SIZES.md}
+                color={COLORS.secondary}
+              />
+              <Text style={styles.collapseTitle}>{t.auth.changePassword}</Text>
+            </View>
+            <AppIcon
+              name={showPasswordForm ? 'chevron-up' : 'chevron-down'}
+              size={ICON_SIZES.md}
+              color={COLORS.textSecondary}
+            />
+          </Pressable>
+
+          {!showPasswordForm && passMessage ? (
+            <View style={styles.bannerTopGap}>
+              <FeedbackBanner message={passMessage} variant="success" />
             </View>
           ) : null}
+
+          {showPasswordForm ? (
+            <View style={styles.passwordForm}>
+              <FeedbackBanner message={passError} variant="error" />
+              <FeedbackBanner message={passMessage} variant="success" />
+
+              <TextInput
+                label={t.auth.currentPassword}
+                placeholder={t.auth.currentPassword}
+                value={oldPassword}
+                onChangeText={setOldPassword}
+                secureTextEntry={!showOldPass}
+                autoComplete="password"
+                textContentType="password"
+                editable={!changingPass}
+                rightAccessory={
+                  <PasswordToggle
+                    visible={showOldPass}
+                    onToggle={() => setShowOldPass((prev) => !prev)}
+                    showLabel={t.auth.showPassword}
+                    hideLabel={t.auth.hidePassword}
+                  />
+                }
+              />
+
+              <TextInput
+                label={t.auth.newPassword}
+                placeholder={t.auth.newPassword}
+                value={newPassword}
+                onChangeText={setNewPassword}
+                secureTextEntry={!showNewPass}
+                autoComplete="new-password"
+                textContentType="newPassword"
+                editable={!changingPass}
+                rightAccessory={
+                  <PasswordToggle
+                    visible={showNewPass}
+                    onToggle={() => setShowNewPass((prev) => !prev)}
+                    showLabel={t.auth.showPassword}
+                    hideLabel={t.auth.hidePassword}
+                  />
+                }
+              />
+
+              <TextInput
+                label={t.auth.confirmPassword}
+                placeholder={t.auth.confirmPassword}
+                value={newPassword2}
+                onChangeText={setNewPassword2}
+                secureTextEntry={!showNewPass2}
+                autoComplete="new-password"
+                textContentType="newPassword"
+                editable={!changingPass}
+                rightAccessory={
+                  <PasswordToggle
+                    visible={showNewPass2}
+                    onToggle={() => setShowNewPass2((prev) => !prev)}
+                    showLabel={t.auth.showPassword}
+                    hideLabel={t.auth.hidePassword}
+                  />
+                }
+              />
+
+              <Button
+                title={t.auth.changePassword}
+                onPress={handleChangePassword}
+                variant="primary"
+                fullWidth
+                loading={changingPass}
+                disabled={changingPass}
+              />
+            </View>
+          ) : null}
+        </Card>
+
+        {/* Logout Button */}
+        <View style={styles.logoutWrap}>
+          <Button
+            title={t.auth.logout}
+            onPress={handleLogout}
+            variant="destructiveOutline"
+            fullWidth
+            icon={
+              <AppIcon
+                name="logout"
+                size={ICON_SIZES.sm}
+                color={COLORS.errorDark}
+              />
+            }
+          />
         </View>
-      </View>
-
-      {/* Language Switch Card */}
-      <View style={styles.card}>
-        <Text style={styles.sectionHeader}>🌐 {t.profile.language}</Text>
-        <View style={styles.langSelector}>
-          <TouchableOpacity
-            style={[styles.langBtn, language === 'ne' && styles.langBtnActive]}
-            onPress={() => setLanguage('ne')}
-          >
-            <Text style={[styles.langBtnText, language === 'ne' && styles.langBtnTextActive]}>
-              {t.profile.nepali}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.langBtn, language === 'en' && styles.langBtnActive]}
-            onPress={() => setLanguage('en')}
-          >
-            <Text style={[styles.langBtnText, language === 'en' && styles.langBtnTextActive]}>
-              {t.profile.english}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* Password Management */}
-      <View style={styles.card}>
-        <TouchableOpacity
-          style={styles.collapseHeader}
-          onPress={() => setShowPasswordForm(!showPasswordForm)}
-        >
-          <Text style={styles.sectionHeader}>🔒 {t.auth.changePassword}</Text>
-          <Text style={styles.menuArrow}>{showPasswordForm ? '▲' : '▼'}</Text>
-        </TouchableOpacity>
-
-        {showPasswordForm ? (
-          <View style={styles.passwordForm}>
-            {passError ? <Text style={styles.errorText}>{passError}</Text> : null}
-            {passMessage ? <Text style={styles.successText}>{passMessage}</Text> : null}
-
-            <Text style={styles.inputLabel}>{t.auth.currentPassword}</Text>
-            <TextInput
-              style={styles.input}
-              placeholder={t.auth.currentPassword}
-              placeholderTextColor={COLORS.textMuted}
-              value={oldPassword}
-              onChangeText={setOldPassword}
-              secureTextEntry
-            />
-
-            <Text style={styles.inputLabel}>{t.auth.newPassword}</Text>
-            <TextInput
-              style={styles.input}
-              placeholder={t.auth.newPassword}
-              placeholderTextColor={COLORS.textMuted}
-              value={newPassword}
-              onChangeText={setNewPassword}
-              secureTextEntry
-            />
-
-            <Text style={styles.inputLabel}>{t.auth.confirmPassword}</Text>
-            <TextInput
-              style={styles.input}
-              placeholder={t.auth.confirmPassword}
-              placeholderTextColor={COLORS.textMuted}
-              value={newPassword2}
-              onChangeText={setNewPassword2}
-              secureTextEntry
-            />
-
-            <TouchableOpacity
-              style={[styles.savePassBtn, changingPass && styles.btnDisabled]}
-              onPress={handleChangePassword}
-              disabled={changingPass}
-            >
-              {changingPass ? (
-                <ActivityIndicator color={COLORS.textOnPrimary} />
-              ) : (
-                <Text style={styles.savePassBtnText}>{t.auth.changePassword}</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        ) : null}
-      </View>
-
-      {/* Logout Button */}
-      <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
-        <Text style={styles.logoutBtnText}>🚪 {t.auth.logout}</Text>
-      </TouchableOpacity>
-    </ScrollView>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -204,189 +416,143 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.background,
   },
   scrollContent: {
-    padding: SPACING.md,
-    paddingTop: 60,
-    paddingBottom: SPACING.xxl,
+    flexGrow: 1,
   },
-  userCard: {
-    backgroundColor: COLORS.surface,
-    padding: SPACING.lg,
-    borderRadius: BORDER_RADIUS.lg,
-    alignItems: 'center',
+  sectionCard: {
+    marginHorizontal: SPACING.lg,
     marginBottom: SPACING.md,
-    ...SHADOWS.sm,
+  },
+  userCenter: {
+    alignItems: 'center',
   },
   avatarCircle: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: COLORS.primary,
+    width: COMPONENT_SIZES.profileAvatarSize,
+    height: COMPONENT_SIZES.profileAvatarSize,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: BORDER_WIDTH.medium,
+    borderColor: COLORS.primary,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: SPACING.sm,
   },
   avatarText: {
-    fontSize: 28,
-    color: COLORS.textOnPrimary,
-    fontWeight: 'bold',
+    ...TYPOGRAPHY.heading,
+    color: COLORS.primaryDark,
   },
   userName: {
-    fontSize: FONT_SIZES.title,
-    fontWeight: 'bold',
+    ...TYPOGRAPHY.title,
+    fontWeight: FONT_WEIGHTS.bold,
     color: COLORS.textPrimary,
+    textAlign: 'center',
   },
   userEmail: {
-    fontSize: FONT_SIZES.body,
+    ...TYPOGRAPHY.body,
     color: COLORS.textSecondary,
-    marginTop: 2,
+    textAlign: 'center',
+    marginTop: SPACING.xxs,
   },
   badgeRow: {
     flexDirection: 'row',
-    gap: SPACING.xs,
-    marginTop: SPACING.sm,
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: SPACING.sm,
+    marginTop: SPACING.md,
   },
   roleChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
     paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.xs,
     borderRadius: BORDER_RADIUS.full,
   },
   roleChipText: {
-    fontSize: FONT_SIZES.caption,
-    fontWeight: '600',
-  },
-  customerChip: {
-    backgroundColor: '#E8F5E9',
-  },
-  customerChipText: {
-    color: '#2E7D32',
-    fontWeight: '600',
-    fontSize: FONT_SIZES.caption,
-  },
-  sellerChip: {
-    backgroundColor: '#FFF0ED',
-  },
-  sellerChipText: {
-    color: COLORS.primary,
-    fontWeight: '600',
-    fontSize: FONT_SIZES.caption,
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.semibold,
   },
   cityBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
     backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
+    borderWidth: BORDER_WIDTH.hairline,
     borderColor: COLORS.border,
     paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.xs,
     borderRadius: BORDER_RADIUS.full,
   },
   cityBadgeText: {
+    ...TYPOGRAPHY.caption,
     color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.caption,
-    fontWeight: '500',
-  },
-  card: {
-    backgroundColor: COLORS.surface,
-    padding: SPACING.md,
-    borderRadius: BORDER_RADIUS.lg,
-    marginBottom: SPACING.md,
-    ...SHADOWS.sm,
-  },
-  sectionHeader: {
-    fontSize: FONT_SIZES.bodyLarge,
-    fontWeight: 'bold',
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.sm,
-  },
-  collapseHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  menuArrow: {
-    fontSize: 20,
-    color: COLORS.textMuted,
+    fontWeight: FONT_WEIGHTS.medium,
   },
   langSelector: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING.sm,
-    marginTop: SPACING.xs,
   },
   langBtn: {
     flex: 1,
-    borderWidth: 1.5,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingVertical: SPACING.sm,
+    minWidth: COMPONENT_SIZES.langButtonMinWidth,
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  langBtnActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: '#FFF0ED',
-  },
-  langBtnText: {
-    fontSize: FONT_SIZES.bodyLarge,
-    color: COLORS.textSecondary,
-    fontWeight: '500',
-  },
-  langBtnTextActive: {
-    color: COLORS.primary,
-    fontWeight: 'bold',
-  },
-  passwordForm: {
-    marginTop: SPACING.md,
-  },
-  inputLabel: {
-    fontSize: FONT_SIZES.body,
-    fontWeight: '500',
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.xs,
-    marginTop: SPACING.xs,
-  },
-  input: {
-    borderWidth: 1,
+    justifyContent: 'center',
+    gap: SPACING.xs,
+    borderWidth: BORDER_WIDTH.hairline,
     borderColor: COLORS.border,
     borderRadius: BORDER_RADIUS.md,
     paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.sm,
-    fontSize: FONT_SIZES.body,
-    color: COLORS.textPrimary,
     backgroundColor: COLORS.surfaceElevated,
   },
-  savePassBtn: {
-    backgroundColor: COLORS.secondary,
-    paddingVertical: SPACING.sm,
-    borderRadius: BORDER_RADIUS.md,
+  langBtnActive: {
+    borderWidth: BORDER_WIDTH.focus,
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.primaryLight,
+  },
+  langBtnText: {
+    ...TYPOGRAPHY.bodyLarge,
+    color: COLORS.textSecondary,
+    fontWeight: FONT_WEIGHTS.medium,
+  },
+  langBtnTextActive: {
+    color: COLORS.primaryDark,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  controlPressed: {
+    opacity: OPACITY.pressed,
+  },
+  collapseHeader: {
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  collapseHeaderPressed: {
+    opacity: OPACITY.pressed,
+  },
+  collapseTitleRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  collapseTitle: {
+    ...TYPOGRAPHY.title,
+    color: COLORS.secondary,
+    flexShrink: 1,
+  },
+  bannerTopGap: {
     marginTop: SPACING.md,
   },
-  savePassBtnText: {
-    color: COLORS.textOnPrimary,
-    fontWeight: 'bold',
-    fontSize: FONT_SIZES.body,
+  passwordForm: {
+    marginTop: SPACING.md,
   },
-  errorText: {
-    color: COLORS.error,
-    fontSize: FONT_SIZES.caption,
-    marginBottom: SPACING.xs,
-  },
-  successText: {
-    color: COLORS.success,
-    fontSize: FONT_SIZES.caption,
-    marginBottom: SPACING.xs,
-  },
-  logoutBtn: {
-    backgroundColor: '#FDE8E8',
-    paddingVertical: SPACING.md,
-    borderRadius: BORDER_RADIUS.md,
-    alignItems: 'center',
-    marginTop: SPACING.sm,
-  },
-  logoutBtnText: {
-    color: COLORS.error,
-    fontSize: FONT_SIZES.bodyLarge,
-    fontWeight: 'bold',
-  },
-  btnDisabled: {
-    opacity: 0.7,
+  logoutWrap: {
+    marginHorizontal: SPACING.lg,
+    marginTop: SPACING.xs,
   },
 });

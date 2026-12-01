@@ -23,7 +23,7 @@ All components:
 - **Props:**
   - `title: string` — button label (required)
   - `onPress: () => void` — press callback (required)
-  - `variant?: 'primary' | 'secondary' | 'ghost' | 'destructive'` (default `'primary'`)
+  - `variant?: 'primary' | 'secondary' | 'ghost' | 'destructive' | 'destructiveOutline'` (default `'primary'`)
   - `disabled?: boolean` (default `false`)
   - `loading?: boolean` (default `false`)
   - `icon?: React.ReactNode` — optional leading icon

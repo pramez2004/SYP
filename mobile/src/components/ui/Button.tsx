@@ -24,7 +24,7 @@ import {
 } from '../../constants/theme';
 import { useReducedMotion } from './useReducedMotion';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'destructive';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'destructive' | 'destructiveOutline';
 
 export interface ButtonProps {
   title: string;
@@ -104,6 +104,20 @@ const VARIANT_STYLES: Record<
       color: COLORS.textOnError,
     },
     spinnerColor: COLORS.textOnError,
+  },
+  destructiveOutline: {
+    container: {
+      backgroundColor: COLORS.surface,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: COLORS.error,
+    },
+    pressed: {
+      backgroundColor: COLORS.errorLight,
+    },
+    text: {
+      color: COLORS.errorDark,
+    },
+    spinnerColor: COLORS.errorDark,
   },
 };
 
