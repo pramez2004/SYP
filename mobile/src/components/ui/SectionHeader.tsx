@@ -1,0 +1,70 @@
+import React from 'react';
+import { StyleProp, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
+import { COLORS, SPACING, TYPOGRAPHY } from '../../constants/theme';
+
+export interface SectionHeaderProps {
+  title: string;
+  subtitle?: string;
+  icon?: React.ReactNode;
+  action?: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+  titleStyle?: StyleProp<TextStyle>;
+}
+
+export function SectionHeader({
+  title,
+  subtitle,
+  icon,
+  action,
+  style,
+  titleStyle,
+}: SectionHeaderProps) {
+  return (
+    <View style={[styles.container, style]}>
+      <View style={styles.topRow}>
+        <View style={styles.titleRow}>
+          {icon ? <View style={styles.iconWrap}>{icon}</View> : null}
+          <Text accessibilityRole="header" style={[styles.title, titleStyle]}>
+            {title}
+          </Text>
+        </View>
+        {action ? <View style={styles.actionWrap}>{action}</View> : null}
+      </View>
+      {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    marginBottom: SPACING.md,
+  },
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  titleRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  iconWrap: {
+    flexShrink: 0,
+  },
+  title: {
+    ...TYPOGRAPHY.title,
+    color: COLORS.secondary,
+    flexShrink: 1,
+  },
+  actionWrap: {
+    flexShrink: 0,
+  },
+  subtitle: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.textSecondary,
+    marginTop: SPACING.xs,
+  },
+});
