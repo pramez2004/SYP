@@ -12,7 +12,7 @@ All components:
 
 ## Icon Approach Note
 
-`@expo/vector-icons` is **not** bundled/installed in `mobile/node_modules` under this project's `expo ~58.1.0` setup (`package.json` unchanged). Rather than adding dependencies or using emojis, `AppIcon` renders crisp pure-`View` geometric icons with consistent stroke weight and theme colors.
+`AppIcon` renders crisp vector icons from `@expo/vector-icons` (`MaterialCommunityIcons`) with consistent theme colors, sizing tokens (`ICON_SIZES`), and decorative accessibility attributes.
 
 ---
 
@@ -235,5 +235,5 @@ Also exports `getStatusPillVariant(daysUntil: number)`.
 
 ## Helper: `AppIcon` & `useReducedMotion`
 
-- **[AppIcon.tsx](file:///Users/pramez/Desktop/final%20syp/%20SYP%20CODE/mobile/src/components/ui/AppIcon.tsx):** Pure React Native geometric icon component supporting `check`, `chevron-left`, `chevron-right`, `chevron-up`, `chevron-down`, `alert`, `info`, `calendar`, `flame`, `user`, `storefront`, `shield`, `lock`, `pin`, `globe`, `book`, `flag`, `star`, `logout`, `eye`, `eye-off`.
+- **[AppIcon.tsx](file:///Users/pramez/Desktop/final%20syp/%20SYP%20CODE/mobile/src/components/ui/AppIcon.tsx):** Vector icon wrapper using `MaterialCommunityIcons` supporting `check`, `chevron-left`, `chevron-right`, `chevron-up`, `chevron-down`, `arrow-left`, `alert`, `info`, `calendar`, `flame`, `user`, `storefront`, `shield`, `lock`, `lock-reset`, `pin`, `globe`, `book`, `flag`, `star`, `logout`, `eye`, `eye-off`.
 - **[useReducedMotion.ts](file:///Users/pramez/Desktop/final%20syp/%20SYP%20CODE/mobile/src/components/ui/useReducedMotion.ts):** Subscribes to `AccessibilityInfo.isReduceMotionEnabled` and `'reduceMotionChanged'`.
