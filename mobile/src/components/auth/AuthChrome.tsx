@@ -168,10 +168,12 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   langPill: {
+    minWidth: TOUCH_TARGET.min,
     minHeight: TOUCH_TARGET.min,
     flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: SPACING.xs,
     backgroundColor: COLORS.surface,
     paddingHorizontal: SPACING.md,

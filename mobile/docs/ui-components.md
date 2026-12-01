@@ -73,6 +73,7 @@ All components:
   - `onPress?: () => void` — makes card interactive when provided
   - `disabled?: boolean` (default `false`)
   - `style?: StyleProp<ViewStyle>`
+  - `pressedStyle?: StyleProp<ViewStyle>` — optional custom style when pressed
   - `accessibilityLabel?: string`
   - `accessibilityHint?: string`
   - `testID?: string`

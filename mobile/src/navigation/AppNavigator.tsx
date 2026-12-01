@@ -92,6 +92,7 @@ function MainTabNavigator() {
         name="HomeTab"
         component={HomeScreen}
         options={{
+          tabBarAccessibilityLabel: t.tabs.home,
           tabBarLabel: ({ color }) => (
             <TabBarLabel label={t.tabs.home} color={color} />
           ),
@@ -108,6 +109,7 @@ function MainTabNavigator() {
         name="CalendarTab"
         component={CalendarScreen}
         options={{
+          tabBarAccessibilityLabel: t.tabs.calendar,
           tabBarLabel: ({ color }) => (
             <TabBarLabel label={t.tabs.calendar} color={color} />
           ),
@@ -124,6 +126,7 @@ function MainTabNavigator() {
         name="ProfileTab"
         component={ProfileScreen}
         options={{
+          tabBarAccessibilityLabel: t.tabs.profile,
           tabBarLabel: ({ color }) => (
             <TabBarLabel label={t.tabs.profile} color={color} />
           ),

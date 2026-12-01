@@ -26,6 +26,7 @@ export interface CardProps {
   onPress?: () => void;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
+  pressedStyle?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
   accessibilityHint?: string;
   testID?: string;
@@ -59,6 +60,7 @@ export function Card({
   onPress,
   disabled = false,
   style,
+  pressedStyle,
   accessibilityLabel,
   accessibilityHint,
   testID,
@@ -125,8 +127,8 @@ export function Card({
           styles.base,
           VARIANT_STYLES[variant],
           paddingStyle,
-          pressed && styles.pressed,
           style,
+          pressed && (pressedStyle ?? styles.pressed),
         ]}
       >
         {children}

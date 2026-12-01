@@ -116,6 +116,7 @@ export default function HomeScreen({ navigation }: any) {
           }
           accessibilityLabel={`${t.festivals.today}: ${getFestivalName(todayFestival)}`}
           style={styles.todayBanner}
+          pressedStyle={styles.todayBannerPressed}
         >
           <View style={styles.todayTopRow}>
             <View style={styles.todayBadge}>
@@ -257,9 +258,11 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   langButton: {
+    minWidth: TOUCH_TARGET.min,
     minHeight: TOUCH_TARGET.min,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: SPACING.xs,
     backgroundColor: COLORS.surface,
     paddingHorizontal: SPACING.md,
@@ -285,6 +288,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primary,
     borderColor: COLORS.primaryDark,
     ...SHADOWS.lg,
+  },
+  todayBannerPressed: {
+    backgroundColor: COLORS.primaryDark,
   },
   todayTopRow: {
     flexDirection: 'row',
