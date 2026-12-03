@@ -11,8 +11,9 @@ import {
   SPACING,
   TYPOGRAPHY,
 } from '../../constants/theme';
-import { OrderItem, OrderStatus } from '../../types/api';
-import { formatCurrencyNPR } from '../../utils/marketplaceUtils';
+import { OrderDetail, OrderItem, OrderStatus } from '../../types/api';
+import { toNepaliDigits } from '../../utils/bsCalendar';
+import { formatCurrencyNPR, localizeCity } from '../../utils/marketplaceUtils';
 
 export const ORDER_PROGRESS_STEPS: OrderStatus[] = [
   'placed',
@@ -134,9 +135,11 @@ export function OrderProgressTracker({
 export function OrderItemsSummary({
   items,
   currencyPrefix,
+  language = 'en',
 }: {
   items: OrderItem[];
   currencyPrefix: string;
+  language?: string;
 }) {
   if (!items || items.length === 0) {
     return null;
@@ -144,16 +147,20 @@ export function OrderItemsSummary({
 
   return (
     <View style={styles.itemsList}>
-      {items.map((item) => (
-        <View key={item.id} style={styles.itemLineRow}>
-          <Text numberOfLines={2} style={styles.itemLineName}>
-            {item.quantity}x {item.product_name}
-          </Text>
-          <Text style={styles.itemLinePrice}>
-            {formatCurrencyNPR(item.line_total, currencyPrefix)}
-          </Text>
-        </View>
-      ))}
+      {items.map((item) => {
+        const qtyDisplay =
+          language === 'ne' ? toNepaliDigits(item.quantity) : String(item.quantity);
+        return (
+          <View key={item.id} style={styles.itemLineRow}>
+            <Text numberOfLines={2} style={styles.itemLineName}>
+              {qtyDisplay}x {item.product_name}
+            </Text>
+            <Text style={styles.itemLinePrice}>
+              {formatCurrencyNPR(item.line_total, currencyPrefix, language)}
+            </Text>
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -251,4 +258,166 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     flexShrink: 0,
   },
+  deliveryBox: {
+    gap: SPACING.xs,
+    marginTop: SPACING.sm,
+    padding: SPACING.sm,
+    borderRadius: BORDER_RADIUS.md,
+    backgroundColor: COLORS.surfaceElevated,
+  },
+  deliveryBadgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.xs,
+    marginBottom: SPACING.xxs,
+  },
+  fulfillmentChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    backgroundColor: COLORS.primaryLight,
+    borderRadius: BORDER_RADIUS.full,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xxs,
+  },
+  fulfillmentChipText: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.primaryDark,
+  },
+  addrLabelChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    backgroundColor: COLORS.medallionBg,
+    borderRadius: BORDER_RADIUS.full,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xxs,
+  },
+  addrLabelChipText: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.statusUpcomingText,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: SPACING.xs,
+  },
+  metaText: {
+    flex: 1,
+    minWidth: 0,
+    ...TYPOGRAPHY.body,
+    color: COLORS.textSecondary,
+  },
 });
+
+export interface OrderDeliveryDetailsBoxProps {
+  order: OrderDetail;
+  language?: string;
+  recipientLabel: string;
+  deliverToLabel: string;
+  pickupLabel: string;
+  fulfillmentDeliveryLabel: string;
+  fulfillmentPickupLabel: string;
+  homeLabel: string;
+  officeLabel: string;
+  noteLabel: string;
+}
+
+export function OrderDeliveryDetailsBox({
+  order,
+  language = 'en',
+  recipientLabel,
+  deliverToLabel,
+  pickupLabel,
+  fulfillmentDeliveryLabel,
+  fulfillmentPickupLabel,
+  homeLabel,
+  officeLabel,
+  noteLabel,
+}: OrderDeliveryDetailsBoxProps) {
+  const isPickup = order.fulfillment_type === 'pickup';
+  const recipient = (order.recipient_name || order.customer_name || '').trim();
+  const structuredAddress = [order.delivery_area, order.delivery_landmark]
+    .map((part) => (part || '').trim())
+    .filter(Boolean)
+    .join(', ');
+  const streetLine = structuredAddress || (order.delivery_address || '').trim();
+  const displayCity = localizeCity(order.delivery_city, language);
+  const displayProvince = localizeCity(order.delivery_province, language);
+  const regionLine = [displayCity, displayProvince]
+    .map((part) => (part || '').trim())
+    .filter(Boolean)
+    .join(', ');
+  const fullAddress = [streetLine, regionLine].filter(Boolean).join(', ');
+  const addressTypeText = order.address_label === 'office' ? officeLabel : homeLabel;
+  const phoneDisplay =
+    language === 'ne' ? toNepaliDigits(order.delivery_phone) : order.delivery_phone;
+
+  return (
+    <View style={styles.deliveryBox}>
+      <View style={styles.deliveryBadgeRow}>
+        <View style={styles.fulfillmentChip}>
+          <AppIcon
+            name={isPickup ? 'storefront' : 'truck'}
+            size={ICON_SIZES.xs}
+            color={COLORS.primaryDark}
+          />
+          <Text style={styles.fulfillmentChipText}>
+            {isPickup ? fulfillmentPickupLabel : fulfillmentDeliveryLabel}
+          </Text>
+        </View>
+
+        {!isPickup ? (
+          <View style={styles.addrLabelChip}>
+            <AppIcon
+              name={order.address_label === 'office' ? 'briefcase' : 'home'}
+              size={ICON_SIZES.xs}
+              color={COLORS.statusUpcomingText}
+            />
+            <Text style={styles.addrLabelChipText}>{addressTypeText}</Text>
+          </View>
+        ) : null}
+      </View>
+
+      {recipient ? (
+        <View style={styles.metaRow}>
+          <AppIcon name="user" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
+          <Text style={styles.metaText}>
+            {recipientLabel}: {recipient}
+          </Text>
+        </View>
+      ) : null}
+
+      <View style={styles.metaRow}>
+        <AppIcon
+          name={isPickup ? 'storefront' : 'pin'}
+          size={ICON_SIZES.xs}
+          color={COLORS.textSecondary}
+        />
+        <Text style={styles.metaText}>
+          {isPickup
+            ? `${pickupLabel}: ${order.shop_name} (${displayCity})`
+            : `${deliverToLabel}: ${fullAddress}`}
+        </Text>
+      </View>
+
+      <View style={styles.metaRow}>
+        <AppIcon name="phone" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
+        <Text style={styles.metaText}>
+          {language === 'ne' ? '+९७७' : '+977'} {phoneDisplay}
+        </Text>
+      </View>
+
+      {order.customer_note?.trim() ? (
+        <View style={styles.metaRow}>
+          <AppIcon name="info" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
+          <Text style={styles.metaText}>
+            {noteLabel}: {order.customer_note.trim()}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}

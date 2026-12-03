@@ -15,8 +15,8 @@ class PujaItemInline(admin.TabularInline):
 
 @admin.register(Festival)
 class FestivalAdmin(admin.ModelAdmin):
-    list_display = ('name_en', 'name_ne', 'date_start', 'date_end', 'is_national_holiday', 'is_featured')
-    list_filter = ('is_national_holiday', 'is_featured', 'date_start')
+    list_display = ('name_en', 'name_ne', 'tradition', 'date_start', 'date_end', 'is_national_holiday', 'is_featured')
+    list_filter = ('tradition', 'is_national_holiday', 'is_featured', 'date_start')
     search_fields = ('name_en', 'name_ne')
     prepopulated_fields = {'slug': ('name_en',)}
     inlines = [RitualStepInline, PujaItemInline]

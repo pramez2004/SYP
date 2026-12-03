@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import {
   ALL_ORDER_STATUS_FILTERS,
+  OrderDeliveryDetailsBox,
   OrderItemsSummary,
   OrderStatusBadge,
 } from '../components/orders/OrderCards';
@@ -43,12 +44,13 @@ import {
   updateOrderStatus,
 } from '../services/orderService';
 import { OrderDetail, OrderStatus } from '../types/api';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR } from '../utils/marketplaceUtils';
 
 export default function SellerOrdersScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   const isStackScreen = route?.name === 'SellerOrders';
 
@@ -227,7 +229,10 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
               <View style={styles.cardTopRow}>
                 <View style={styles.titleCol}>
                   <Text style={styles.orderIdText}>
-                    {t.orders.orderNumber.replace('{id}', String(item.id))}
+                    {t.orders.orderNumber.replace(
+                      '{id}',
+                      language === 'ne' ? toNepaliDigits(item.id) : String(item.id),
+                    )}
                   </Text>
                   <Text style={styles.shopSubtitle}>{item.shop_name}</Text>
                   <Text style={styles.dateText}>{placedDate}</Text>
@@ -239,39 +244,23 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                 />
               </View>
 
-              <View style={styles.customerInfoBox}>
-                <View style={styles.metaRow}>
-                  <AppIcon name="user" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
-                  <Text style={styles.metaText}>
-                    {t.orders.customerLabel}: {item.customer_name}
-                  </Text>
-                </View>
-
-                <View style={styles.metaRow}>
-                  <AppIcon name="pin" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
-                  <Text style={styles.metaText}>
-                    {t.orders.deliveryTo}: {item.delivery_address}, {item.delivery_city}
-                  </Text>
-                </View>
-
-                <View style={styles.metaRow}>
-                  <AppIcon name="phone" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
-                  <Text style={styles.metaText}>{item.delivery_phone}</Text>
-                </View>
-
-                {item.customer_note?.trim() ? (
-                  <View style={styles.metaRow}>
-                    <AppIcon name="info" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
-                    <Text style={styles.metaText}>
-                      {t.orders.noteLabel}: {item.customer_note.trim()}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
+              <OrderDeliveryDetailsBox
+                order={item}
+                language={language}
+                recipientLabel={t.orders.recipientLabel}
+                deliverToLabel={t.orders.deliveryTo}
+                pickupLabel={t.orders.pickupAt}
+                fulfillmentDeliveryLabel={t.orders.fulfillmentDelivery}
+                fulfillmentPickupLabel={t.orders.fulfillmentPickup}
+                homeLabel={t.orders.addressLabelHome}
+                officeLabel={t.orders.addressLabelOffice}
+                noteLabel={t.orders.noteLabel}
+              />
 
               <OrderItemsSummary
                 items={item.items}
                 currencyPrefix={t.marketplace.currencyPrefix}
+                language={language}
               />
 
               <View style={styles.footerRow}>
@@ -280,7 +269,11 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                 </View>
                 <Text style={styles.totalText}>
                   {t.orders.totalLabel}:{' '}
-                  {formatCurrencyNPR(item.total, t.marketplace.currencyPrefix)}
+                  {formatCurrencyNPR(
+                    item.total,
+                    t.marketplace.currencyPrefix,
+                    language,
+                  )}
                 </Text>
               </View>
 

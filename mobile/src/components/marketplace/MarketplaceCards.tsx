@@ -13,7 +13,9 @@ import {
 import { Product, ShopSummary } from '../../types/api';
 import {
   formatCurrencyNPR,
+  formatQuantity,
   getLocalizedProductName,
+  localizeCity,
 } from '../../utils/marketplaceUtils';
 
 export interface ProductCardProps {
@@ -43,8 +45,18 @@ export const ProductCard = memo(function ProductCard({
     product.discount_price !== '' &&
     Number(product.discount_price) < Number(product.price);
 
-  const effectivePriceLabel = formatCurrencyNPR(product.effective_price, currencyPrefix);
-  const originalPriceLabel = formatCurrencyNPR(product.price, currencyPrefix);
+  const effectivePriceLabel = formatCurrencyNPR(
+    product.effective_price,
+    currencyPrefix,
+    language,
+  );
+  const originalPriceLabel = formatCurrencyNPR(
+    product.price,
+    currencyPrefix,
+    language,
+  );
+  const displayCity = localizeCity(product.shop_city, language);
+  const displayUnit = formatQuantity(product.unit, language);
 
   const statusConfig = !product.is_available
     ? {
@@ -92,7 +104,7 @@ export const ProductCard = memo(function ProductCard({
           <AppIcon name="storefront" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
           <Text numberOfLines={1} style={styles.metaText}>
             {product.shop_name}
-            {product.shop_city ? ` · ${product.shop_city}` : ''}
+            {displayCity ? ` · ${displayCity}` : ''}
           </Text>
         </View>
       ) : null}
@@ -102,9 +114,9 @@ export const ProductCard = memo(function ProductCard({
         {hasDiscount ? (
           <Text style={styles.strikePriceText}>{originalPriceLabel}</Text>
         ) : null}
-        {product.unit?.trim() ? (
+        {displayUnit ? (
           <Text numberOfLines={1} style={styles.unitText}>
-            / {product.unit.trim()}
+            / {displayUnit}
           </Text>
         ) : null}
       </View>
@@ -114,6 +126,7 @@ export const ProductCard = memo(function ProductCard({
 
 export interface ShopCardProps {
   shop: ShopSummary;
+  language?: string;
   verifiedLabel: string;
   productCountLabel: string;
   onPress: () => void;
@@ -121,16 +134,19 @@ export interface ShopCardProps {
 
 export const ShopCard = memo(function ShopCard({
   shop,
+  language = 'en',
   verifiedLabel,
   productCountLabel,
   onPress,
 }: ShopCardProps) {
+  const displayCity = localizeCity(shop.city, language);
+
   return (
     <Card
       variant="default"
       padding="md"
       onPress={onPress}
-      accessibilityLabel={`${shop.name}, ${shop.city}, ${productCountLabel}`}
+      accessibilityLabel={`${shop.name}, ${displayCity}, ${productCountLabel}`}
       style={styles.card}
     >
       <View style={styles.topRow}>
@@ -155,7 +171,7 @@ export const ShopCard = memo(function ShopCard({
         <View style={styles.cityChip}>
           <AppIcon name="pin" size={ICON_SIZES.xs} color={COLORS.secondary} />
           <Text numberOfLines={1} style={styles.cityChipText}>
-            {shop.city}
+            {displayCity}
           </Text>
         </View>
 

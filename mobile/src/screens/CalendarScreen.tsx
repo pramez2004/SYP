@@ -11,6 +11,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FestivalListCard } from '../components/festivals/FestivalListCard';
 import { FestivalListSkeleton } from '../components/festivals/FestivalSkeletons';
 import {
+  TraditionFilterBar,
+  TraditionFilterValue,
+} from '../components/festivals/TraditionFilterBar';
+import {
   AppIcon,
   Card,
   EmptyState,
@@ -78,6 +82,8 @@ export default function CalendarScreen({ navigation }: any) {
     return todayCell?.adDate || firstGrid.firstAdIso;
   });
 
+  const [selectedTradition, setSelectedTradition] =
+    useState<TraditionFilterValue>('all');
   const [festivals, setFestivals] = useState<FestivalSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -90,10 +96,12 @@ export default function CalendarScreen({ navigation }: any) {
 
   const loadCalendar = useCallback(async () => {
     setErrorMessage('');
+    const traditionParam =
+      selectedTradition === 'all' ? undefined : selectedTradition;
     try {
       const responses = await Promise.all(
         monthGrid.spanningAdMonths.map(({ year, month }) =>
-          getCalendarFestivals(year, month),
+          getCalendarFestivals(year, month, traditionParam),
         ),
       );
       const deduped = new Map<number, FestivalSummary>();
@@ -123,6 +131,7 @@ export default function CalendarScreen({ navigation }: any) {
     monthGrid.firstAdIso,
     monthGrid.lastAdIso,
     monthGrid.spanningAdMonths,
+    selectedTradition,
     t.common.loadFailed,
     t.common.networkError,
   ]);
@@ -289,6 +298,14 @@ export default function CalendarScreen({ navigation }: any) {
           </View>
         </Card>
       </View>
+
+      {/* Tradition Filter Chips */}
+      <TraditionFilterBar
+        selected={selectedTradition}
+        onSelect={setSelectedTradition}
+        contentPaddingHorizontal={SPACING.md}
+        style={styles.traditionFilterBar}
+      />
 
       {/* 7-Column BS Monthly Grid */}
       <View style={styles.gridWrap}>
@@ -581,6 +598,9 @@ const styles = StyleSheet.create({
   },
   monthBarWrap: {
     paddingHorizontal: SPACING.md,
+    marginBottom: SPACING.sm,
+  },
+  traditionFilterBar: {
     marginBottom: SPACING.sm,
   },
   monthBarCard: {

@@ -47,7 +47,7 @@ export type MainTabParamList = {
   HomeTab: undefined;
   CalendarTab: undefined;
   MarketplaceTab: undefined;
-  OrdersTab: undefined;
+  OrdersTab: { justPlacedCount?: number } | undefined;
   ProfileTab: undefined;
 };
 

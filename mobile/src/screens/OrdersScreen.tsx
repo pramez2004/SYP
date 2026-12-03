@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import {
   ALL_ORDER_STATUS_FILTERS,
+  OrderDeliveryDetailsBox,
   OrderItemsSummary,
   OrderProgressTracker,
   OrderStatusBadge,
@@ -44,12 +45,13 @@ import {
   getOrdersWithDetails,
 } from '../services/orderService';
 import { OrderDetail, OrderStatus } from '../types/api';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR } from '../utils/marketplaceUtils';
 
-export default function OrdersScreen({ navigation }: any) {
+export default function OrdersScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   const [selectedStatus, setSelectedStatus] = useState<OrderStatus | null>(null);
   const [orders, setOrders] = useState<OrderDetail[]>([]);
@@ -84,6 +86,47 @@ export default function OrdersScreen({ navigation }: any) {
     });
     return unsubscribe;
   }, [loadOrders, navigation]);
+
+  useEffect(() => {
+    const justPlacedCount = route?.params?.justPlacedCount;
+    if (typeof justPlacedCount === 'number' && justPlacedCount > 0) {
+      setActionError('');
+      setActionFeedback(
+        justPlacedCount > 1
+          ? t.orders.multiOrderPlacedBanner.replace(
+              '{count}',
+              language === 'ne'
+                ? toNepaliDigits(justPlacedCount)
+                : String(justPlacedCount),
+            )
+          : t.orders.orderPlacedBanner,
+      );
+      setSelectedStatus(null);
+      setRefreshing(true);
+      getOrdersWithDetails(undefined)
+        .then((data) => {
+          setOrders(data);
+          setErrorMessage('');
+        })
+        .catch((error) => {
+          setErrorMessage(
+            extractReadableError(error, t.common.loadFailed, t.common.networkError),
+          );
+        })
+        .finally(() => {
+          setLoading(false);
+          setRefreshing(false);
+        });
+      navigation.setParams({ justPlacedCount: undefined });
+    }
+  }, [
+    navigation,
+    route?.params?.justPlacedCount,
+    t.common.loadFailed,
+    t.common.networkError,
+    t.orders.multiOrderPlacedBanner,
+    t.orders.orderPlacedBanner,
+  ]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -210,7 +253,10 @@ export default function OrdersScreen({ navigation }: any) {
               <View style={styles.cardTopRow}>
                 <View style={styles.titleCol}>
                   <Text style={styles.orderIdText}>
-                    {t.orders.orderNumber.replace('{id}', String(item.id))}
+                    {t.orders.orderNumber.replace(
+                      '{id}',
+                      language === 'ne' ? toNepaliDigits(item.id) : String(item.id),
+                    )}
                   </Text>
                   <View style={styles.shopRow}>
                     <AppIcon
@@ -220,7 +266,6 @@ export default function OrdersScreen({ navigation }: any) {
                     />
                     <Text numberOfLines={1} style={styles.shopNameText}>
                       {item.shop_name}
-                      {item.delivery_city ? ` · ${item.delivery_city}` : ''}
                     </Text>
                   </View>
                   <Text style={styles.dateText}>{placedDate}</Text>
@@ -232,9 +277,23 @@ export default function OrdersScreen({ navigation }: any) {
                 />
               </View>
 
+              <OrderDeliveryDetailsBox
+                order={item}
+                language={language}
+                recipientLabel={t.orders.recipientLabel}
+                deliverToLabel={t.orders.deliveryTo}
+                pickupLabel={t.orders.pickupAt}
+                fulfillmentDeliveryLabel={t.orders.fulfillmentDelivery}
+                fulfillmentPickupLabel={t.orders.fulfillmentPickup}
+                homeLabel={t.orders.addressLabelHome}
+                officeLabel={t.orders.addressLabelOffice}
+                noteLabel={t.orders.noteLabel}
+              />
+
               <OrderItemsSummary
                 items={item.items}
                 currencyPrefix={t.marketplace.currencyPrefix}
+                language={language}
               />
 
               <View style={styles.footerRow}>
@@ -244,7 +303,11 @@ export default function OrdersScreen({ navigation }: any) {
 
                 <Text style={styles.totalText}>
                   {t.orders.totalLabel}:{' '}
-                  {formatCurrencyNPR(item.total, t.marketplace.currencyPrefix)}
+                  {formatCurrencyNPR(
+                    item.total,
+                    t.marketplace.currencyPrefix,
+                    language,
+                  )}
                 </Text>
               </View>
 

@@ -32,6 +32,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { extractReadableError } from '../utils/errorMessages';
+import { localizeCity } from '../utils/marketplaceUtils';
 
 export default function RegisterScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -291,7 +292,7 @@ export default function RegisterScreen({ navigation }: any) {
                     key={c}
                     onPress={() => setCity(c)}
                     accessibilityRole="radio"
-                    accessibilityLabel={c}
+                    accessibilityLabel={localizeCity(c, language)}
                     accessibilityState={{ selected: isSelected }}
                     disabled={loading}
                     style={({ pressed }) => [
@@ -311,7 +312,7 @@ export default function RegisterScreen({ navigation }: any) {
                         isSelected && styles.cityChipTextSelected,
                       ]}
                     >
-                      {c}
+                      {localizeCity(c, language)}
                     </Text>
                   </Pressable>
                 );

@@ -42,7 +42,9 @@ import {
 } from '../services/marketplaceService';
 import { getCart } from '../services/orderService';
 import { Category, Product, ShopSummary } from '../types/api';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
+import { localizeCity } from '../utils/marketplaceUtils';
 import { getLocalizedCategoryName } from '../utils/marketplaceUtils';
 
 type ViewMode = 'products' | 'shops';
@@ -177,7 +179,9 @@ export default function MarketplaceScreen({ navigation }: any) {
     if (count === 1) {
       return t.marketplace.productCountOne;
     }
-    return t.marketplace.productCountMany.replace('{count}', String(count));
+    const countDisplay =
+      language === 'ne' ? toNepaliDigits(count) : String(count);
+    return t.marketplace.productCountMany.replace('{count}', countDisplay);
   };
 
   const listHeader = (
@@ -322,7 +326,7 @@ export default function MarketplaceScreen({ navigation }: any) {
                   isSelected && styles.filterChipTextActive,
                 ]}
               >
-                {city}
+                {localizeCity(city, language)}
               </Text>
             </Pressable>
           );
@@ -479,6 +483,7 @@ export default function MarketplaceScreen({ navigation }: any) {
           renderItem={({ item }) => (
             <ShopCard
               shop={item}
+              language={language}
               verifiedLabel={t.marketplace.verifiedShop}
               productCountLabel={formatShopProductCount(item.product_count)}
               onPress={() => navigation.navigate('ShopDetail', { shopId: item.id })}

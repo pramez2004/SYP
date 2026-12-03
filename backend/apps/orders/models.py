@@ -16,6 +16,14 @@ class Order(models.Model):
         DELIVERED = 'delivered', 'Delivered'
         CANCELLED = 'cancelled', 'Cancelled'
 
+    class AddressLabel(models.TextChoices):
+        HOME = 'home', 'Home'
+        OFFICE = 'office', 'Office'
+
+    class FulfillmentType(models.TextChoices):
+        DELIVERY = 'delivery', 'Standard Delivery'
+        PICKUP = 'pickup', 'Shop Pickup'
+
     customer = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -34,9 +42,25 @@ class Order(models.Model):
     )
 
     # Delivery info (snapshot at order time)
+    recipient_name = models.CharField(max_length=120, blank=True, default='')
+    delivery_province = models.CharField(
+        max_length=80, blank=True, default='Koshi Province'
+    )
     delivery_city = models.CharField(max_length=100)
+    delivery_area = models.CharField(max_length=120, blank=True, default='')
+    delivery_landmark = models.CharField(max_length=160, blank=True, default='')
     delivery_address = models.TextField()
     delivery_phone = models.CharField(max_length=15)
+    address_label = models.CharField(
+        max_length=10,
+        choices=AddressLabel.choices,
+        default=AddressLabel.HOME,
+    )
+    fulfillment_type = models.CharField(
+        max_length=16,
+        choices=FulfillmentType.choices,
+        default=FulfillmentType.DELIVERY,
+    )
 
     # Price summary
     subtotal = models.DecimalField(max_digits=10, decimal_places=2)

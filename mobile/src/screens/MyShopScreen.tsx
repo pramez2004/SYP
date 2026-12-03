@@ -43,11 +43,12 @@ import {
 } from '../services/marketplaceService';
 import { ShopDetail } from '../types/api';
 import { extractReadableError } from '../utils/errorMessages';
+import { localizeCity } from '../utils/marketplaceUtils';
 
 export default function MyShopScreen() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   const [shop, setShop] = useState<ShopDetail | null>(null);
   const [name, setName] = useState('');
@@ -285,7 +286,7 @@ export default function MyShopScreen() {
                       selected && styles.cityChipTextActive,
                     ]}
                   >
-                    {option}
+                    {localizeCity(option, language)}
                   </Text>
                 </Pressable>
               );

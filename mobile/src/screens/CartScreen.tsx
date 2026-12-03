@@ -44,12 +44,30 @@ import {
   removeCartItem,
   updateCartItemQuantity,
 } from '../services/orderService';
-import { CartItem, CartResponse } from '../types/api';
+import {
+  AddressLabel,
+  CartItem,
+  CartResponse,
+  FulfillmentType,
+} from '../types/api';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import {
   formatCurrencyNPR,
   getLocalizedProductName,
+  localizeCity,
 } from '../utils/marketplaceUtils';
+
+const NEPAL_MOBILE_REGEX = /^(96|97|98)\d{8}$/;
+const MAX_PHONE_DIGITS = 10;
+
+function normalizeNepalPhoneDigits(raw?: string): string {
+  const digits = (raw || '').replace(/\D/g, '');
+  if (digits.startsWith('977') && digits.length >= 13) {
+    return digits.slice(3, 3 + MAX_PHONE_DIGITS);
+  }
+  return digits.slice(0, MAX_PHONE_DIGITS);
+}
 
 function resolveInitialCity(userCity?: string): string {
   const normalized = userCity?.trim();
@@ -86,15 +104,28 @@ export default function CartScreen({ navigation }: any) {
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
 
+  const [fulfillmentType, setFulfillmentType] =
+    useState<FulfillmentType>('delivery');
+  const [recipientName, setRecipientName] = useState(() =>
+    [user?.first_name, user?.last_name].filter(Boolean).join(' ').trim() ||
+    user?.username ||
+    '',
+  );
+  const [deliveryPhone, setDeliveryPhone] = useState(() =>
+    normalizeNepalPhoneDigits(user?.phone_number),
+  );
+  const [phoneTouched, setPhoneTouched] = useState(false);
+  const [submittedOnce, setSubmittedOnce] = useState(false);
+
+  const [deliveryProvince] = useState('Koshi Province');
   const [deliveryCity, setDeliveryCity] = useState(() =>
     resolveInitialCity(user?.city),
   );
-  const [deliveryAddress, setDeliveryAddress] = useState(
+  const [deliveryArea, setDeliveryArea] = useState(
     user?.address?.trim() || '',
   );
-  const [deliveryPhone, setDeliveryPhone] = useState(
-    user?.phone_number?.trim() || '',
-  );
+  const [deliveryLandmark, setDeliveryLandmark] = useState('');
+  const [addressLabel, setAddressLabel] = useState<AddressLabel>('home');
   const [customerNote, setCustomerNote] = useState('');
 
   const loadCart = useCallback(async () => {
@@ -125,6 +156,33 @@ export default function CartScreen({ navigation }: any) {
     setActionError('');
     loadCart();
   };
+
+  const handlePhoneChange = (raw: string) => {
+    setDeliveryPhone(normalizeNepalPhoneDigits(raw));
+    if (!phoneTouched) {
+      setPhoneTouched(true);
+    }
+  };
+
+  const isPhoneValid = NEPAL_MOBILE_REGEX.test(deliveryPhone);
+  const phoneInlineError =
+    (phoneTouched && deliveryPhone.length > 0 && !isPhoneValid) ||
+    (submittedOnce && !isPhoneValid)
+      ? t.cart.invalidNepalPhone
+      : '';
+
+  const nameInlineError =
+    submittedOnce && !recipientName.trim() ? t.cart.recipientRequired : '';
+
+  const isDelivery = fulfillmentType === 'delivery';
+  const areaInlineError =
+    submittedOnce && isDelivery && !deliveryArea.trim()
+      ? t.cart.areaRequired
+      : '';
+  const landmarkInlineError =
+    submittedOnce && isDelivery && !deliveryLandmark.trim()
+      ? t.cart.landmarkRequired
+      : '';
 
   const handleUpdateQty = async (item: CartItem, nextQty: number) => {
     if (nextQty < 1 || nextQty > item.product_detail.stock) {
@@ -182,34 +240,51 @@ export default function CartScreen({ navigation }: any) {
 
   const handleCheckout = async () => {
     setActionError('');
+    setSubmittedOnce(true);
+    setPhoneTouched(true);
 
-    if (!deliveryCity.trim() || !deliveryAddress.trim() || !deliveryPhone.trim()) {
+    const cleanName = recipientName.trim();
+    const cleanArea = deliveryArea.trim();
+    const cleanLandmark = deliveryLandmark.trim();
+
+    if (!cleanName) {
+      setActionError(t.cart.recipientRequired);
+      return;
+    }
+
+    if (!NEPAL_MOBILE_REGEX.test(deliveryPhone)) {
+      setActionError(t.cart.invalidNepalPhone);
+      return;
+    }
+
+    if (isDelivery && (!cleanArea || !cleanLandmark)) {
       setActionError(t.common.required);
       return;
     }
 
+    const composedAddress = isDelivery
+      ? [cleanArea, cleanLandmark].filter(Boolean).join(', ')
+      : t.cart.fulfillmentPickupTitle;
+
     setCheckingOut(true);
     try {
       const response = await checkoutCart({
+        recipient_name: cleanName,
+        delivery_province: deliveryProvince,
         delivery_city: deliveryCity.trim(),
-        delivery_address: deliveryAddress.trim(),
-        delivery_phone: deliveryPhone.trim(),
+        delivery_area: cleanArea,
+        delivery_landmark: cleanLandmark,
+        delivery_address: composedAddress,
+        delivery_phone: deliveryPhone,
+        address_label: addressLabel,
+        fulfillment_type: fulfillmentType,
         customer_note: customerNote.trim(),
       });
       setCart({ items: [], item_count: 0, cart_total: '0.00' });
-      const count = response.orders.length;
-      const successBody =
-        count > 1
-          ? t.cart.multiOrderPlacedSuccess.replace('{count}', String(count))
-          : t.cart.orderPlacedSuccess;
-
-      Alert.alert(t.cart.orderPlacedTitle, successBody, [
-        {
-          text: t.common.ok,
-          onPress: () =>
-            navigation.navigate('MainTabs', { screen: 'OrdersTab' }),
-        },
-      ]);
+      navigation.navigate('MainTabs', {
+        screen: 'OrdersTab',
+        params: { justPlacedCount: response.orders.length },
+      });
     } catch (error) {
       setActionError(
         extractReadableError(error, t.common.error, t.common.networkError),
@@ -296,7 +371,12 @@ export default function CartScreen({ navigation }: any) {
 
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionCount}>
-            {t.cart.itemsInCart.replace('{count}', String(cart.item_count))}
+            {t.cart.itemsInCart.replace(
+              '{count}',
+              language === 'ne'
+                ? toNepaliDigits(cart.item_count)
+                : String(cart.item_count),
+            )}
           </Text>
           <Pressable
             onPress={handleClearCart}
@@ -321,11 +401,18 @@ export default function CartScreen({ navigation }: any) {
           const unitPriceLabel = formatCurrencyNPR(
             product.effective_price,
             t.marketplace.currencyPrefix,
+            language,
           );
           const lineTotalLabel = formatCurrencyNPR(
             item.line_total,
             t.marketplace.currencyPrefix,
+            language,
           );
+          const shopCityDisplay = localizeCity(product.shop_city, language);
+          const itemQtyDisplay =
+            language === 'ne'
+              ? toNepaliDigits(item.quantity)
+              : String(item.quantity);
 
           return (
             <Card key={item.id} variant="default" padding="md" style={styles.itemCard}>
@@ -347,7 +434,7 @@ export default function CartScreen({ navigation }: any) {
                     />
                     <Text numberOfLines={1} style={styles.shopMetaText}>
                       {product.shop_name}
-                      {product.shop_city ? ` · ${product.shop_city}` : ''}
+                      {shopCityDisplay ? ` · ${shopCityDisplay}` : ''}
                     </Text>
                   </View>
                 </Pressable>
@@ -398,7 +485,7 @@ export default function CartScreen({ navigation }: any) {
                   </Pressable>
 
                   <Text style={styles.qtyValue} maxFontSizeMultiplier={1.4}>
-                    {item.quantity}
+                    {itemQtyDisplay}
                   </Text>
 
                   <Pressable
@@ -432,23 +519,114 @@ export default function CartScreen({ navigation }: any) {
           );
         })}
 
-        {/* Order Summary & COD Checkout Card */}
-        <Card variant="default" padding="lg" style={styles.checkoutCard}>
+        {/* Card 1: Delivery or Pickup Selector */}
+        <Card variant="default" padding="lg" style={styles.sectionCard}>
           <SectionHeader
-            title={t.cart.checkoutTitle}
-            icon={<AppIcon name="receipt" size={ICON_SIZES.md} color={COLORS.secondary} />}
+            title={t.cart.fulfillmentSectionTitle}
+            icon={<AppIcon name="truck" size={ICON_SIZES.md} color={COLORS.secondary} />}
           />
 
-          <View style={styles.totalSummaryRow}>
-            <Text style={styles.totalSummaryLabel}>{t.cart.cartTotal}</Text>
-            <Text style={styles.totalSummaryValue}>
-              {formatCurrencyNPR(cart.cart_total, t.marketplace.currencyPrefix)}
-            </Text>
+          <View style={styles.fulfillmentRow}>
+            {(
+              [
+                {
+                  key: 'delivery' as FulfillmentType,
+                  title: t.cart.fulfillmentDeliveryTitle,
+                  sub: t.cart.fulfillmentDeliverySub,
+                  icon: 'truck' as const,
+                },
+                {
+                  key: 'pickup' as FulfillmentType,
+                  title: t.cart.fulfillmentPickupTitle,
+                  sub: t.cart.fulfillmentPickupSub,
+                  icon: 'storefront' as const,
+                },
+              ]
+            ).map((opt) => {
+              const selected = fulfillmentType === opt.key;
+              return (
+                <Pressable
+                  key={opt.key}
+                  onPress={() => setFulfillmentType(opt.key)}
+                  disabled={checkingOut}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected }}
+                  style={({ pressed }) => [
+                    styles.fulfillmentCard,
+                    selected && styles.fulfillmentCardActive,
+                    pressed && styles.pressedFade,
+                  ]}
+                >
+                  <View style={styles.fulfillmentCardTop}>
+                    <AppIcon
+                      name={opt.icon}
+                      size={ICON_SIZES.md}
+                      color={selected ? COLORS.primary : COLORS.textSecondary}
+                    />
+                    {selected ? (
+                      <AppIcon
+                        name="check-circle"
+                        size={ICON_SIZES.sm}
+                        color={COLORS.primary}
+                      />
+                    ) : null}
+                  </View>
+                  <Text
+                    style={[
+                      styles.fulfillmentTitle,
+                      selected && styles.fulfillmentTitleActive,
+                    ]}
+                  >
+                    {opt.title}
+                  </Text>
+                  <Text style={styles.fulfillmentSub}>{opt.sub}</Text>
+                </Pressable>
+              );
+            })}
           </View>
+        </Card>
 
-          <View style={styles.codBadge}>
-            <AppIcon name="truck" size={ICON_SIZES.sm} color={COLORS.success} />
-            <Text style={styles.codBadgeText}>{t.cart.paymentMethodBadge}</Text>
+        {/* Card 2: Daraz-style Delivery Information */}
+        <Card variant="default" padding="lg" style={styles.sectionCard}>
+          <SectionHeader
+            title={isDelivery ? t.cart.deliveryInfoTitle : t.cart.pickupInfoTitle}
+            icon={<AppIcon name="pin" size={ICON_SIZES.md} color={COLORS.secondary} />}
+          />
+
+          <TextInput
+            label={t.cart.recipientName}
+            placeholder={t.cart.recipientNamePlaceholder}
+            value={recipientName}
+            onChangeText={setRecipientName}
+            error={nameInlineError}
+            required
+            editable={!checkingOut}
+          />
+
+          <TextInput
+            label={t.cart.deliveryPhone}
+            placeholder={t.cart.phonePlaceholderShort}
+            value={deliveryPhone}
+            onChangeText={handlePhoneChange}
+            onBlur={() => setPhoneTouched(true)}
+            keyboardType="number-pad"
+            maxLength={MAX_PHONE_DIGITS}
+            leftAccessory={
+              <View style={styles.phonePrefixBadge}>
+                <Text style={styles.phonePrefixText}>{t.cart.phonePrefix}</Text>
+              </View>
+            }
+            error={phoneInlineError}
+            required
+            editable={!checkingOut}
+          />
+
+          <Text style={styles.fieldLabel}>{t.cart.provinceLabel}</Text>
+          <View style={styles.provinceRow}>
+            <View style={styles.provinceChipActive}>
+              <AppIcon name="check" size={ICON_SIZES.xs} color={COLORS.primaryDark} />
+              <Text style={styles.provinceChipText}>{t.cart.provinceKoshi}</Text>
+            </View>
           </View>
 
           <Text style={styles.fieldLabel}>{t.cart.deliveryCity} *</Text>
@@ -474,31 +652,84 @@ export default function CartScreen({ navigation }: any) {
                       selected && styles.cityChipTextActive,
                     ]}
                   >
-                    {option}
+                    {localizeCity(option, language)}
                   </Text>
                 </Pressable>
               );
             })}
           </View>
 
-          <TextInput
-            label={t.cart.deliveryAddress}
-            placeholder={t.cart.deliveryAddressPlaceholder}
-            value={deliveryAddress}
-            onChangeText={setDeliveryAddress}
-            required
-            editable={!checkingOut}
-          />
+          {isDelivery ? (
+            <>
+              <TextInput
+                label={t.cart.areaLabel}
+                placeholder={t.cart.areaPlaceholder}
+                value={deliveryArea}
+                onChangeText={setDeliveryArea}
+                error={areaInlineError}
+                required
+                editable={!checkingOut}
+              />
 
-          <TextInput
-            label={t.cart.deliveryPhone}
-            placeholder={t.auth.phonePlaceholder}
-            value={deliveryPhone}
-            onChangeText={setDeliveryPhone}
-            keyboardType="phone-pad"
-            required
-            editable={!checkingOut}
-          />
+              <TextInput
+                label={t.cart.landmarkLabel}
+                placeholder={t.cart.landmarkPlaceholder}
+                value={deliveryLandmark}
+                onChangeText={setDeliveryLandmark}
+                error={landmarkInlineError}
+                required
+                editable={!checkingOut}
+              />
+
+              <Text style={styles.fieldLabel}>{t.cart.addressLabelTitle}</Text>
+              <View style={styles.labelToggleRow}>
+                {(
+                  [
+                    {
+                      key: 'home' as AddressLabel,
+                      label: t.cart.addressHome,
+                      icon: 'home' as const,
+                    },
+                    {
+                      key: 'office' as AddressLabel,
+                      label: t.cart.addressOffice,
+                      icon: 'briefcase' as const,
+                    },
+                  ]
+                ).map((itemLabel) => {
+                  const selected = addressLabel === itemLabel.key;
+                  return (
+                    <Pressable
+                      key={itemLabel.key}
+                      onPress={() => setAddressLabel(itemLabel.key)}
+                      disabled={checkingOut}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                      style={({ pressed }) => [
+                        styles.addressLabelChip,
+                        selected && styles.addressLabelChipActive,
+                        pressed && styles.pressedFade,
+                      ]}
+                    >
+                      <AppIcon
+                        name={itemLabel.icon}
+                        size={ICON_SIZES.sm}
+                        color={selected ? COLORS.primaryDark : COLORS.textSecondary}
+                      />
+                      <Text
+                        style={[
+                          styles.addressLabelText,
+                          selected && styles.addressLabelTextActive,
+                        ]}
+                      >
+                        {itemLabel.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </>
+          ) : null}
 
           <TextInput
             label={t.cart.customerNote}
@@ -509,9 +740,60 @@ export default function CartScreen({ navigation }: any) {
             numberOfLines={2}
             editable={!checkingOut}
           />
+        </Card>
+
+        {/* Card 3: Order Summary & COD Place Order */}
+        <Card variant="default" padding="lg" style={styles.sectionCard}>
+          <SectionHeader
+            title={t.cart.orderSummaryTitle}
+            icon={<AppIcon name="receipt" size={ICON_SIZES.md} color={COLORS.secondary} />}
+          />
+
+          <View style={styles.summaryRows}>
+            <View style={styles.summaryRow}>
+              <Text style={styles.summaryLabel}>
+                {t.cart.itemsTotalRow.replace(
+                  '{count}',
+                  language === 'ne'
+                    ? toNepaliDigits(cart.item_count)
+                    : String(cart.item_count),
+                )}
+              </Text>
+              <Text style={styles.summaryValue}>
+                {formatCurrencyNPR(
+                  cart.cart_total,
+                  t.marketplace.currencyPrefix,
+                  language,
+                )}
+              </Text>
+            </View>
+
+            <View style={styles.summaryRow}>
+              <Text style={styles.summaryLabel}>{t.cart.deliveryFeeLabel}</Text>
+              <Text style={styles.summaryFree}>{t.cart.freeLabel}</Text>
+            </View>
+
+            <View style={styles.summaryRow}>
+              <Text style={styles.summaryLabel}>{t.cart.paymentMethodLabel}</Text>
+              <Text style={styles.summaryValue}>{t.cart.codShortLabel}</Text>
+            </View>
+          </View>
+
+          <View style={styles.summaryDivider} />
+
+          <View style={styles.grandTotalRow}>
+            <Text style={styles.grandTotalLabel}>{t.cart.totalInclTaxLabel}</Text>
+            <Text style={styles.grandTotalValue}>
+              {formatCurrencyNPR(
+                cart.cart_total,
+                t.marketplace.currencyPrefix,
+                language,
+              )}
+            </Text>
+          </View>
 
           <Button
-            title={t.cart.placeOrder}
+            title={t.cart.placeOrderCod}
             onPress={handleCheckout}
             variant="primary"
             fullWidth
@@ -659,50 +941,86 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.subtitle,
     color: COLORS.textPrimary,
   },
-  checkoutCard: {
+  sectionCard: {
     marginTop: SPACING.sm,
   },
-  totalSummaryRow: {
+  fulfillmentRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
     gap: SPACING.sm,
-    paddingVertical: SPACING.sm,
-    borderBottomWidth: BORDER_WIDTH.hairline,
-    borderBottomColor: COLORS.divider,
-    marginBottom: SPACING.md,
   },
-  totalSummaryLabel: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-  },
-  totalSummaryValue: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.primary,
-  },
-  codBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    backgroundColor: COLORS.successLight,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  codBadgeText: {
+  fulfillmentCard: {
     flex: 1,
     minWidth: 0,
+    minHeight: TOUCH_TARGET.min * 2,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    borderRadius: BORDER_RADIUS.md,
+    padding: SPACING.sm,
+    justifyContent: 'space-between',
+    gap: SPACING.xs,
+  },
+  fulfillmentCardActive: {
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: BORDER_WIDTH.focus,
+    borderColor: COLORS.primary,
+  },
+  fulfillmentCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  fulfillmentTitle: {
     ...TYPOGRAPHY.body,
     fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.success,
+    color: COLORS.textPrimary,
+  },
+  fulfillmentTitleActive: {
+    color: COLORS.primaryDark,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  fulfillmentSub: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.textSecondary,
+  },
+  phonePrefixBadge: {
+    backgroundColor: COLORS.surfaceElevated,
+    borderRadius: BORDER_RADIUS.xs,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xs,
+  },
+  phonePrefixText: {
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.secondary,
   },
   fieldLabel: {
     ...TYPOGRAPHY.body,
     fontWeight: FONT_WEIGHTS.semibold,
     color: COLORS.textPrimary,
     marginBottom: SPACING.xs,
+  },
+  provinceRow: {
+    flexDirection: 'row',
+    marginBottom: SPACING.md,
+  },
+  provinceChipActive: {
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: BORDER_WIDTH.medium,
+    borderColor: COLORS.primary,
+    borderRadius: BORDER_RADIUS.md,
+    paddingHorizontal: SPACING.md,
+  },
+  provinceChipText: {
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.primaryDark,
   },
   cityChipsRow: {
     flexDirection: 'row',
@@ -736,6 +1054,83 @@ const styles = StyleSheet.create({
   cityChipTextActive: {
     color: COLORS.primaryDark,
     fontWeight: FONT_WEIGHTS.semibold,
+  },
+  labelToggleRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+    marginBottom: SPACING.md,
+  },
+  addressLabelChip: {
+    flex: 1,
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    borderRadius: BORDER_RADIUS.md,
+    paddingHorizontal: SPACING.md,
+  },
+  addressLabelChipActive: {
+    backgroundColor: COLORS.medallionBg,
+    borderColor: COLORS.medallionRing,
+    borderWidth: BORDER_WIDTH.medium,
+  },
+  addressLabelText: {
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.textSecondary,
+  },
+  addressLabelTextActive: {
+    color: COLORS.statusUpcomingText,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  summaryRows: {
+    gap: SPACING.sm,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  summaryLabel: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.textSecondary,
+    flexShrink: 1,
+  },
+  summaryValue: {
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.textPrimary,
+  },
+  summaryFree: {
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.success,
+  },
+  summaryDivider: {
+    height: BORDER_WIDTH.hairline,
+    backgroundColor: COLORS.divider,
+    marginVertical: SPACING.md,
+  },
+  grandTotalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+    gap: SPACING.sm,
+    marginBottom: SPACING.md,
+  },
+  grandTotalLabel: {
+    ...TYPOGRAPHY.subtitle,
+    color: COLORS.textPrimary,
+    flex: 1,
+  },
+  grandTotalValue: {
+    ...TYPOGRAPHY.heading,
+    color: COLORS.primary,
   },
   pressedFade: {
     opacity: OPACITY.pressed,

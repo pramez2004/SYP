@@ -257,15 +257,72 @@ PRODUCTS = [
 ]
 
 PUJA_ITEM_PRODUCT_LINKS = [
+    # Janai Purnima
+    ('janai-purnima', 'Akshata & Tika', 'Auspicious Akshata Rice Grains'),
+    ('janai-purnima', 'Incense Sticks (Agarbatti)', 'Chandan & Loban Puja Incense'),
+    # Gai Jatra
+    ('gai-jatra', 'Marigold Flowers', 'Fresh Marigold (Sayapatri) Garland'),
+    ('gai-jatra', 'Oil Lamp (Diyo)', 'Handcrafted Clay Diyo Set (Mato ko Diyo)'),
+    # Krishna Janmashtami
+    ('krishna-janmashtami', 'Marigold & Yellow Flowers', 'Fresh Marigold (Sayapatri) Garland'),
+    # Teej
+    ('teej', 'Red Vermilion (Sindoor) & Pote', 'Pure Dashain Abir & Sindoor Pack'),
+    ('teej', 'Brass Oil Lamp (Diyo)', 'Brass Akhanda Diyo Lamp'),
+    ('teej', 'Incense Sticks', 'Chandan & Loban Puja Incense'),
+    # Indra Jatra
+    ('indra-jatra', 'Clay Oil Lamps (Diyo)', 'Handcrafted Clay Diyo Set (Mato ko Diyo)'),
+    ('indra-jatra', 'Akshata & Vermilion', 'Auspicious Akshata Rice Grains'),
+    ('indra-jatra', 'Marigold Flowers', 'Fresh Marigold (Sayapatri) Garland'),
+    # Dashain
     ('dashain', 'Tika (Vermilion)', 'Pure Dashain Abir & Sindoor Pack'),
     ('dashain', 'Jamara Seeds', 'Ghatasthapana Jamara Barley Seeds'),
     ('dashain', 'Rice Grains (Akshata)', 'Auspicious Akshata Rice Grains'),
     ('dashain', 'Marigold Flowers', 'Fresh Marigold (Sayapatri) Garland'),
     ('dashain', 'Incense Sticks', 'Chandan & Loban Puja Incense'),
     ('dashain', 'Holy Thread (Kalava)', 'Sacred Cotton Kalava (Raksha Sutra)'),
+    # Tihar
     ('tihar', 'Clay Diyo (Oil Lamp)', 'Handcrafted Clay Diyo Set (Mato ko Diyo)'),
     ('tihar', 'Marigold Garland', 'Fresh Marigold (Sayapatri) Garland'),
     ('tihar', 'Bhai Masala', 'Tihar Bhai Masala & Makhana Box'),
+    # Chhath
+    ('chhath', 'Earthen Lamps & Incense', 'Handcrafted Clay Diyo Set (Mato ko Diyo)'),
+    # Maghe Sankranti
+    ('maghe-sankranti', 'Copper Kalash & Puja Plate', 'Copper Kalash & Puja Plate Set'),
+    # Saraswati Puja
+    ('saraswati-puja', 'Yellow Marigold Flowers', 'Fresh Marigold (Sayapatri) Garland'),
+    ('saraswati-puja', 'Red & Yellow Tika', 'Pure Dashain Abir & Sindoor Pack'),
+    ('saraswati-puja', 'Incense Sticks (Agarbatti)', 'Chandan & Loban Puja Incense'),
+    # Maha Shivaratri
+    ('maha-shivaratri', 'Incense & Camphor', 'Chandan & Loban Puja Incense'),
+    # Holi
+    ('holi', 'Incense & Tika', 'Chandan & Loban Puja Incense'),
+    # Bisket Jatra
+    ('bisket-jatra', 'Vermilion Powder (Sindoor)', 'Pure Dashain Abir & Sindoor Pack'),
+    ('bisket-jatra', 'Marigold Garlands', 'Fresh Marigold (Sayapatri) Garland'),
+    ('bisket-jatra', 'Akshata & Oil Lamp', 'Brass Akhanda Diyo Lamp'),
+    # Buddhist Lhosars & Buddha Jayanti
+    ('tamu-lhosar', 'Butter Lamps (Diyo)', 'Brass Akhanda Diyo Lamp'),
+    ('tamu-lhosar', 'Tibetan Incense Sticks', 'Chandan & Loban Puja Incense'),
+    ('sonam-lhosar', 'Butter Lamp & Oil', 'Brass Akhanda Diyo Lamp'),
+    ('sonam-lhosar', 'Juniper & Monastery Incense', 'Chandan & Loban Puja Incense'),
+    ('gyalpo-lhosar', 'Butter Lamps & Khada', 'Brass Akhanda Diyo Lamp'),
+    ('buddha-jayanti-2027', 'Butter Lamps (Diyo)', 'Brass Akhanda Diyo Lamp'),
+    ('buddha-jayanti-2027', 'Incense Sticks (Agarbatti)', 'Chandan & Loban Puja Incense'),
+    ('buddha-jayanti-2027', 'Fresh White & Yellow Flowers', 'Fresh Marigold (Sayapatri) Garland'),
+    # Indigenous & Kirat
+    ('yele-sambat', 'Oil Lamp & Titepati Mugwort', 'Handcrafted Clay Diyo Set (Mato ko Diyo)'),
+    ('yomari-punhi', 'Oil Lamp (Diyo)', 'Handcrafted Clay Diyo Set (Mato ko Diyo)'),
+    ('maghi-parva', 'Clay Lamps & Flowers', 'Handcrafted Clay Diyo Set (Mato ko Diyo)'),
+    # Bon & Jainism
+    ('bon-lhosar', 'Juniper Incense (Dhupi)', 'Chandan & Loban Puja Incense'),
+    ('bon-lhosar', 'Butter Lamps & Oil', 'Brass Akhanda Diyo Lamp'),
+    ('mahavira-nirvana', 'Earthen Oil Lamps (Diyo)', 'Handcrafted Clay Diyo Set (Mato ko Diyo)'),
+    ('mahavira-nirvana', 'Incense Sticks', 'Chandan & Loban Puja Incense'),
+    ('mahavir-jayanti', 'Pure Incense & Lamp', 'Chandan & Loban Puja Incense'),
+    # Sikhism & Bahá'í
+    ('guru-nanak-gurpurab', 'Fresh Flowers & Candles', 'Fresh Marigold (Sayapatri) Garland'),
+    ('guru-gobind-singh-jayanti', 'Marigold Flowers', 'Fresh Marigold (Sayapatri) Garland'),
+    ('naw-ruz', 'Fresh Spring Flowers & Candles', 'Fresh Marigold (Sayapatri) Garland'),
 ]
 
 

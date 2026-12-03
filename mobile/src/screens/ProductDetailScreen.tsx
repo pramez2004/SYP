@@ -33,11 +33,14 @@ import { useLanguage } from '../context/LanguageContext';
 import { getProductDetail } from '../services/marketplaceService';
 import { addToCart } from '../services/orderService';
 import { Product } from '../types/api';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import {
   formatCurrencyNPR,
+  formatQuantity,
   getLocalizedProductDescription,
   getLocalizedProductName,
+  localizeCity,
 } from '../utils/marketplaceUtils';
 
 export default function ProductDetailScreen({ route, navigation }: any) {
@@ -159,17 +162,25 @@ export default function ProductDetailScreen({ route, navigation }: any) {
   const effectivePriceLabel = formatCurrencyNPR(
     product.effective_price,
     t.marketplace.currencyPrefix,
+    language,
   );
   const originalPriceLabel = formatCurrencyNPR(
     product.price,
     t.marketplace.currencyPrefix,
+    language,
   );
+  const displayUnit = formatQuantity(product.unit, language);
+  const displayShopCity = localizeCity(product.shop_city, language);
+  const stockCountDisplay =
+    language === 'ne' ? toNepaliDigits(product.stock) : String(product.stock);
+  const quantityDisplay =
+    language === 'ne' ? toNepaliDigits(quantity) : String(quantity);
 
   const canPurchase = product.is_available && product.stock > 0;
   const stockLabel = !product.is_available
     ? t.marketplace.unavailable
     : product.in_stock
-      ? t.marketplace.stockRemaining.replace('{count}', String(product.stock))
+      ? t.marketplace.stockRemaining.replace('{count}', stockCountDisplay)
       : t.marketplace.outOfStock;
 
   const stockBg = !product.is_available
@@ -225,8 +236,8 @@ export default function ProductDetailScreen({ route, navigation }: any) {
           {hasDiscount ? (
             <Text style={styles.strikePriceText}>{originalPriceLabel}</Text>
           ) : null}
-          {product.unit?.trim() ? (
-            <Text style={styles.unitText}>/ {product.unit.trim()}</Text>
+          {displayUnit ? (
+            <Text style={styles.unitText}>/ {displayUnit}</Text>
           ) : null}
         </View>
 
@@ -262,7 +273,7 @@ export default function ProductDetailScreen({ route, navigation }: any) {
             </Pressable>
 
             <Text style={styles.qtyValue} maxFontSizeMultiplier={1.4}>
-              {quantity}
+              {quantityDisplay}
             </Text>
 
             <Pressable
@@ -336,7 +347,7 @@ export default function ProductDetailScreen({ route, navigation }: any) {
         variant="default"
         padding="lg"
         onPress={() => navigation.navigate('ShopDetail', { shopId: product.shop })}
-        accessibilityLabel={`${t.marketplace.soldBy}: ${product.shop_name}, ${product.shop_city}`}
+        accessibilityLabel={`${t.marketplace.soldBy}: ${product.shop_name}, ${displayShopCity}`}
         style={styles.shopCard}
       >
         <View style={styles.shopRow}>
@@ -346,10 +357,10 @@ export default function ProductDetailScreen({ route, navigation }: any) {
           <View style={styles.shopInfo}>
             <Text style={styles.soldByLabel}>{t.marketplace.soldBy}</Text>
             <Text style={styles.shopNameText}>{product.shop_name}</Text>
-            {product.shop_city ? (
+            {displayShopCity ? (
               <View style={styles.shopCityRow}>
                 <AppIcon name="pin" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
-                <Text style={styles.shopCityText}>{product.shop_city}</Text>
+                <Text style={styles.shopCityText}>{displayShopCity}</Text>
               </View>
             ) : null}
           </View>

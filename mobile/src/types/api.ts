@@ -1,3 +1,15 @@
+export type FestivalTradition =
+  | 'hinduism'
+  | 'buddhism'
+  | 'islam'
+  | 'kirat'
+  | 'christianity'
+  | 'prakriti'
+  | 'bon'
+  | 'jainism'
+  | 'sikhism'
+  | 'bahai';
+
 export interface DateBS {
   en: string;
   ne: string;
@@ -8,6 +20,9 @@ export interface FestivalSummary {
   slug: string;
   name_en: string;
   name_ne: string;
+  tradition: FestivalTradition;
+  tradition_label_en: string;
+  tradition_label_ne: string;
   date_start: string;
   date_end: string | null;
   bs_year: number;
@@ -44,6 +59,7 @@ export interface PujaItem {
   is_essential: boolean;
   product: number | null;
   product_name: string | null;
+  product_name_ne: string | null;
   product_price: string | null;
   shop_name: string | null;
 }
@@ -221,6 +237,9 @@ export interface OrderItem {
   line_total: string;
 }
 
+export type AddressLabel = 'home' | 'office';
+export type FulfillmentType = 'delivery' | 'pickup';
+
 export interface OrderSummary {
   id: number;
   status: OrderStatus;
@@ -230,6 +249,15 @@ export interface OrderSummary {
   payment_method: string;
   is_paid: boolean;
   placed_at: string;
+  recipient_name?: string;
+  delivery_province?: string;
+  delivery_city?: string;
+  delivery_area?: string;
+  delivery_landmark?: string;
+  delivery_address?: string;
+  delivery_phone?: string;
+  address_label?: AddressLabel;
+  fulfillment_type?: FulfillmentType;
 }
 
 export interface OrderDetail {
@@ -238,9 +266,15 @@ export interface OrderDetail {
   customer_name: string;
   shop: number;
   shop_name: string;
+  recipient_name: string;
+  delivery_province: string;
   delivery_city: string;
+  delivery_area: string;
+  delivery_landmark: string;
   delivery_address: string;
   delivery_phone: string;
+  address_label: AddressLabel;
+  fulfillment_type: FulfillmentType;
   subtotal: string;
   delivery_fee: string;
   total: string;
@@ -254,9 +288,15 @@ export interface OrderDetail {
 }
 
 export interface CheckoutPayload {
+  recipient_name?: string;
+  delivery_province?: string;
   delivery_city: string;
-  delivery_address: string;
+  delivery_area?: string;
+  delivery_landmark?: string;
+  delivery_address?: string;
   delivery_phone: string;
+  address_label?: AddressLabel;
+  fulfillment_type?: FulfillmentType;
   customer_note?: string;
 }
 

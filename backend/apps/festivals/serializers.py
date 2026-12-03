@@ -2,7 +2,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from apps.marketplace.models import Product
-from .models import Festival, PujaItem, RitualStep
+from .models import TRADITION_LABELS, Festival, PujaItem, RitualStep
 
 
 class RitualStepSerializer(serializers.ModelSerializer):
@@ -35,6 +35,7 @@ class PujaItemSerializer(serializers.ModelSerializer):
         queryset=Product.objects.all(), required=False, allow_null=True
     )
     product_name = serializers.SerializerMethodField()
+    product_name_ne = serializers.SerializerMethodField()
     product_price = serializers.SerializerMethodField()
     shop_name = serializers.SerializerMethodField()
 
@@ -49,6 +50,7 @@ class PujaItemSerializer(serializers.ModelSerializer):
             'is_essential',
             'product',
             'product_name',
+            'product_name_ne',
             'product_price',
             'shop_name',
         ]
@@ -56,6 +58,11 @@ class PujaItemSerializer(serializers.ModelSerializer):
     def get_product_name(self, obj):
         if _is_public_product(obj.product):
             return obj.product.name_en
+        return None
+
+    def get_product_name_ne(self, obj):
+        if _is_public_product(obj.product):
+            return obj.product.name_ne or obj.product.name_en
         return None
 
     def get_product_price(self, obj):
@@ -73,6 +80,7 @@ class PujaItemSerializer(serializers.ModelSerializer):
         if not _is_public_product(instance.product):
             data['product'] = None
             data['product_name'] = None
+            data['product_name_ne'] = None
             data['product_price'] = None
             data['shop_name'] = None
         return data
@@ -93,6 +101,12 @@ class FestivalDateMixin:
     def get_days_until(self, obj):
         today = timezone.localdate()
         return (obj.date_start - today).days
+
+    def get_tradition_label_en(self, obj):
+        return TRADITION_LABELS.get(obj.tradition, (obj.tradition, obj.tradition))[0]
+
+    def get_tradition_label_ne(self, obj):
+        return TRADITION_LABELS.get(obj.tradition, (obj.tradition, obj.tradition))[1]
 
     def validate(self, attrs):
         date_start = attrs.get('date_start', getattr(self.instance, 'date_start', None))
@@ -120,6 +134,8 @@ class FestivalListSerializer(FestivalDateMixin, serializers.ModelSerializer):
     date_ad = serializers.SerializerMethodField()
     date_bs = serializers.SerializerMethodField()
     days_until = serializers.SerializerMethodField()
+    tradition_label_en = serializers.SerializerMethodField()
+    tradition_label_ne = serializers.SerializerMethodField()
 
     class Meta:
         model = Festival
@@ -128,6 +144,9 @@ class FestivalListSerializer(FestivalDateMixin, serializers.ModelSerializer):
             'slug',
             'name_en',
             'name_ne',
+            'tradition',
+            'tradition_label_en',
+            'tradition_label_ne',
             'date_start',
             'date_end',
             'bs_year',
@@ -151,6 +170,8 @@ class FestivalDetailSerializer(FestivalDateMixin, serializers.ModelSerializer):
     date_ad = serializers.SerializerMethodField()
     date_bs = serializers.SerializerMethodField()
     days_until = serializers.SerializerMethodField()
+    tradition_label_en = serializers.SerializerMethodField()
+    tradition_label_ne = serializers.SerializerMethodField()
     ritual_steps = RitualStepSerializer(many=True, read_only=True)
     puja_items = PujaItemSerializer(many=True, read_only=True)
 
@@ -161,6 +182,9 @@ class FestivalDetailSerializer(FestivalDateMixin, serializers.ModelSerializer):
             'slug',
             'name_en',
             'name_ne',
+            'tradition',
+            'tradition_label_en',
+            'tradition_label_ne',
             'description_en',
             'description_ne',
             'significance_en',
