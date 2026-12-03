@@ -9,7 +9,12 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AuthTopBar, FeedbackBanner, PasswordToggle } from '../components/auth/AuthChrome';
+import {
+  AuthTopBar,
+  FeedbackBanner,
+  getAuthTopPadding,
+  PasswordToggle,
+} from '../components/auth/AuthChrome';
 import { AppIcon, Button, Card, SectionHeader, TextInput } from '../components/ui';
 import { APP_CONFIG } from '../constants/config';
 import {
@@ -90,7 +95,7 @@ export default function RegisterScreen({ navigation }: any) {
   };
 
   const containerPaddingStyle = {
-    paddingTop: Math.max(insets.top, SPACING.md) + SPACING.sm,
+    paddingTop: getAuthTopPadding(insets.top),
     paddingBottom: Math.max(insets.bottom, SPACING.lg) + SPACING.md,
   };
 

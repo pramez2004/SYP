@@ -9,7 +9,7 @@ export const en = {
   tabs: {
     home: 'Home',
     calendar: 'Calendar',
-    marketplace: 'Marketplace',
+    marketplace: 'Shop',
     orders: 'Orders',
     profile: 'Profile',
   },

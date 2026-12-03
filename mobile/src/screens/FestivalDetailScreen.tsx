@@ -231,6 +231,29 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
     [storageKey],
   );
 
+  const handleOpenLinkedProduct = useCallback(
+    (productId: number) => {
+      navigation.navigate('ProductDetail', { productId });
+    },
+    [navigation],
+  );
+
+  const handleQuickAddProduct = useCallback(
+    async (productId: number, productName: string) => {
+      setCartNotice('');
+      setCartError('');
+      try {
+        await addToCart({ product: productId, quantity: 1 });
+        setCartNotice(t.cart.addedToCart.replace('{name}', productName));
+      } catch (error) {
+        setCartError(
+          extractReadableError(error, t.common.error, t.common.networkError),
+        );
+      }
+    },
+    [t.cart.addedToCart, t.common.error, t.common.networkError],
+  );
+
   if (loading) {
     return (
       <ScrollView
@@ -281,29 +304,6 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
         )
       : 0;
   const allDone = allItems.length > 0 && completedCount === allItems.length;
-
-  const handleOpenLinkedProduct = useCallback(
-    (productId: number) => {
-      navigation.navigate('ProductDetail', { productId });
-    },
-    [navigation],
-  );
-
-  const handleQuickAddProduct = useCallback(
-    async (productId: number, productName: string) => {
-      setCartNotice('');
-      setCartError('');
-      try {
-        await addToCart({ product: productId, quantity: 1 });
-        setCartNotice(t.cart.addedToCart.replace('{name}', productName));
-      } catch (error) {
-        setCartError(
-          extractReadableError(error, t.common.error, t.common.networkError),
-        );
-      }
-    },
-    [t.cart.addedToCart, t.common.error, t.common.networkError],
-  );
 
   const renderChecklistItem = (
     item: PujaItem,

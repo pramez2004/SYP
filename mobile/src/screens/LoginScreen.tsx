@@ -10,7 +10,12 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AuthTopBar, FeedbackBanner, PasswordToggle } from '../components/auth/AuthChrome';
+import {
+  AuthTopBar,
+  FeedbackBanner,
+  getAuthTopPadding,
+  PasswordToggle,
+} from '../components/auth/AuthChrome';
 import { AppIcon, Button, Card, TextInput } from '../components/ui';
 import {
   BORDER_RADIUS,
@@ -60,7 +65,7 @@ export default function LoginScreen({ navigation }: any) {
   };
 
   const containerPaddingStyle = {
-    paddingTop: Math.max(insets.top, SPACING.md) + SPACING.sm,
+    paddingTop: getAuthTopPadding(insets.top),
     paddingBottom: Math.max(insets.bottom, SPACING.lg) + SPACING.md,
   };
 

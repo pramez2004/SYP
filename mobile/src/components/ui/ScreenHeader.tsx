@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { StatusBar, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SPACING, TYPOGRAPHY } from '../../constants/theme';
 
@@ -22,7 +22,7 @@ export function ScreenHeader({
 }: ScreenHeaderProps) {
   const insets = useSafeAreaInsets();
   const topPadding = includeTopInset
-    ? Math.max(insets.top, SPACING.md) + SPACING.md
+    ? Math.max(insets.top, StatusBar.currentHeight ?? 0, SPACING.md) + SPACING.md
     : SPACING.md;
 
   return (

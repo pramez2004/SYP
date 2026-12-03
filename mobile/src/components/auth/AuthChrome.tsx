@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
@@ -13,6 +13,10 @@ import {
   TYPOGRAPHY,
 } from '../../constants/theme';
 import { AppIcon } from '../ui';
+
+export function getAuthTopPadding(insetTop: number): number {
+  return Math.max(insetTop, StatusBar.currentHeight ?? 0) + SPACING.md;
+}
 
 interface AuthTopBarProps {
   languageLabel: string;
