@@ -1,12 +1,13 @@
-# Chaad Baad (चाडबाड) - Backend & Mobile App (Sprints 1 & 2)
+# Chaad Baad (चाडबाड) - Backend & Mobile App (Sprints 1–3)
 
-Second Year Project (SYP), Sprint 2. This branch contains the **authentication and authorization** module (Sprint 1), the **festival calendar, ritual guide, and puja checklist** backend (Sprint 2), and the **Expo React Native mobile app** covering Sprints 1 & 2:
+Second Year Project (SYP), Sprint 3. This branch contains the **authentication and authorization** module (Sprint 1), the **festival calendar, ritual guide, and puja checklist** backend + redesigned **Expo React Native mobile app** (Sprint 2 / `ui-redesign`), and the **marketplace backend** (Sprint 3 Phase A–B):
 
 - User registration, login/logout, password management, and role-based access (`customer`, `seller`, `admin`)
-- Nepali festival calendar with structured BS/AD dates, ritual steps, puja checklists, and admin CRUD
-- Mobile app screens: Login, Register, Forgot Password, Home, Calendar (month/year selector), Festival Detail (rituals + persistent puja checklist), and Profile (persisted Nepali/English language switch, change password, logout)
+- Nepali festival calendar with structured BS/AD dates, ritual steps, puja checklists (linked to verified marketplace products), and admin CRUD
+- Marketplace API: categories, seller shops (with admin verification workflow), puja products, manual query filters, and seller dashboard endpoints
+- Mobile app screens (Sprints 1–2): Login, Register, Forgot Password, Home, Calendar (month/year selector), Festival Detail (rituals + persistent puja checklist), and Profile (persisted Nepali/English language switch, change password, logout)
 
-Marketplace, orders, and seller shop/product screens are built in later sprints and remain on the `full-system` branch.
+Cart and Orders (`orders` module) remain on `full-system` for Sprint 4; mobile marketplace screens are planned for Sprint 3 Phase C.
 
 ## Tech stack
 Django 5, Django REST Framework, SimpleJWT (JSON Web Tokens), PostgreSQL,
@@ -17,7 +18,8 @@ drf-spectacular (Swagger docs), Docker Compose (database), Expo React Native + T
 backend/
   config/                  settings, urls, test settings
   apps/authentication/     User model, serializers, views, permissions, tests
-  apps/festivals/          Festival, RitualStep, PujaItem models, views, seed_data, tests
+  apps/festivals/          Festival, RitualStep, PujaItem (with optional product FK), views, seed_data, tests
+  apps/marketplace/        Category, Shop, Product models, views, admin verification, seed_marketplace, tests
 mobile/
   src/constants/           API config (EXPO_PUBLIC_API_URL) and theme
   src/context/             AuthContext (JWT + shared 401 refresh) and LanguageContext (persisted en/ne)
@@ -31,6 +33,9 @@ docs/
   sprint-2-review.md       Sprint 2 deliverables, curl demo script, and limitations
   sprint-2-retrospective.md
   sprint-2-mobile-test.md  Manual mobile QA checklist
+  sprint-3-review.md       Sprint 3 deliverables, verified curl demo script, and limitations
+  sprint-3-retrospective.md
+  system-design.md         Architecture, ERD, API & security design notes
 docker-compose.yml         PostgreSQL for development
 ```
 
@@ -43,10 +48,20 @@ cd backend
 source venv/bin/activate
 python manage.py migrate
 python manage.py seed_data                # idempotent: seeds 8 Nepali festivals + Dashain rituals/items
+python manage.py seed_marketplace         # idempotent: seeds 6 categories, 3 verified shops, 10 products, links puja items
 python manage.py createsuperuser          # creates an ADMIN (role is set automatically)
 python manage.py runserver 0.0.0.0:8000   # listen on LAN so a phone on WiFi can connect
 ```
 If testing from a physical phone on WiFi, add your Mac's LAN IP (or `*`) to `ALLOWED_HOSTS` in `backend/.env` (for example `ALLOWED_HOSTS=localhost,127.0.0.1,192.168.1.100`).
+
+#### Demo Seller Accounts (`seed_marketplace`)
+Running `python manage.py seed_marketplace` creates 3 verified demo seller accounts and shops across Koshi Province cities (all use password `SellerPass123!`):
+
+| Username | Email | City | Shop Name |
+|---|---|---|---|
+| `seller_damak` | `seller.damak@chaadbaad.np` | Damak | Damak Puja Bhandar |
+| `seller_birtamod` | `seller.birtamod@chaadbaad.np` | Birtamod | Birtamod Sanskar Samagri |
+| `seller_itahari` | `seller.itahari@chaadbaad.np` | Itahari | Itahari Utsav Emporium |
 
 ### 2. Mobile (Expo)
 ```bash
@@ -114,6 +129,20 @@ python manage.py test --settings=config.settings_test
 | POST/PUT/PATCH/DELETE | `/api/festival-rituals/{id}/` | Create / update / delete ritual step | Admin |
 | GET | `/api/festival-items/` | List puja checklist items (`?festival=slug_or_id`) | Public |
 | POST/PUT/PATCH/DELETE | `/api/festival-items/{id}/` | Create / update / delete puja item | Admin |
+| GET | `/api/marketplace/categories/` | List categories with public `product_count` (`?search=`, `?ordering=`) | Public |
+| GET | `/api/marketplace/categories/{slug}/` | Retrieve single category | Public |
+| POST/PATCH/DELETE | `/api/marketplace/categories/` (`{slug}/`) | Create / update / delete category | Admin |
+| GET | `/api/marketplace/shops/` | List verified & active shops (`?city=`, `?search=`, `?ordering=`) | Public |
+| GET | `/api/marketplace/shops/{id}/` | Verified & active shop detail with available products | Public |
+| POST | `/api/marketplace/shops/` | Create shop (defaults to `is_verified=False`) | Seller |
+| GET | `/api/marketplace/shops/my-shop/` | View seller's own shop(s) including unverified (`my-shops/` alias also supported) | Seller |
+| PATCH/DELETE | `/api/marketplace/shops/{id}/` | Update / delete own shop (cannot self-verify) | Shop owner |
+| PATCH | `/api/marketplace/shops/{id}/verify/` | Verify/unverify or activate/deactivate shop (`is_verified`, `is_active`) | Admin |
+| GET | `/api/marketplace/products/` | List public products (`?city=`, `?category=`, `?shop=`, `?in_stock=`, `?search=`, `?ordering=`) | Public |
+| GET | `/api/marketplace/products/{id}/` | Public product detail (only available & from verified active shop) | Public |
+| POST | `/api/marketplace/products/` | Create product in verified active own shop | Verified Seller |
+| GET | `/api/marketplace/products/my-products/` | List seller's own products including unavailable/inactive (`?is_available=`, `?shop=`, `?category=`) | Seller |
+| PATCH/DELETE | `/api/marketplace/products/{id}/` | Update / delete own product | Shop owner |
 
 Note on language toggle: festival endpoints return both English (`_en`) and Nepali (`_ne`) fields (plus `date_bs.en` / `date_bs.ne`) in every response so the client handles language switching without a backend `?lang=` query parameter.
 

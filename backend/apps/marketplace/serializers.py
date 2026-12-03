@@ -67,11 +67,11 @@ class ShopCreateSerializer(serializers.ModelSerializer):
 class ShopVerifySerializer(serializers.Serializer):
     """Admin payload for verifying/unverifying or activating/deactivating a shop."""
 
-    is_verified = serializers.BooleanField(required=False)
-    is_active = serializers.BooleanField(required=False)
+    is_verified = serializers.BooleanField(required=False, allow_null=True, default=None)
+    is_active = serializers.BooleanField(required=False, allow_null=True, default=None)
 
     def validate(self, attrs):
-        if not attrs:
+        if attrs.get('is_verified') is None and attrs.get('is_active') is None:
             raise serializers.ValidationError('Provide is_verified and/or is_active.')
         return attrs
 

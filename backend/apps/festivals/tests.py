@@ -449,3 +449,88 @@ class FestivalAPITests(APITestCase):
             upcoming_slugs = [f['slug'] for f in upcoming_res.data]
             self.assertIn('ktm-today', upcoming_slugs)
             self.assertNotIn('ktm-yesterday', upcoming_slugs)
+
+    # --- PujaItem <-> Product Linking ---
+
+    def test_checklist_exposes_linked_product_only_when_available_and_shop_verified_active(self):
+        """
+        GET /api/festivals/{slug}/checklist/ returns product, product_name,
+        product_price, and shop_name only when the linked product is available
+        and belongs to an active, verified shop; otherwise all four are null.
+        """
+        from apps.marketplace.models import Category, Shop, Product
+
+        seller = User.objects.create_user(
+            username='checklist_seller',
+            email='checklist_seller@test.com',
+            password='Password123!',
+            role='seller',
+            city='Damak',
+        )
+        category = Category.objects.create(
+            name_en='Puja',
+            name_ne='पूजा',
+            slug='puja-link-test',
+        )
+        shop = Shop.objects.create(
+            owner=seller,
+            name='Damak Samagri',
+            city='Damak',
+            is_verified=True,
+            is_active=True,
+        )
+        product = Product.objects.create(
+            shop=shop,
+            category=category,
+            name_en='Pure Sindoor',
+            price='120.00',
+            discount_price='95.00',
+            stock=15,
+            is_available=True,
+        )
+        self.item1.product = product
+        self.item1.save()
+
+        checklist_url = reverse('festivals:festival-checklist', kwargs={'slug': self.today_festival.slug})
+
+        # 1. Public product in active, verified shop -> exposed
+        res_ok = self.client.get(checklist_url)
+        self.assertEqual(res_ok.status_code, status.HTTP_200_OK)
+        item_data = res_ok.data['essential'][0]
+        self.assertEqual(item_data['product'], product.id)
+        self.assertEqual(item_data['product_name'], 'Pure Sindoor')
+        self.assertEqual(item_data['product_price'], '95.00')
+        self.assertEqual(item_data['shop_name'], 'Damak Samagri')
+
+        # 2. Product becomes unavailable -> all 4 fields become null
+        product.is_available = False
+        product.save()
+        res_unavail = self.client.get(checklist_url)
+        item_unavail = res_unavail.data['essential'][0]
+        self.assertIsNone(item_unavail['product'])
+        self.assertIsNone(item_unavail['product_name'])
+        self.assertIsNone(item_unavail['product_price'])
+        self.assertIsNone(item_unavail['shop_name'])
+
+        # 3. Restore product, unverify shop -> all 4 fields become null
+        product.is_available = True
+        product.save()
+        shop.is_verified = False
+        shop.save()
+        res_unverified = self.client.get(checklist_url)
+        item_unverified = res_unverified.data['essential'][0]
+        self.assertIsNone(item_unverified['product'])
+        self.assertIsNone(item_unverified['product_name'])
+        self.assertIsNone(item_unverified['product_price'])
+        self.assertIsNone(item_unverified['shop_name'])
+
+        # 4. Verify shop but deactivate it -> all 4 fields become null
+        shop.is_verified = True
+        shop.is_active = False
+        shop.save()
+        res_inactive = self.client.get(checklist_url)
+        item_inactive = res_inactive.data['essential'][0]
+        self.assertIsNone(item_inactive['product'])
+        self.assertIsNone(item_inactive['product_name'])
+        self.assertIsNone(item_inactive['product_price'])
+        self.assertIsNone(item_inactive['shop_name'])

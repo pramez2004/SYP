@@ -95,11 +95,11 @@ class ShopViewSet(viewsets.ModelViewSet):
             city = self.request.query_params.get('city')
             if city:
                 qs = qs.filter(city__iexact=city.strip())
-            return qs
+            return qs.order_by('-rating', '-created_at', 'id')
 
         return Shop.objects.select_related('owner').annotate(
             product_count=Count('products')
-        )
+        ).order_by('-created_at', 'id')
 
     def get_serializer_class(self):
         if self.action == 'verify':
@@ -167,10 +167,10 @@ class ShopViewSet(viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
 
         update_fields = []
-        if 'is_verified' in serializer.validated_data:
+        if 'is_verified' in request.data and serializer.validated_data.get('is_verified') is not None:
             shop.is_verified = serializer.validated_data['is_verified']
             update_fields.append('is_verified')
-        if 'is_active' in serializer.validated_data:
+        if 'is_active' in request.data and serializer.validated_data.get('is_active') is not None:
             shop.is_active = serializer.validated_data['is_active']
             update_fields.append('is_active')
 
