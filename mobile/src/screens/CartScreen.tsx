@@ -197,19 +197,10 @@ export default function CartScreen({ navigation }: any) {
         customer_note: customerNote.trim(),
       });
       setCart({ items: [], item_count: 0, cart_total: '0.00' });
-      const count = response.orders.length;
-      const successBody =
-        count > 1
-          ? t.cart.multiOrderPlacedSuccess.replace('{count}', String(count))
-          : t.cart.orderPlacedSuccess;
-
-      Alert.alert(t.cart.orderPlacedTitle, successBody, [
-        {
-          text: t.common.ok,
-          onPress: () =>
-            navigation.navigate('MainTabs', { screen: 'OrdersTab' }),
-        },
-      ]);
+      navigation.navigate('MainTabs', {
+        screen: 'OrdersTab',
+        params: { justPlacedCount: response.orders.length },
+      });
     } catch (error) {
       setActionError(
         extractReadableError(error, t.common.error, t.common.networkError),

@@ -168,6 +168,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
   const [errorMessage, setErrorMessage] = useState('');
   const [cartNotice, setCartNotice] = useState('');
   const [cartError, setCartError] = useState('');
+  const [orderingChecklist, setOrderingChecklist] = useState(false);
 
   const storageKey = `${CHECKLIST_STORAGE_PREFIX}${slug}`;
 
@@ -254,6 +255,40 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
     [t.cart.addedToCart, t.common.error, t.common.networkError],
   );
 
+  const handleBrowseMarketplace = useCallback(() => {
+    navigation.navigate('MainTabs', { screen: 'MarketplaceTab' });
+  }, [navigation]);
+
+  const handleOrderChecklistItems = useCallback(
+    async (productIds: number[]) => {
+      if (productIds.length === 0) {
+        handleBrowseMarketplace();
+        return;
+      }
+      setOrderingChecklist(true);
+      setCartNotice('');
+      setCartError('');
+      try {
+        for (const productId of productIds) {
+          await addToCart({ product: productId, quantity: 1 });
+        }
+        navigation.navigate('Cart');
+      } catch (error) {
+        setCartError(
+          extractReadableError(error, t.common.error, t.common.networkError),
+        );
+      } finally {
+        setOrderingChecklist(false);
+      }
+    },
+    [
+      handleBrowseMarketplace,
+      navigation,
+      t.common.error,
+      t.common.networkError,
+    ],
+  );
+
   if (loading) {
     return (
       <ScrollView
@@ -308,6 +343,20 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
         )
       : 0;
   const allDone = allItems.length > 0 && completedCount === allItems.length;
+
+  const uniqueLinkedProductIds: number[] = [];
+  const seenProductIds = new Set<number>();
+  for (const item of allItems) {
+    if (
+      item.product !== null &&
+      Boolean(item.product_name) &&
+      Boolean(item.product_price) &&
+      !seenProductIds.has(item.product)
+    ) {
+      seenProductIds.add(item.product);
+      uniqueLinkedProductIds.push(item.product);
+    }
+  }
 
   const renderChecklistItem = (
     item: PujaItem,
@@ -554,6 +603,59 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
             ) : null}
           </>
         )}
+
+        <View style={styles.checklistFooter}>
+          {allItems.length === 0 ? (
+            <FeedbackBanner message={cartError} variant="error" />
+          ) : null}
+          {uniqueLinkedProductIds.length > 0 ? (
+            <View style={styles.checklistActionsCol}>
+              <Button
+                title={t.festivals.orderChecklistItems.replace(
+                  '{count}',
+                  String(uniqueLinkedProductIds.length),
+                )}
+                onPress={() => handleOrderChecklistItems(uniqueLinkedProductIds)}
+                loading={orderingChecklist}
+                icon={
+                  <AppIcon
+                    name="cart"
+                    size={ICON_SIZES.sm}
+                    color={COLORS.textOnPrimary}
+                  />
+                }
+                fullWidth
+              />
+              <Button
+                title={t.festivals.browseShop}
+                variant="secondary"
+                disabled={orderingChecklist}
+                onPress={handleBrowseMarketplace}
+                icon={
+                  <AppIcon
+                    name="storefront"
+                    size={ICON_SIZES.sm}
+                    color={COLORS.secondary}
+                  />
+                }
+                fullWidth
+              />
+            </View>
+          ) : (
+            <Button
+              title={t.festivals.buyItemsFromShop}
+              onPress={handleBrowseMarketplace}
+              icon={
+                <AppIcon
+                  name="storefront"
+                  size={ICON_SIZES.sm}
+                  color={COLORS.textOnPrimary}
+                />
+              }
+              fullWidth
+            />
+          )}
+        </View>
       </Card>
     </ScrollView>
   );
@@ -740,5 +842,14 @@ const styles = StyleSheet.create({
   linkedProductMeta: {
     ...TYPOGRAPHY.caption,
     color: COLORS.textSecondary,
+  },
+  checklistFooter: {
+    marginTop: SPACING.md,
+    paddingTop: SPACING.md,
+    borderTopWidth: BORDER_WIDTH.hairline,
+    borderTopColor: COLORS.divider,
+  },
+  checklistActionsCol: {
+    gap: SPACING.sm,
   },
 });

@@ -390,6 +390,7 @@ FESTIVAL_SEEDS = [
             ('Molasses (Chaku)', 'चाकु', '500g', True),
             ('Pure Cow Ghee', 'शुद्ध गाईको घिउ', '250ml', True),
             ('Yam (Tarul)', 'तरुल', '1 kg', True),
+            ('Copper Kalash & Puja Plate', 'तामाको कलश र पूजा थाली', '1 set', False),
             ('Sweet Potato (Sakarkhanda)', 'सखरखण्ड', '500g', False),
             ('Spinach Greens (Palungo)', 'पालुङ्गोको साग', '1 bundle', False),
         ],

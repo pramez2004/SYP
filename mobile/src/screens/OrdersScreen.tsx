@@ -47,7 +47,7 @@ import { OrderDetail, OrderStatus } from '../types/api';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR } from '../utils/marketplaceUtils';
 
-export default function OrdersScreen({ navigation }: any) {
+export default function OrdersScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
   const { t } = useLanguage();
 
@@ -84,6 +84,42 @@ export default function OrdersScreen({ navigation }: any) {
     });
     return unsubscribe;
   }, [loadOrders, navigation]);
+
+  useEffect(() => {
+    const justPlacedCount = route?.params?.justPlacedCount;
+    if (typeof justPlacedCount === 'number' && justPlacedCount > 0) {
+      setActionError('');
+      setActionFeedback(
+        justPlacedCount > 1
+          ? t.orders.multiOrderPlacedBanner.replace('{count}', String(justPlacedCount))
+          : t.orders.orderPlacedBanner,
+      );
+      setSelectedStatus(null);
+      setRefreshing(true);
+      getOrdersWithDetails(undefined)
+        .then((data) => {
+          setOrders(data);
+          setErrorMessage('');
+        })
+        .catch((error) => {
+          setErrorMessage(
+            extractReadableError(error, t.common.loadFailed, t.common.networkError),
+          );
+        })
+        .finally(() => {
+          setLoading(false);
+          setRefreshing(false);
+        });
+      navigation.setParams({ justPlacedCount: undefined });
+    }
+  }, [
+    navigation,
+    route?.params?.justPlacedCount,
+    t.common.loadFailed,
+    t.common.networkError,
+    t.orders.multiOrderPlacedBanner,
+    t.orders.orderPlacedBanner,
+  ]);
 
   const onRefresh = () => {
     setRefreshing(true);
