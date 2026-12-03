@@ -36,7 +36,11 @@ export type AppIconName =
   | 'trash'
   | 'verified'
   | 'phone'
-  | 'clock';
+  | 'clock'
+  | 'cart'
+  | 'receipt'
+  | 'minus'
+  | 'truck';
 
 export interface AppIconProps {
   name: AppIconName;
@@ -81,6 +85,10 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
   verified: 'check-decagram-outline',
   phone: 'phone-outline',
   clock: 'clock-outline',
+  cart: 'cart-outline',
+  receipt: 'receipt-text-outline',
+  minus: 'minus',
+  truck: 'truck-delivery-outline',
 };
 
 /**

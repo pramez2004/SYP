@@ -183,3 +183,89 @@ export interface MyProductsQueryParams {
   search?: string;
   ordering?: string;
 }
+
+export type OrderStatus =
+  | 'placed'
+  | 'confirmed'
+  | 'packed'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'cancelled';
+
+export interface CartItem {
+  id: number;
+  product: number;
+  quantity: number;
+  line_total: string;
+  product_detail: Product;
+  added_at: string;
+}
+
+export interface CartResponse {
+  items: CartItem[];
+  item_count: number;
+  cart_total: string;
+}
+
+export interface CartAddPayload {
+  product: number;
+  quantity: number;
+}
+
+export interface OrderItem {
+  id: number;
+  product: number | null;
+  product_name: string;
+  unit_price: string;
+  quantity: number;
+  line_total: string;
+}
+
+export interface OrderSummary {
+  id: number;
+  status: OrderStatus;
+  shop_name: string;
+  total: string;
+  item_count: number;
+  payment_method: string;
+  is_paid: boolean;
+  placed_at: string;
+}
+
+export interface OrderDetail {
+  id: number;
+  status: OrderStatus;
+  customer_name: string;
+  shop: number;
+  shop_name: string;
+  delivery_city: string;
+  delivery_address: string;
+  delivery_phone: string;
+  subtotal: string;
+  delivery_fee: string;
+  total: string;
+  payment_method: string;
+  is_paid: boolean;
+  customer_note: string;
+  items: OrderItem[];
+  placed_at: string;
+  confirmed_at: string | null;
+  delivered_at: string | null;
+}
+
+export interface CheckoutPayload {
+  delivery_city: string;
+  delivery_address: string;
+  delivery_phone: string;
+  customer_note?: string;
+}
+
+export interface CheckoutResponse {
+  message: string;
+  orders: OrderSummary[];
+}
+
+export interface OrderQueryParams {
+  status?: OrderStatus;
+  shop?: number;
+}

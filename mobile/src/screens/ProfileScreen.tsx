@@ -319,6 +319,7 @@ export default function ProfileScreen({ navigation }: any) {
               accessibilityLabel={t.seller.myProducts}
               style={({ pressed }) => [
                 styles.sellerActionRow,
+                styles.sellerActionDivider,
                 pressed && styles.controlPressed,
               ]}
             >
@@ -328,6 +329,25 @@ export default function ProfileScreen({ navigation }: any) {
               <View style={styles.sellerActionTextWrap}>
                 <Text style={styles.sellerActionTitle}>{t.seller.myProducts}</Text>
                 <Text style={styles.sellerActionSubtitle}>{t.seller.myProductsSubtitle}</Text>
+              </View>
+              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
+            </Pressable>
+
+            <Pressable
+              onPress={() => navigation.navigate('SellerOrders')}
+              accessibilityRole="button"
+              accessibilityLabel={t.orders.incomingOrders}
+              style={({ pressed }) => [
+                styles.sellerActionRow,
+                pressed && styles.controlPressed,
+              ]}
+            >
+              <View style={styles.sellerActionIcon}>
+                <AppIcon name="receipt" size={ICON_SIZES.sm} color={COLORS.primaryDark} />
+              </View>
+              <View style={styles.sellerActionTextWrap}>
+                <Text style={styles.sellerActionTitle}>{t.orders.incomingOrders}</Text>
+                <Text style={styles.sellerActionSubtitle}>{t.orders.incomingOrdersSubtitle}</Text>
               </View>
               <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
             </Pressable>

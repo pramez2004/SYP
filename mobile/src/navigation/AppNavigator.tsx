@@ -17,8 +17,9 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 
-// Screens (Sprints 1, 2 & 3)
+// Screens (Sprints 1–4)
 import CalendarScreen from '../screens/CalendarScreen';
+import CartScreen from '../screens/CartScreen';
 import FestivalDetailScreen from '../screens/FestivalDetailScreen';
 import ForgotPasswordScreen from '../screens/ForgotPasswordScreen';
 import HomeScreen from '../screens/HomeScreen';
@@ -26,9 +27,11 @@ import LoginScreen from '../screens/LoginScreen';
 import MarketplaceScreen from '../screens/MarketplaceScreen';
 import MyProductsScreen from '../screens/MyProductsScreen';
 import MyShopScreen from '../screens/MyShopScreen';
+import OrdersScreen from '../screens/OrdersScreen';
 import ProductDetailScreen from '../screens/ProductDetailScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import RegisterScreen from '../screens/RegisterScreen';
+import SellerOrdersScreen from '../screens/SellerOrdersScreen';
 import ShopDetailScreen from '../screens/ShopDetailScreen';
 
 export type AuthStackParamList = {
@@ -41,6 +44,7 @@ export type MainTabParamList = {
   HomeTab: undefined;
   CalendarTab: undefined;
   MarketplaceTab: undefined;
+  OrdersTab: undefined;
   ProfileTab: undefined;
 };
 
@@ -49,6 +53,8 @@ export type AppStackParamList = {
   FestivalDetail: { slug: string };
   ShopDetail: { shopId: number };
   ProductDetail: { productId: number };
+  Cart: undefined;
+  SellerOrders: undefined;
   MyShop: undefined;
   MyProducts: undefined;
 };
@@ -73,8 +79,10 @@ function TabBarLabel({ label, color }: { label: string; color: string }) {
 
 function MainTabNavigator() {
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
   const { t } = useLanguage();
 
+  const isSeller = user?.role === 'seller';
   const bottomPadding = Math.max(insets.bottom, SPACING.sm);
   const clampedFontScale = Math.min(Math.max(PixelRatio.getFontScale(), 1), TAB_LABEL_MAX_SCALE);
   const labelExtraHeight = Math.ceil((clampedFontScale - 1) * TYPOGRAPHY.caption.lineHeight);
@@ -87,6 +95,10 @@ function MainTabNavigator() {
         animation: 'none',
         tabBarActiveTintColor: COLORS.primary,
         tabBarInactiveTintColor: COLORS.textSecondary,
+        tabBarItemStyle: {
+          minWidth: 0,
+          paddingHorizontal: 0,
+        },
         tabBarStyle: {
           backgroundColor: COLORS.surface,
           borderTopWidth: BORDER_WIDTH.hairline,
@@ -143,6 +155,23 @@ function MainTabNavigator() {
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
               name="storefront"
+              size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
+              color={color}
+            />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="OrdersTab"
+        component={isSeller ? SellerOrdersScreen : OrdersScreen}
+        options={{
+          tabBarAccessibilityLabel: t.tabs.orders,
+          tabBarLabel: ({ color }) => (
+            <TabBarLabel label={t.tabs.orders} color={color} />
+          ),
+          tabBarIcon: ({ focused, color }) => (
+            <AppIcon
+              name="receipt"
               size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
               color={color}
             />
@@ -240,6 +269,16 @@ export default function AppNavigator() {
         name="ProductDetail"
         component={ProductDetailScreen}
         options={{ title: t.marketplace.productDetailTitle }}
+      />
+      <AppStack.Screen
+        name="Cart"
+        component={CartScreen}
+        options={{ title: t.cart.title }}
+      />
+      <AppStack.Screen
+        name="SellerOrders"
+        component={SellerOrdersScreen}
+        options={{ title: t.orders.incomingOrders }}
       />
       <AppStack.Screen
         name="MyShop"

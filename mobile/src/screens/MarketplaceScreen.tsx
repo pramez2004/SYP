@@ -40,6 +40,7 @@ import {
   getProducts,
   getShops,
 } from '../services/marketplaceService';
+import { getCart } from '../services/orderService';
 import { Category, Product, ShopSummary } from '../types/api';
 import { extractReadableError } from '../utils/errorMessages';
 import { getLocalizedCategoryName } from '../utils/marketplaceUtils';
@@ -62,6 +63,16 @@ export default function MarketplaceScreen({ navigation }: any) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [cartCount, setCartCount] = useState(0);
+
+  const loadCartCount = useCallback(async () => {
+    try {
+      const cart = await getCart();
+      setCartCount(cart.item_count);
+    } catch {
+      // Non-blocking badge refresh
+    }
+  }, []);
 
   const loadCategories = useCallback(async () => {
     try {
@@ -111,7 +122,12 @@ export default function MarketplaceScreen({ navigation }: any) {
 
   useEffect(() => {
     loadCategories();
-  }, [loadCategories]);
+    loadCartCount();
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadCartCount();
+    });
+    return unsubscribe;
+  }, [loadCartCount, loadCategories, navigation]);
 
   useEffect(() => {
     loadListings();
@@ -120,8 +136,32 @@ export default function MarketplaceScreen({ navigation }: any) {
   const onRefresh = () => {
     setRefreshing(true);
     loadCategories();
+    loadCartCount();
     loadListings();
   };
+
+  const cartHeaderAccessory = (
+    <Pressable
+      onPress={() => navigation.navigate('Cart')}
+      accessibilityRole="button"
+      accessibilityLabel={
+        cartCount > 0 ? `${t.cart.viewCart} (${cartCount})` : t.cart.viewCart
+      }
+      style={({ pressed }) => [
+        styles.headerCartBtn,
+        pressed && styles.pressedFade,
+      ]}
+    >
+      <AppIcon name="cart" size={ICON_SIZES.md} color={COLORS.primary} />
+      {cartCount > 0 ? (
+        <View style={styles.cartBadge}>
+          <Text maxFontSizeMultiplier={1.2} style={styles.cartBadgeText}>
+            {cartCount}
+          </Text>
+        </View>
+      ) : null}
+    </Pressable>
+  );
 
   const hasActiveFilters = Boolean(
     searchQuery.trim() || selectedCity || (mode === 'products' && selectedCategoryId !== null),
@@ -351,7 +391,11 @@ export default function MarketplaceScreen({ navigation }: any) {
   if (loading) {
     return (
       <View style={styles.container}>
-        <ScreenHeader title={t.marketplace.title} subtitle={t.marketplace.subtitle} />
+        <ScreenHeader
+          title={t.marketplace.title}
+          subtitle={t.marketplace.subtitle}
+          rightAccessory={cartHeaderAccessory}
+        />
         <View style={styles.skeletonList}>
           <SkeletonCard />
           <SkeletonCard />
@@ -363,7 +407,11 @@ export default function MarketplaceScreen({ navigation }: any) {
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title={t.marketplace.title} subtitle={t.marketplace.subtitle} />
+      <ScreenHeader
+        title={t.marketplace.title}
+        subtitle={t.marketplace.subtitle}
+        rightAccessory={cartHeaderAccessory}
+      />
 
       {mode === 'products' ? (
         <FlatList
@@ -569,5 +617,32 @@ const styles = StyleSheet.create({
   },
   pressedFade: {
     opacity: OPACITY.pressed,
+  },
+  headerCartBtn: {
+    minWidth: TOUCH_TARGET.min,
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    paddingHorizontal: SPACING.sm,
+  },
+  cartBadge: {
+    minWidth: COMPONENT_SIZES.checkboxSize,
+    height: COMPONENT_SIZES.checkboxSize,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.xs,
+  },
+  cartBadgeText: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.textOnPrimary,
   },
 });

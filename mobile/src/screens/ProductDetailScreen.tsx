@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import {
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -7,8 +8,10 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FeedbackBanner } from '../components/auth/AuthChrome';
 import {
   AppIcon,
+  Button,
   Card,
   ErrorState,
   SectionHeader,
@@ -16,16 +19,19 @@ import {
 } from '../components/ui';
 import {
   BORDER_RADIUS,
+  BORDER_WIDTH,
   COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
+  OPACITY,
   SPACING,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
 import { getProductDetail } from '../services/marketplaceService';
+import { addToCart } from '../services/orderService';
 import { Product } from '../types/api';
 import { extractReadableError } from '../utils/errorMessages';
 import {
@@ -40,15 +46,43 @@ export default function ProductDetailScreen({ route, navigation }: any) {
   const { t, language } = useLanguage();
 
   const [product, setProduct] = useState<Product | null>(null);
+  const [quantity, setQuantity] = useState(1);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [cartSuccess, setCartSuccess] = useState('');
+  const [cartError, setCartError] = useState('');
+
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <Pressable
+          onPress={() => navigation.navigate('Cart')}
+          accessibilityRole="button"
+          accessibilityLabel={t.cart.viewCart}
+          style={({ pressed }) => [
+            styles.headerCartBtn,
+            pressed && styles.pressedFade,
+          ]}
+        >
+          <AppIcon name="cart" size={ICON_SIZES.md} color={COLORS.primary} />
+        </Pressable>
+      ),
+    });
+  }, [navigation, t.cart.viewCart]);
 
   const loadProduct = useCallback(async () => {
     setErrorMessage('');
     try {
       const data = await getProductDetail(productId);
       setProduct(data);
+      setQuantity((prev) => {
+        if (data.stock <= 0) {
+          return 1;
+        }
+        return Math.min(Math.max(1, prev), data.stock);
+      });
     } catch (error) {
       setErrorMessage(
         extractReadableError(error, t.common.loadFailed, t.common.networkError),
@@ -65,7 +99,30 @@ export default function ProductDetailScreen({ route, navigation }: any) {
 
   const onRefresh = () => {
     setRefreshing(true);
+    setCartSuccess('');
+    setCartError('');
     loadProduct();
+  };
+
+  const handleAddToCart = async () => {
+    if (!product || !product.is_available || product.stock <= 0) {
+      return;
+    }
+
+    setAdding(true);
+    setCartSuccess('');
+    setCartError('');
+    try {
+      await addToCart({ product: product.id, quantity });
+      const localizedName = getLocalizedProductName(product, language);
+      setCartSuccess(t.cart.addedToCart.replace('{name}', localizedName));
+    } catch (error) {
+      setCartError(
+        extractReadableError(error, t.common.error, t.common.networkError),
+      );
+    } finally {
+      setAdding(false);
+    }
   };
 
   if (loading) {
@@ -108,6 +165,7 @@ export default function ProductDetailScreen({ route, navigation }: any) {
     t.marketplace.currencyPrefix,
   );
 
+  const canPurchase = product.is_available && product.stock > 0;
   const stockLabel = !product.is_available
     ? t.marketplace.unavailable
     : product.in_stock
@@ -125,6 +183,12 @@ export default function ProductDetailScreen({ route, navigation }: any) {
     : product.in_stock
       ? COLORS.success
       : COLORS.errorDark;
+
+  const addButtonTitle = !product.is_available
+    ? t.marketplace.unavailable
+    : product.stock <= 0
+      ? t.marketplace.outOfStock
+      : t.cart.addToCart;
 
   return (
     <ScrollView
@@ -169,6 +233,91 @@ export default function ProductDetailScreen({ route, navigation }: any) {
         <View style={[styles.stockBadge, { backgroundColor: stockBg }]}>
           <Text style={[styles.stockText, { color: stockFg }]}>{stockLabel}</Text>
         </View>
+      </Card>
+
+      {/* Quantity Stepper & Add to Cart Card */}
+      <Card variant="default" padding="lg" style={styles.sectionCard}>
+        <FeedbackBanner message={cartError} variant="error" />
+        <FeedbackBanner message={cartSuccess} variant="success" />
+
+        <View style={styles.qtyRow}>
+          <Text style={styles.qtyLabel}>{t.cart.quantity}</Text>
+          <View style={styles.stepperGroup}>
+            <Pressable
+              onPress={() => setQuantity((prev) => Math.max(1, prev - 1))}
+              disabled={!canPurchase || quantity <= 1 || adding}
+              accessibilityRole="button"
+              accessibilityLabel={t.cart.decreaseQty}
+              style={({ pressed }) => [
+                styles.stepperBtn,
+                (!canPurchase || quantity <= 1 || adding) && styles.stepperBtnDisabled,
+                pressed && canPurchase && quantity > 1 && styles.pressedFade,
+              ]}
+            >
+              <AppIcon
+                name="minus"
+                size={ICON_SIZES.sm}
+                color={!canPurchase || quantity <= 1 ? COLORS.textMuted : COLORS.textPrimary}
+              />
+            </Pressable>
+
+            <Text style={styles.qtyValue} maxFontSizeMultiplier={1.4}>
+              {quantity}
+            </Text>
+
+            <Pressable
+              onPress={() =>
+                setQuantity((prev) => Math.min(product.stock, prev + 1))
+              }
+              disabled={!canPurchase || quantity >= product.stock || adding}
+              accessibilityRole="button"
+              accessibilityLabel={t.cart.increaseQty}
+              style={({ pressed }) => [
+                styles.stepperBtn,
+                (!canPurchase || quantity >= product.stock || adding) &&
+                  styles.stepperBtnDisabled,
+                pressed && canPurchase && quantity < product.stock && styles.pressedFade,
+              ]}
+            >
+              <AppIcon
+                name="plus"
+                size={ICON_SIZES.sm}
+                color={
+                  !canPurchase || quantity >= product.stock
+                    ? COLORS.textMuted
+                    : COLORS.textPrimary
+                }
+              />
+            </Pressable>
+          </View>
+        </View>
+
+        <Button
+          title={addButtonTitle}
+          onPress={handleAddToCart}
+          variant="primary"
+          fullWidth
+          loading={adding}
+          disabled={!canPurchase || adding}
+          icon={
+            <AppIcon
+              name="cart"
+              size={ICON_SIZES.sm}
+              color={COLORS.textOnPrimary}
+            />
+          }
+        />
+
+        {cartSuccess ? (
+          <View style={styles.viewCartWrap}>
+            <Button
+              title={t.cart.viewCart}
+              onPress={() => navigation.navigate('Cart')}
+              variant="secondary"
+              fullWidth
+            />
+          </View>
+        ) : null}
       </Card>
 
       {/* Description Card (omitted cleanly when empty) */}
@@ -228,6 +377,12 @@ const styles = StyleSheet.create({
   content: {
     padding: SPACING.md,
   },
+  headerCartBtn: {
+    minWidth: TOUCH_TARGET.min,
+    minHeight: TOUCH_TARGET.min,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   sectionCard: {
     marginBottom: SPACING.md,
   },
@@ -281,6 +436,48 @@ const styles = StyleSheet.create({
   stockText: {
     ...TYPOGRAPHY.caption,
     fontWeight: FONT_WEIGHTS.semibold,
+  },
+  qtyRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    marginBottom: SPACING.md,
+  },
+  qtyLabel: {
+    ...TYPOGRAPHY.subtitle,
+    color: COLORS.textPrimary,
+  },
+  stepperGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  stepperBtn: {
+    width: TOUCH_TARGET.min,
+    height: TOUCH_TARGET.min,
+    borderRadius: BORDER_RADIUS.md,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepperBtnDisabled: {
+    opacity: OPACITY.disabled,
+  },
+  qtyValue: {
+    minWidth: SPACING.xl,
+    textAlign: 'center',
+    ...TYPOGRAPHY.title,
+    color: COLORS.textPrimary,
+  },
+  viewCartWrap: {
+    marginTop: SPACING.sm,
+  },
+  pressedFade: {
+    opacity: OPACITY.pressed,
   },
   description: {
     ...TYPOGRAPHY.bodyLarge,

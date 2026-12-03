@@ -39,6 +39,17 @@ export const API_ENDPOINTS = {
   MARKETPLACE_PRODUCTS: '/api/marketplace/products/',
   marketplaceProductDetail: (id: number) => `/api/marketplace/products/${id}/`,
   MARKETPLACE_MY_PRODUCTS: '/api/marketplace/products/my-products/',
+
+  // Orders & Cart (Sprint 4)
+  ORDERS_CART: '/api/orders/cart/',
+  orderCartItem: (id: number) => `/api/orders/cart/${id}/`,
+  ORDERS_CART_CLEAR: '/api/orders/cart/clear/',
+  ORDERS_CART_CHECKOUT: '/api/orders/cart/checkout/',
+  ORDERS: '/api/orders/',
+  ORDERS_SELLER: '/api/orders/seller-orders/',
+  orderDetail: (id: number) => `/api/orders/${id}/`,
+  orderUpdateStatus: (id: number) => `/api/orders/${id}/update_status/`,
+  orderCancel: (id: number) => `/api/orders/${id}/cancel/`,
 };
 
 export const APP_CONFIG = {

@@ -9,10 +9,12 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FeedbackBanner } from '../components/auth/AuthChrome';
 import { FestivalMetaChips } from '../components/festivals/FestivalListCard';
 import { FestivalDetailSkeleton } from '../components/festivals/FestivalSkeletons';
 import {
   AppIcon,
+  Button,
   Card,
   ChecklistRow,
   EmptyState,
@@ -39,6 +41,7 @@ import {
   getFestivalDetail,
   getFestivalRituals,
 } from '../services/festivalService';
+import { addToCart } from '../services/orderService';
 import {
   FestivalChecklistResponse,
   FestivalDetail,
@@ -56,6 +59,7 @@ interface MemoChecklistItemProps {
   item: PujaItem;
   language: string;
   currencyPrefix: string;
+  quickAddLabel: string;
   checked: boolean;
   isEssential: boolean;
   badgeLabel: string;
@@ -63,12 +67,14 @@ interface MemoChecklistItemProps {
   isLast: boolean;
   onToggleId: (id: number) => void;
   onPressProduct: (productId: number) => void;
+  onQuickAddProduct: (productId: number, productName: string) => void;
 }
 
 const FestivalChecklistItem = memo(function FestivalChecklistItem({
   item,
   language,
   currencyPrefix,
+  quickAddLabel,
   checked,
   isEssential,
   badgeLabel,
@@ -76,6 +82,7 @@ const FestivalChecklistItem = memo(function FestivalChecklistItem({
   isLast,
   onToggleId,
   onPressProduct,
+  onQuickAddProduct,
 }: MemoChecklistItemProps) {
   const handleToggle = useCallback(() => {
     onToggleId(item.id);
@@ -101,27 +108,44 @@ const FestivalChecklistItem = memo(function FestivalChecklistItem({
         isLast={isLast || hasLinkedProduct}
       />
       {hasLinkedProduct ? (
-        <Pressable
-          onPress={() => onPressProduct(item.product!)}
-          accessibilityRole="button"
-          accessibilityLabel={`${item.product_name}, ${formatCurrencyNPR(item.product_price, currencyPrefix)}, ${item.shop_name || ''}`}
-          style={({ pressed }) => [
-            styles.linkedProductChip,
-            pressed && styles.linkedProductChipPressed,
-          ]}
-        >
-          <AppIcon name="storefront" size={ICON_SIZES.xs} color={COLORS.primaryDark} />
-          <View style={styles.linkedProductTextWrap}>
-            <Text numberOfLines={2} style={styles.linkedProductName}>
-              {item.product_name}
+        <View style={styles.linkedProductRow}>
+          <Pressable
+            onPress={() => onPressProduct(item.product!)}
+            accessibilityRole="button"
+            accessibilityLabel={`${item.product_name}, ${formatCurrencyNPR(item.product_price, currencyPrefix)}, ${item.shop_name || ''}`}
+            style={({ pressed }) => [
+              styles.linkedProductChip,
+              pressed && styles.linkedProductChipPressed,
+            ]}
+          >
+            <AppIcon name="storefront" size={ICON_SIZES.xs} color={COLORS.primaryDark} />
+            <View style={styles.linkedProductTextWrap}>
+              <Text numberOfLines={2} style={styles.linkedProductName}>
+                {item.product_name}
+              </Text>
+              <Text numberOfLines={1} style={styles.linkedProductMeta}>
+                {formatCurrencyNPR(item.product_price, currencyPrefix)}
+                {item.shop_name ? ` · ${item.shop_name}` : ''}
+              </Text>
+            </View>
+            <AppIcon name="chevron-right" size={ICON_SIZES.sm} color={COLORS.primaryDark} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => onQuickAddProduct(item.product!, item.product_name!)}
+            accessibilityRole="button"
+            accessibilityLabel={`${quickAddLabel}: ${item.product_name}`}
+            style={({ pressed }) => [
+              styles.quickAddBtn,
+              pressed && styles.linkedProductChipPressed,
+            ]}
+          >
+            <AppIcon name="cart" size={ICON_SIZES.xs} color={COLORS.textOnPrimary} />
+            <Text style={styles.quickAddText} maxFontSizeMultiplier={1.3}>
+              {quickAddLabel}
             </Text>
-            <Text numberOfLines={1} style={styles.linkedProductMeta}>
-              {formatCurrencyNPR(item.product_price, currencyPrefix)}
-              {item.shop_name ? ` · ${item.shop_name}` : ''}
-            </Text>
-          </View>
-          <AppIcon name="chevron-right" size={ICON_SIZES.sm} color={COLORS.primaryDark} />
-        </Pressable>
+          </Pressable>
+        </View>
       ) : null}
     </View>
   );
@@ -142,6 +166,8 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [cartNotice, setCartNotice] = useState('');
+  const [cartError, setCartError] = useState('');
 
   const storageKey = `${CHECKLIST_STORAGE_PREFIX}${slug}`;
 
@@ -263,6 +289,22 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
     [navigation],
   );
 
+  const handleQuickAddProduct = useCallback(
+    async (productId: number, productName: string) => {
+      setCartNotice('');
+      setCartError('');
+      try {
+        await addToCart({ product: productId, quantity: 1 });
+        setCartNotice(t.cart.addedToCart.replace('{name}', productName));
+      } catch (error) {
+        setCartError(
+          extractReadableError(error, t.common.error, t.common.networkError),
+        );
+      }
+    },
+    [t.cart.addedToCart, t.common.error, t.common.networkError],
+  );
+
   const renderChecklistItem = (
     item: PujaItem,
     isEssential: boolean,
@@ -273,6 +315,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
       item={item}
       language={language}
       currencyPrefix={t.marketplace.currencyPrefix}
+      quickAddLabel={t.cart.quickAdd}
       checked={!!checkedIds[item.id]}
       isEssential={isEssential}
       badgeLabel={isEssential ? t.festivals.essential : t.festivals.optional}
@@ -280,6 +323,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
       isLast={isLast}
       onToggleId={toggleChecklistItem}
       onPressProduct={handleOpenLinkedProduct}
+      onQuickAddProduct={handleQuickAddProduct}
     />
   );
 
@@ -423,6 +467,19 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
           />
         ) : (
           <>
+            <FeedbackBanner message={cartError} variant="error" />
+            <FeedbackBanner message={cartNotice} variant="success" />
+            {cartNotice ? (
+              <View style={styles.quickCartCtaWrap}>
+                <Button
+                  title={t.cart.viewCart}
+                  onPress={() => navigation.navigate('Cart')}
+                  variant="secondary"
+                  fullWidth
+                />
+              </View>
+            ) : null}
+
             <View style={styles.progressWrap}>
               <View style={styles.progressLabelRow}>
                 <Text
@@ -622,19 +679,46 @@ const styles = StyleSheet.create({
     borderBottomColor: COLORS.divider,
     paddingBottom: SPACING.sm,
   },
-  linkedProductChip: {
-    minHeight: TOUCH_TARGET.min,
+  linkedProductRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING.sm,
     marginLeft: COMPONENT_SIZES.checkboxSize + SPACING.md,
     marginBottom: SPACING.xs,
+  },
+  linkedProductChip: {
+    flex: 1,
+    minWidth: COMPONENT_SIZES.dayBadgeSize * 3,
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
     paddingHorizontal: SPACING.sm,
     paddingVertical: SPACING.xs,
     borderRadius: BORDER_RADIUS.sm,
     backgroundColor: COLORS.primaryLight,
     borderWidth: BORDER_WIDTH.hairline,
     borderColor: COLORS.border,
+  },
+  quickAddBtn: {
+    minHeight: TOUCH_TARGET.min,
+    minWidth: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+    paddingHorizontal: SPACING.md,
+    borderRadius: BORDER_RADIUS.sm,
+    backgroundColor: COLORS.primary,
+  },
+  quickAddText: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.textOnPrimary,
+  },
+  quickCartCtaWrap: {
+    marginBottom: SPACING.sm,
   },
   linkedProductChipPressed: {
     opacity: OPACITY.pressed,
