@@ -1,0 +1,325 @@
+import React from 'react';
+import { ActivityIndicator, PixelRatio, StyleSheet, Text, View } from 'react-native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppIcon } from '../components/ui';
+import {
+  BORDER_RADIUS,
+  BORDER_WIDTH,
+  COLORS,
+  COMPONENT_SIZES,
+  FONT_WEIGHTS,
+  ICON_SIZES,
+  SPACING,
+  TYPOGRAPHY,
+} from '../constants/theme';
+import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
+
+// Screens (Sprints 1–4)
+import CalendarScreen from '../screens/CalendarScreen';
+import CartScreen from '../screens/CartScreen';
+import FestivalDetailScreen from '../screens/FestivalDetailScreen';
+import ForgotPasswordScreen from '../screens/ForgotPasswordScreen';
+import HomeScreen from '../screens/HomeScreen';
+import LoginScreen from '../screens/LoginScreen';
+import MarketplaceScreen from '../screens/MarketplaceScreen';
+import MyProductsScreen from '../screens/MyProductsScreen';
+import MyShopScreen from '../screens/MyShopScreen';
+import OrdersScreen from '../screens/OrdersScreen';
+import ProductDetailScreen from '../screens/ProductDetailScreen';
+import ProfileScreen from '../screens/ProfileScreen';
+import RegisterScreen from '../screens/RegisterScreen';
+import SellerOrdersScreen from '../screens/SellerOrdersScreen';
+import ShopDetailScreen from '../screens/ShopDetailScreen';
+
+export type AuthStackParamList = {
+  Login: undefined;
+  Register: undefined;
+  ForgotPassword: undefined;
+};
+
+export type MainTabParamList = {
+  HomeTab: undefined;
+  CalendarTab: undefined;
+  MarketplaceTab: undefined;
+  OrdersTab: undefined;
+  ProfileTab: undefined;
+};
+
+export type AppStackParamList = {
+  MainTabs: undefined;
+  FestivalDetail: { slug: string };
+  ShopDetail: { shopId: number };
+  ProductDetail: { productId: number };
+  Cart: undefined;
+  SellerOrders: undefined;
+  MyShop: undefined;
+  MyProducts: undefined;
+};
+
+const AuthStack = createNativeStackNavigator<AuthStackParamList>();
+const AppStack = createNativeStackNavigator<AppStackParamList>();
+const Tab = createBottomTabNavigator<MainTabParamList>();
+
+const TAB_LABEL_MAX_SCALE = 1.35;
+
+function TabBarLabel({ label, color }: { label: string; color: string }) {
+  return (
+    <Text
+      numberOfLines={1}
+      maxFontSizeMultiplier={TAB_LABEL_MAX_SCALE}
+      style={[styles.tabLabel, { color }]}
+    >
+      {label}
+    </Text>
+  );
+}
+
+function MainTabNavigator() {
+  const insets = useSafeAreaInsets();
+  const { user } = useAuth();
+  const { t } = useLanguage();
+
+  const isSeller = user?.role === 'seller';
+  const bottomPadding = Math.max(insets.bottom, SPACING.sm);
+  const clampedFontScale = Math.min(Math.max(PixelRatio.getFontScale(), 1), TAB_LABEL_MAX_SCALE);
+  const labelExtraHeight = Math.ceil((clampedFontScale - 1) * TYPOGRAPHY.caption.lineHeight);
+  const tabBarHeight = COMPONENT_SIZES.tabBarMinHeight + bottomPadding + labelExtraHeight;
+
+  return (
+    <Tab.Navigator
+      screenOptions={{
+        headerShown: false,
+        animation: 'none',
+        tabBarActiveTintColor: COLORS.primary,
+        tabBarInactiveTintColor: COLORS.textSecondary,
+        tabBarItemStyle: {
+          minWidth: 0,
+          paddingHorizontal: 0,
+        },
+        tabBarStyle: {
+          backgroundColor: COLORS.surface,
+          borderTopWidth: BORDER_WIDTH.hairline,
+          borderTopColor: COLORS.divider,
+          height: tabBarHeight,
+          paddingBottom: bottomPadding,
+          paddingTop: SPACING.xs,
+          elevation: 0,
+        },
+      }}
+    >
+      <Tab.Screen
+        name="HomeTab"
+        component={HomeScreen}
+        options={{
+          tabBarAccessibilityLabel: t.tabs.home,
+          tabBarLabel: ({ color }) => (
+            <TabBarLabel label={t.tabs.home} color={color} />
+          ),
+          tabBarIcon: ({ focused, color }) => (
+            <AppIcon
+              name="flame"
+              size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
+              color={color}
+            />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="CalendarTab"
+        component={CalendarScreen}
+        options={{
+          tabBarAccessibilityLabel: t.tabs.calendar,
+          tabBarLabel: ({ color }) => (
+            <TabBarLabel label={t.tabs.calendar} color={color} />
+          ),
+          tabBarIcon: ({ focused, color }) => (
+            <AppIcon
+              name="calendar"
+              size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
+              color={color}
+            />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="MarketplaceTab"
+        component={MarketplaceScreen}
+        options={{
+          tabBarAccessibilityLabel: t.tabs.marketplace,
+          tabBarLabel: ({ color }) => (
+            <TabBarLabel label={t.tabs.marketplace} color={color} />
+          ),
+          tabBarIcon: ({ focused, color }) => (
+            <AppIcon
+              name="storefront"
+              size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
+              color={color}
+            />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="OrdersTab"
+        component={isSeller ? SellerOrdersScreen : OrdersScreen}
+        options={{
+          tabBarAccessibilityLabel: t.tabs.orders,
+          tabBarLabel: ({ color }) => (
+            <TabBarLabel label={t.tabs.orders} color={color} />
+          ),
+          tabBarIcon: ({ focused, color }) => (
+            <AppIcon
+              name="receipt"
+              size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
+              color={color}
+            />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="ProfileTab"
+        component={ProfileScreen}
+        options={{
+          tabBarAccessibilityLabel: t.tabs.profile,
+          tabBarLabel: ({ color }) => (
+            <TabBarLabel label={t.tabs.profile} color={color} />
+          ),
+          tabBarIcon: ({ focused, color }) => (
+            <AppIcon
+              name="user"
+              size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
+              color={color}
+            />
+          ),
+        }}
+      />
+    </Tab.Navigator>
+  );
+}
+
+export default function AppNavigator() {
+  const { isAuthenticated, isLoading } = useAuth();
+  const { t } = useLanguage();
+
+  if (isLoading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <View style={styles.loadingBadge}>
+          <AppIcon name="flame" size={ICON_SIZES.xl} color={COLORS.primary} />
+        </View>
+        <Text style={styles.loadingTitle}>{t.app.name}</Text>
+        <ActivityIndicator
+          size="large"
+          color={COLORS.primary}
+          style={styles.loadingSpinner}
+        />
+      </View>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <AuthStack.Navigator
+        screenOptions={{
+          headerShown: false,
+          animation: 'none',
+        }}
+      >
+        <AuthStack.Screen name="Login" component={LoginScreen} />
+        <AuthStack.Screen name="Register" component={RegisterScreen} />
+        <AuthStack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+      </AuthStack.Navigator>
+    );
+  }
+
+  return (
+    <AppStack.Navigator
+      screenOptions={{
+        headerStyle: {
+          backgroundColor: COLORS.surface,
+        },
+        headerTintColor: COLORS.primary,
+        headerTitleStyle: {
+          ...TYPOGRAPHY.subtitle,
+          fontWeight: FONT_WEIGHTS.bold,
+          color: COLORS.textPrimary,
+        },
+        headerShadowVisible: false,
+        headerBackTitle: t.common.back,
+      }}
+    >
+      <AppStack.Screen
+        name="MainTabs"
+        component={MainTabNavigator}
+        options={{ headerShown: false }}
+      />
+      <AppStack.Screen
+        name="FestivalDetail"
+        component={FestivalDetailScreen}
+        options={{ title: t.festivals.title }}
+      />
+      <AppStack.Screen
+        name="ShopDetail"
+        component={ShopDetailScreen}
+        options={{ title: t.marketplace.shopDetailTitle }}
+      />
+      <AppStack.Screen
+        name="ProductDetail"
+        component={ProductDetailScreen}
+        options={{ title: t.marketplace.productDetailTitle }}
+      />
+      <AppStack.Screen
+        name="Cart"
+        component={CartScreen}
+        options={{ title: t.cart.title }}
+      />
+      <AppStack.Screen
+        name="SellerOrders"
+        component={SellerOrdersScreen}
+        options={{ title: t.orders.incomingOrders }}
+      />
+      <AppStack.Screen
+        name="MyShop"
+        component={MyShopScreen}
+        options={{ title: t.seller.myShop }}
+      />
+      <AppStack.Screen
+        name="MyProducts"
+        component={MyProductsScreen}
+        options={{ title: t.seller.myProducts }}
+      />
+    </AppStack.Navigator>
+  );
+}
+
+const styles = StyleSheet.create({
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: COLORS.background,
+    padding: SPACING.lg,
+  },
+  loadingBadge: {
+    width: COMPONENT_SIZES.badgeContainerSize,
+    height: COMPONENT_SIZES.badgeContainerSize,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.primaryLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: SPACING.sm,
+  },
+  loadingTitle: {
+    ...TYPOGRAPHY.heading,
+    color: COLORS.primary,
+  },
+  loadingSpinner: {
+    marginTop: SPACING.md,
+  },
+  tabLabel: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+});

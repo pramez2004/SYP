@@ -1,0 +1,739 @@
+import React, { memo, useCallback, useEffect, useState } from 'react';
+import {
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FeedbackBanner } from '../components/auth/AuthChrome';
+import { FestivalMetaChips } from '../components/festivals/FestivalListCard';
+import { FestivalDetailSkeleton } from '../components/festivals/FestivalSkeletons';
+import {
+  AppIcon,
+  Button,
+  Card,
+  ChecklistRow,
+  EmptyState,
+  ErrorState,
+  RitualStepCard,
+  SectionHeader,
+  StatusPill,
+} from '../components/ui';
+import {
+  BORDER_RADIUS,
+  BORDER_WIDTH,
+  COLORS,
+  COMPONENT_SIZES,
+  FONT_WEIGHTS,
+  ICON_SIZES,
+  OPACITY,
+  SPACING,
+  TOUCH_TARGET,
+  TYPOGRAPHY,
+} from '../constants/theme';
+import { useLanguage } from '../context/LanguageContext';
+import {
+  getFestivalChecklist,
+  getFestivalDetail,
+  getFestivalRituals,
+} from '../services/festivalService';
+import { addToCart } from '../services/orderService';
+import {
+  FestivalChecklistResponse,
+  FestivalDetail,
+  PujaItem,
+  RitualStep,
+} from '../types/api';
+import { formatDaysUntilLabel } from '../utils/dateUtils';
+import { extractReadableError } from '../utils/errorMessages';
+import { formatCurrencyNPR } from '../utils/marketplaceUtils';
+
+const CHECKLIST_STORAGE_PREFIX = 'festival_checklist_ticks_';
+const FULL_PERCENT = 100;
+
+interface MemoChecklistItemProps {
+  item: PujaItem;
+  language: string;
+  currencyPrefix: string;
+  quickAddLabel: string;
+  checked: boolean;
+  isEssential: boolean;
+  badgeLabel: string;
+  quantityLabel: string;
+  isLast: boolean;
+  onToggleId: (id: number) => void;
+  onPressProduct: (productId: number) => void;
+  onQuickAddProduct: (productId: number, productName: string) => void;
+}
+
+const FestivalChecklistItem = memo(function FestivalChecklistItem({
+  item,
+  language,
+  currencyPrefix,
+  quickAddLabel,
+  checked,
+  isEssential,
+  badgeLabel,
+  quantityLabel,
+  isLast,
+  onToggleId,
+  onPressProduct,
+  onQuickAddProduct,
+}: MemoChecklistItemProps) {
+  const handleToggle = useCallback(() => {
+    onToggleId(item.id);
+  }, [item.id, onToggleId]);
+
+  const hasLinkedProduct =
+    item.product !== null &&
+    Boolean(item.product_name) &&
+    Boolean(item.product_price);
+
+  const itemName = language === 'ne' ? item.name_ne : item.name_en;
+
+  return (
+    <View style={!isLast && hasLinkedProduct ? styles.linkedGroupDivider : undefined}>
+      <ChecklistRow
+        label={itemName}
+        checked={checked}
+        onToggle={handleToggle}
+        badgeLabel={badgeLabel}
+        isEssential={isEssential}
+        quantity={item.quantity}
+        quantityLabel={quantityLabel}
+        isLast={isLast || hasLinkedProduct}
+      />
+      {hasLinkedProduct ? (
+        <View style={styles.linkedProductRow}>
+          <Pressable
+            onPress={() => onPressProduct(item.product!)}
+            accessibilityRole="button"
+            accessibilityLabel={`${item.product_name}, ${formatCurrencyNPR(item.product_price, currencyPrefix)}, ${item.shop_name || ''}`}
+            style={({ pressed }) => [
+              styles.linkedProductChip,
+              pressed && styles.linkedProductChipPressed,
+            ]}
+          >
+            <AppIcon name="storefront" size={ICON_SIZES.xs} color={COLORS.primaryDark} />
+            <View style={styles.linkedProductTextWrap}>
+              <Text numberOfLines={2} style={styles.linkedProductName}>
+                {item.product_name}
+              </Text>
+              <Text numberOfLines={1} style={styles.linkedProductMeta}>
+                {formatCurrencyNPR(item.product_price, currencyPrefix)}
+                {item.shop_name ? ` · ${item.shop_name}` : ''}
+              </Text>
+            </View>
+            <AppIcon name="chevron-right" size={ICON_SIZES.sm} color={COLORS.primaryDark} />
+          </Pressable>
+
+          <Pressable
+            onPress={() => onQuickAddProduct(item.product!, item.product_name!)}
+            accessibilityRole="button"
+            accessibilityLabel={`${quickAddLabel}: ${item.product_name}`}
+            style={({ pressed }) => [
+              styles.quickAddBtn,
+              pressed && styles.linkedProductChipPressed,
+            ]}
+          >
+            <AppIcon name="cart" size={ICON_SIZES.xs} color={COLORS.textOnPrimary} />
+            <Text style={styles.quickAddText} maxFontSizeMultiplier={1.3}>
+              {quickAddLabel}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
+export default function FestivalDetailScreen({ route, navigation }: any) {
+  const insets = useSafeAreaInsets();
+  const { slug } = route.params;
+  const { t, language } = useLanguage();
+
+  const [festival, setFestival] = useState<FestivalDetail | null>(null);
+  const [rituals, setRituals] = useState<RitualStep[]>([]);
+  const [checklist, setChecklist] = useState<FestivalChecklistResponse>({
+    essential: [],
+    optional: [],
+  });
+  const [checkedIds, setCheckedIds] = useState<Record<number, boolean>>({});
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [cartNotice, setCartNotice] = useState('');
+  const [cartError, setCartError] = useState('');
+
+  const storageKey = `${CHECKLIST_STORAGE_PREFIX}${slug}`;
+
+  const loadStoredTicks = useCallback(async () => {
+    try {
+      const raw = await AsyncStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          setCheckedIds(parsed);
+        }
+      } else {
+        setCheckedIds({});
+      }
+    } catch {
+      setCheckedIds({});
+    }
+  }, [storageKey]);
+
+  const loadDetail = useCallback(async () => {
+    setErrorMessage('');
+    try {
+      const [detailData, ritualsData, checklistData] = await Promise.all([
+        getFestivalDetail(slug),
+        getFestivalRituals(slug),
+        getFestivalChecklist(slug),
+      ]);
+      setFestival(detailData);
+      setRituals(ritualsData);
+      setChecklist(checklistData);
+    } catch (error) {
+      setErrorMessage(
+        extractReadableError(error, t.common.loadFailed, t.common.networkError),
+      );
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [slug, t.common.loadFailed, t.common.networkError]);
+
+  useEffect(() => {
+    loadStoredTicks();
+    loadDetail();
+  }, [loadStoredTicks, loadDetail]);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    loadDetail();
+  };
+
+  const toggleChecklistItem = useCallback(
+    (itemId: number) => {
+      setCheckedIds((prev) => {
+        const next = { ...prev, [itemId]: !prev[itemId] };
+        AsyncStorage.setItem(storageKey, JSON.stringify(next)).catch(() => {
+          // Ignore storage write error
+        });
+        return next;
+      });
+    },
+    [storageKey],
+  );
+
+  if (loading) {
+    return (
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={{
+          paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.xl,
+        }}
+        showsVerticalScrollIndicator={false}
+      >
+        <FestivalDetailSkeleton />
+      </ScrollView>
+    );
+  }
+
+  if (errorMessage || !festival) {
+    return (
+      <View style={styles.centerContainer}>
+        <ErrorState
+          message={errorMessage || t.common.loadFailed}
+          retryLabel={t.common.retry}
+          onRetry={loadDetail}
+          retrying={refreshing}
+        />
+      </View>
+    );
+  }
+
+  const name = language === 'ne' ? festival.name_ne : festival.name_en;
+  const description = (
+    language === 'ne' ? festival.description_ne : festival.description_en
+  )?.trim();
+  const significance = (
+    language === 'ne' ? festival.significance_ne : festival.significance_en
+  )?.trim();
+  const bsDate = language === 'ne' ? festival.date_bs.ne : festival.date_bs.en;
+  const statusLabel = formatDaysUntilLabel(festival.days_until, t.festivals);
+
+  const allItems = [...checklist.essential, ...checklist.optional];
+  const completedCount = allItems.filter((item) => checkedIds[item.id]).length;
+  const progressText = t.festivals.checklistProgress
+    .replace('{done}', String(completedCount))
+    .replace('{total}', String(allItems.length));
+  const progressPercent =
+    allItems.length > 0
+      ? Math.min(
+          FULL_PERCENT,
+          Math.max(0, Math.round((completedCount / allItems.length) * FULL_PERCENT)),
+        )
+      : 0;
+  const allDone = allItems.length > 0 && completedCount === allItems.length;
+
+  const handleOpenLinkedProduct = useCallback(
+    (productId: number) => {
+      navigation.navigate('ProductDetail', { productId });
+    },
+    [navigation],
+  );
+
+  const handleQuickAddProduct = useCallback(
+    async (productId: number, productName: string) => {
+      setCartNotice('');
+      setCartError('');
+      try {
+        await addToCart({ product: productId, quantity: 1 });
+        setCartNotice(t.cart.addedToCart.replace('{name}', productName));
+      } catch (error) {
+        setCartError(
+          extractReadableError(error, t.common.error, t.common.networkError),
+        );
+      }
+    },
+    [t.cart.addedToCart, t.common.error, t.common.networkError],
+  );
+
+  const renderChecklistItem = (
+    item: PujaItem,
+    isEssential: boolean,
+    isLast: boolean,
+  ) => (
+    <FestivalChecklistItem
+      key={item.id}
+      item={item}
+      language={language}
+      currencyPrefix={t.marketplace.currencyPrefix}
+      quickAddLabel={t.cart.quickAdd}
+      checked={!!checkedIds[item.id]}
+      isEssential={isEssential}
+      badgeLabel={isEssential ? t.festivals.essential : t.festivals.optional}
+      quantityLabel={t.festivals.quantity}
+      isLast={isLast}
+      onToggleId={toggleChecklistItem}
+      onPressProduct={handleOpenLinkedProduct}
+      onQuickAddProduct={handleQuickAddProduct}
+    />
+  );
+
+  return (
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={[
+        styles.content,
+        { paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.xl },
+      ]}
+      showsVerticalScrollIndicator={false}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          colors={[COLORS.primary]}
+          tintColor={COLORS.primary}
+        />
+      }
+    >
+      {/* Header Card */}
+      <Card variant="default" padding="lg" style={styles.sectionCard}>
+        <View style={styles.headerTopRow}>
+          <Text accessibilityRole="header" style={styles.festivalName}>
+            {name}
+          </Text>
+          <StatusPill label={statusLabel} daysUntil={festival.days_until} />
+        </View>
+
+        <View style={styles.datesList}>
+          <View style={styles.dateRow}>
+            <AppIcon
+              name="calendar"
+              size={ICON_SIZES.sm}
+              color={COLORS.secondary}
+            />
+            <Text style={styles.bsDateText}>
+              {t.festivals.bsDateLabel}: {bsDate}
+            </Text>
+          </View>
+
+          <View style={styles.dateRow}>
+            <AppIcon
+              name="calendar"
+              size={ICON_SIZES.sm}
+              color={COLORS.textSecondary}
+            />
+            <Text style={styles.adDateText}>
+              {t.festivals.adDateLabel}: {festival.date_ad}
+            </Text>
+          </View>
+        </View>
+
+        <FestivalMetaChips
+          isNationalHoliday={festival.is_national_holiday}
+          isFeatured={festival.is_featured}
+          holidayLabel={t.festivals.holiday}
+          featuredLabel={t.festivals.featured}
+          style={styles.badgesRow}
+        />
+
+        {description ? (
+          <Text style={styles.description}>{description}</Text>
+        ) : null}
+      </Card>
+
+      {/* Significance Section */}
+      {significance ? (
+        <Card variant="default" padding="lg" style={styles.sectionCard}>
+          <SectionHeader
+            title={t.festivals.significance}
+            icon={
+              <AppIcon
+                name="book"
+                size={ICON_SIZES.md}
+                color={COLORS.secondary}
+              />
+            }
+          />
+          <Text style={styles.sectionBody}>{significance}</Text>
+        </Card>
+      ) : null}
+
+      {/* Ritual Steps Timeline */}
+      <Card variant="default" padding="lg" style={styles.sectionCard}>
+        <SectionHeader
+          title={t.festivals.rituals}
+          icon={
+            <AppIcon
+              name="flame"
+              size={ICON_SIZES.md}
+              color={COLORS.secondary}
+            />
+          }
+        />
+
+        {rituals.length === 0 ? (
+          <EmptyState
+            iconName="book"
+            message={t.festivals.noRituals}
+            style={styles.inlineEmptyState}
+          />
+        ) : (
+          <View>
+            {rituals.map((step, index) => {
+              const stepTitle = language === 'ne' ? step.title_ne : step.title_en;
+              const stepDesc =
+                language === 'ne' ? step.description_ne : step.description_en;
+              return (
+                <RitualStepCard
+                  key={step.id}
+                  stepNumber={step.order}
+                  title={stepTitle}
+                  description={stepDesc}
+                  isLast={index === rituals.length - 1}
+                />
+              );
+            })}
+          </View>
+        )}
+      </Card>
+
+      {/* Puja Checklist (Essential & Optional with AsyncStorage ticks) */}
+      <Card variant="default" padding="lg" style={styles.sectionCard}>
+        <SectionHeader
+          title={t.festivals.checklist}
+          icon={
+            <AppIcon
+              name="check"
+              size={ICON_SIZES.md}
+              color={COLORS.secondary}
+            />
+          }
+        />
+
+        {allItems.length === 0 ? (
+          <EmptyState
+            iconName="calendar"
+            message={t.festivals.noChecklist}
+            style={styles.inlineEmptyState}
+          />
+        ) : (
+          <>
+            <FeedbackBanner message={cartError} variant="error" />
+            <FeedbackBanner message={cartNotice} variant="success" />
+            {cartNotice ? (
+              <View style={styles.quickCartCtaWrap}>
+                <Button
+                  title={t.cart.viewCart}
+                  onPress={() => navigation.navigate('Cart')}
+                  variant="secondary"
+                  fullWidth
+                />
+              </View>
+            ) : null}
+
+            <View style={styles.progressWrap}>
+              <View style={styles.progressLabelRow}>
+                <Text
+                  style={[
+                    styles.progressText,
+                    allDone && styles.progressTextComplete,
+                  ]}
+                >
+                  {progressText}
+                </Text>
+                <Text
+                  style={[
+                    styles.progressCount,
+                    allDone && styles.progressTextComplete,
+                  ]}
+                >
+                  {progressPercent}%
+                </Text>
+              </View>
+              <View
+                style={styles.progressTrack}
+                accessibilityRole="progressbar"
+                accessibilityValue={{
+                  min: 0,
+                  max: allItems.length,
+                  now: completedCount,
+                }}
+              >
+                <View
+                  style={[
+                    styles.progressFill,
+                    { width: `${progressPercent}%` },
+                    allDone && styles.progressFillComplete,
+                  ]}
+                />
+              </View>
+            </View>
+
+            {checklist.essential.length > 0 ? (
+              <View style={styles.subsectionBlock}>
+                <Text style={styles.subsectionTitle}>
+                  {t.festivals.essential}
+                </Text>
+                {checklist.essential.map((item, idx) =>
+                  renderChecklistItem(
+                    item,
+                    true,
+                    idx === checklist.essential.length - 1,
+                  ),
+                )}
+              </View>
+            ) : null}
+
+            {checklist.optional.length > 0 ? (
+              <View style={styles.subsectionBlockLast}>
+                <Text style={styles.subsectionTitle}>
+                  {t.festivals.optional}
+                </Text>
+                {checklist.optional.map((item, idx) =>
+                  renderChecklistItem(
+                    item,
+                    false,
+                    idx === checklist.optional.length - 1,
+                  ),
+                )}
+              </View>
+            ) : null}
+          </>
+        )}
+      </Card>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  content: {
+    padding: SPACING.md,
+  },
+  centerContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    backgroundColor: COLORS.background,
+  },
+  sectionCard: {
+    marginBottom: SPACING.md,
+  },
+  headerTopRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: SPACING.sm,
+    marginBottom: SPACING.sm,
+  },
+  festivalName: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: COMPONENT_SIZES.detailTitleMinWidth,
+    ...TYPOGRAPHY.heading,
+    color: COLORS.primary,
+  },
+  datesList: {
+    gap: SPACING.xs,
+  },
+  dateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  bsDateText: {
+    flex: 1,
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.secondary,
+  },
+  adDateText: {
+    flex: 1,
+    ...TYPOGRAPHY.body,
+    color: COLORS.textSecondary,
+  },
+  badgesRow: {
+    marginTop: SPACING.sm,
+  },
+  description: {
+    ...TYPOGRAPHY.bodyLarge,
+    color: COLORS.textPrimary,
+    marginTop: SPACING.md,
+  },
+  sectionBody: {
+    ...TYPOGRAPHY.bodyLarge,
+    color: COLORS.textSecondary,
+  },
+  inlineEmptyState: {
+    paddingVertical: SPACING.md,
+    paddingHorizontal: SPACING.sm,
+  },
+  progressWrap: {
+    marginBottom: SPACING.md,
+    padding: SPACING.sm,
+    borderRadius: BORDER_RADIUS.md,
+    backgroundColor: COLORS.surfaceElevated,
+  },
+  progressLabelRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    marginBottom: SPACING.xs,
+  },
+  progressText: {
+    flexGrow: 1,
+    flexShrink: 1,
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.medium,
+    color: COLORS.textSecondary,
+  },
+  progressCount: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.textSecondary,
+  },
+  progressTextComplete: {
+    color: COLORS.success,
+  },
+  progressTrack: {
+    height: COMPONENT_SIZES.progressBarHeight,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.border,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.primary,
+  },
+  progressFillComplete: {
+    backgroundColor: COLORS.success,
+  },
+  subsectionBlock: {
+    marginBottom: SPACING.md,
+  },
+  subsectionBlockLast: {
+    marginBottom: 0,
+  },
+  subsectionTitle: {
+    ...TYPOGRAPHY.subtitle,
+    color: COLORS.textPrimary,
+    marginBottom: SPACING.xs,
+  },
+  linkedGroupDivider: {
+    borderBottomWidth: BORDER_WIDTH.hairline,
+    borderBottomColor: COLORS.divider,
+    paddingBottom: SPACING.sm,
+  },
+  linkedProductRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    marginLeft: COMPONENT_SIZES.checkboxSize + SPACING.md,
+    marginBottom: SPACING.xs,
+  },
+  linkedProductChip: {
+    flex: 1,
+    minWidth: COMPONENT_SIZES.dayBadgeSize * 3,
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xs,
+    borderRadius: BORDER_RADIUS.sm,
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+  },
+  quickAddBtn: {
+    minHeight: TOUCH_TARGET.min,
+    minWidth: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+    paddingHorizontal: SPACING.md,
+    borderRadius: BORDER_RADIUS.sm,
+    backgroundColor: COLORS.primary,
+  },
+  quickAddText: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.textOnPrimary,
+  },
+  quickCartCtaWrap: {
+    marginBottom: SPACING.sm,
+  },
+  linkedProductChipPressed: {
+    opacity: OPACITY.pressed,
+  },
+  linkedProductTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  linkedProductName: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.primaryDark,
+  },
+  linkedProductMeta: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.textSecondary,
+  },
+});

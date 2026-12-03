@@ -1,0 +1,271 @@
+export interface DateBS {
+  en: string;
+  ne: string;
+}
+
+export interface FestivalSummary {
+  id: number;
+  slug: string;
+  name_en: string;
+  name_ne: string;
+  date_start: string;
+  date_end: string | null;
+  bs_year: number;
+  bs_month: number;
+  bs_day: number;
+  bs_end_year: number | null;
+  bs_end_month: number | null;
+  bs_end_day: number | null;
+  date_ad: string;
+  date_bs: DateBS;
+  image: string | null;
+  is_national_holiday: boolean;
+  is_featured: boolean;
+  days_until: number;
+}
+
+export interface RitualStep {
+  id: number;
+  festival: number;
+  order: number;
+  title_en: string;
+  title_ne: string;
+  description_en: string;
+  description_ne: string;
+  image: string | null;
+}
+
+export interface PujaItem {
+  id: number;
+  festival: number;
+  name_en: string;
+  name_ne: string;
+  quantity: string;
+  is_essential: boolean;
+  product: number | null;
+  product_name: string | null;
+  product_price: string | null;
+  shop_name: string | null;
+}
+
+export interface FestivalDetail extends FestivalSummary {
+  description_en: string;
+  description_ne: string;
+  significance_en: string;
+  significance_ne: string;
+  banner: string | null;
+  ritual_steps: RitualStep[];
+  puja_items: PujaItem[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FestivalChecklistResponse {
+  essential: PujaItem[];
+  optional: PujaItem[];
+}
+
+export interface Category {
+  id: number;
+  slug: string;
+  name_en: string;
+  name_ne: string;
+  icon: string;
+  image: string | null;
+  order: number;
+  product_count: number;
+}
+
+export interface ShopOwnerPublic {
+  id: number;
+  full_name: string;
+  avatar: string | null;
+  city: string;
+}
+
+export interface ShopSummary {
+  id: number;
+  name: string;
+  city: string;
+  logo: string | null;
+  is_verified: boolean;
+  is_active: boolean;
+  rating: string;
+  total_reviews: number;
+  owner_name: string;
+  product_count: number;
+}
+
+export interface ShopDetail {
+  id: number;
+  name: string;
+  description: string;
+  phone: string;
+  city: string;
+  address: string;
+  logo: string | null;
+  banner: string | null;
+  is_verified: boolean;
+  is_active: boolean;
+  rating: string;
+  total_reviews: number;
+  owner: ShopOwnerPublic;
+  products: Product[];
+  created_at: string;
+}
+
+export interface ShopPayload {
+  name: string;
+  description?: string;
+  phone?: string;
+  city: string;
+  address?: string;
+  is_active?: boolean;
+}
+
+export interface Product {
+  id: number;
+  name_en: string;
+  name_ne: string;
+  description_en: string;
+  description_ne: string;
+  price: string;
+  discount_price: string | null;
+  effective_price: string;
+  unit: string;
+  image: string | null;
+  stock: number;
+  is_available: boolean;
+  in_stock: boolean;
+  shop: number;
+  shop_name: string;
+  shop_city: string;
+  category: number | null;
+  category_name: string | null;
+  created_at: string;
+}
+
+export interface ProductPayload {
+  shop?: number;
+  name_en: string;
+  name_ne?: string;
+  description_en?: string;
+  description_ne?: string;
+  price: string;
+  discount_price?: string | null;
+  unit?: string;
+  stock: number;
+  is_available?: boolean;
+  category?: number | null;
+}
+
+export interface ShopQueryParams {
+  city?: string;
+  search?: string;
+  ordering?: string;
+}
+
+export interface ProductQueryParams {
+  city?: string;
+  category?: number | string;
+  shop?: number;
+  in_stock?: boolean;
+  search?: string;
+  ordering?: string;
+}
+
+export interface MyProductsQueryParams {
+  city?: string;
+  category?: number | string;
+  shop?: number;
+  is_available?: boolean;
+  in_stock?: boolean;
+  search?: string;
+  ordering?: string;
+}
+
+export type OrderStatus =
+  | 'placed'
+  | 'confirmed'
+  | 'packed'
+  | 'out_for_delivery'
+  | 'delivered'
+  | 'cancelled';
+
+export interface CartItem {
+  id: number;
+  product: number;
+  quantity: number;
+  line_total: string;
+  product_detail: Product;
+  added_at: string;
+}
+
+export interface CartResponse {
+  items: CartItem[];
+  item_count: number;
+  cart_total: string;
+}
+
+export interface CartAddPayload {
+  product: number;
+  quantity: number;
+}
+
+export interface OrderItem {
+  id: number;
+  product: number | null;
+  product_name: string;
+  unit_price: string;
+  quantity: number;
+  line_total: string;
+}
+
+export interface OrderSummary {
+  id: number;
+  status: OrderStatus;
+  shop_name: string;
+  total: string;
+  item_count: number;
+  payment_method: string;
+  is_paid: boolean;
+  placed_at: string;
+}
+
+export interface OrderDetail {
+  id: number;
+  status: OrderStatus;
+  customer_name: string;
+  shop: number;
+  shop_name: string;
+  delivery_city: string;
+  delivery_address: string;
+  delivery_phone: string;
+  subtotal: string;
+  delivery_fee: string;
+  total: string;
+  payment_method: string;
+  is_paid: boolean;
+  customer_note: string;
+  items: OrderItem[];
+  placed_at: string;
+  confirmed_at: string | null;
+  delivered_at: string | null;
+}
+
+export interface CheckoutPayload {
+  delivery_city: string;
+  delivery_address: string;
+  delivery_phone: string;
+  customer_note?: string;
+}
+
+export interface CheckoutResponse {
+  message: string;
+  orders: OrderSummary[];
+}
+
+export interface OrderQueryParams {
+  status?: OrderStatus;
+  shop?: number;
+}

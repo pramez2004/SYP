@@ -52,3 +52,7 @@ npm-debug.log*
 htmlcov/
 .coverage
 .coverage.*
+
+# Agent skills (local tooling, not part of project source)
+.agents/
+skills-lock.json

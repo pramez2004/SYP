@@ -1,0 +1,712 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FeedbackBanner } from '../components/auth/AuthChrome';
+import { ProductCard } from '../components/marketplace/MarketplaceCards';
+import {
+  AppIcon,
+  Button,
+  Card,
+  EmptyState,
+  ErrorState,
+  SectionHeader,
+  SkeletonCard,
+  TextInput,
+} from '../components/ui';
+import {
+  BORDER_RADIUS,
+  BORDER_WIDTH,
+  COLORS,
+  FONT_WEIGHTS,
+  ICON_SIZES,
+  OPACITY,
+  SPACING,
+  TOUCH_TARGET,
+  TYPOGRAPHY,
+} from '../constants/theme';
+import { useLanguage } from '../context/LanguageContext';
+import {
+  createProduct,
+  deleteProduct,
+  getCategories,
+  getMyProducts,
+  getMyShop,
+  updateProduct,
+} from '../services/marketplaceService';
+import { Category, Product, ProductPayload, ShopDetail } from '../types/api';
+import { extractReadableError } from '../utils/errorMessages';
+import { getLocalizedCategoryName, getLocalizedProductName } from '../utils/marketplaceUtils';
+
+export default function MyProductsScreen({ navigation }: any) {
+  const insets = useSafeAreaInsets();
+  const { t, language } = useLanguage();
+
+  const [shops, setShops] = useState<ShopDetail[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
+
+  const [showForm, setShowForm] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [nameEn, setNameEn] = useState('');
+  const [nameNe, setNameNe] = useState('');
+  const [descEn, setDescEn] = useState('');
+  const [descNe, setDescNe] = useState('');
+  const [categoryId, setCategoryId] = useState<number | null>(null);
+  const [price, setPrice] = useState('');
+  const [discountPrice, setDiscountPrice] = useState('');
+  const [unit, setUnit] = useState('');
+  const [stock, setStock] = useState('10');
+  const [isAvailable, setIsAvailable] = useState(true);
+
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [statusMessage, setStatusMessage] = useState('');
+
+  const loadAll = useCallback(async () => {
+    setLoadError('');
+    try {
+      const [myShops, myProds, catList] = await Promise.all([
+        getMyShop(),
+        getMyProducts(),
+        getCategories(),
+      ]);
+      setShops(myShops);
+      setProducts(myProds);
+      setCategories(catList);
+    } catch (error) {
+      setLoadError(
+        extractReadableError(error, t.common.loadFailed, t.common.networkError),
+      );
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [t.common.loadFailed, t.common.networkError]);
+
+  useEffect(() => {
+    loadAll();
+    const unsubscribe = navigation.addListener('focus', () => {
+      loadAll();
+    });
+    return unsubscribe;
+  }, [loadAll, navigation]);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    setStatusMessage('');
+    loadAll();
+  };
+
+  const verifiedActiveShop = shops.find((s) => s.is_verified && s.is_active) || null;
+  const hasAnyShop = shops.length > 0;
+  const canAddProducts = Boolean(verifiedActiveShop);
+
+  const resetForm = () => {
+    setEditingProduct(null);
+    setNameEn('');
+    setNameNe('');
+    setDescEn('');
+    setDescNe('');
+    setCategoryId(categories[0]?.id ?? null);
+    setPrice('');
+    setDiscountPrice('');
+    setUnit('');
+    setStock('10');
+    setIsAvailable(true);
+    setFormError('');
+  };
+
+  const openAddForm = () => {
+    resetForm();
+    setStatusMessage('');
+    setShowForm(true);
+  };
+
+  const openEditForm = (product: Product) => {
+    setEditingProduct(product);
+    setNameEn(product.name_en);
+    setNameNe(product.name_ne || '');
+    setDescEn(product.description_en || '');
+    setDescNe(product.description_ne || '');
+    setCategoryId(product.category);
+    setPrice(String(product.price));
+    setDiscountPrice(product.discount_price ? String(product.discount_price) : '');
+    setUnit(product.unit || '');
+    setStock(String(product.stock));
+    setIsAvailable(product.is_available);
+    setFormError('');
+    setStatusMessage('');
+    setShowForm(true);
+  };
+
+  const handleSaveProduct = async () => {
+    setFormError('');
+    setStatusMessage('');
+
+    const parsedPrice = Number(price);
+    if (!nameEn.trim() || !price.trim() || !stock.trim()) {
+      setFormError(t.common.required);
+      return;
+    }
+    if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      setFormError(t.seller.invalidPrice);
+      return;
+    }
+
+    const parsedStock = Number(stock);
+    if (!Number.isInteger(parsedStock) || parsedStock < 0) {
+      setFormError(t.seller.invalidStock);
+      return;
+    }
+
+    let normalizedDiscount: string | null = null;
+    if (discountPrice.trim()) {
+      const parsedDiscount = Number(discountPrice.trim());
+      if (
+        !Number.isFinite(parsedDiscount) ||
+        parsedDiscount <= 0 ||
+        parsedDiscount >= parsedPrice
+      ) {
+        setFormError(t.seller.invalidDiscountPrice);
+        return;
+      }
+      normalizedDiscount = parsedDiscount.toFixed(2);
+    }
+
+    const payload: ProductPayload = {
+      name_en: nameEn.trim(),
+      name_ne: nameNe.trim(),
+      description_en: descEn.trim(),
+      description_ne: descNe.trim(),
+      category: categoryId,
+      price: parsedPrice.toFixed(2),
+      discount_price: normalizedDiscount,
+      unit: unit.trim(),
+      stock: parsedStock,
+      is_available: isAvailable,
+    };
+
+    if (!editingProduct && verifiedActiveShop) {
+      payload.shop = verifiedActiveShop.id;
+    }
+
+    setSaving(true);
+    try {
+      if (editingProduct) {
+        await updateProduct(editingProduct.id, payload);
+        setStatusMessage(t.seller.productUpdatedSuccess);
+      } else {
+        await createProduct(payload);
+        setStatusMessage(t.seller.productCreatedSuccess);
+      }
+      setShowForm(false);
+      await loadAll();
+    } catch (error) {
+      setFormError(
+        extractReadableError(error, t.common.error, t.common.networkError),
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const confirmDeleteProduct = (product: Product) => {
+    const productTitle = getLocalizedProductName(product, language);
+    Alert.alert(
+      t.seller.deleteConfirmTitle,
+      t.seller.deleteConfirmMessage.replace('{name}', productTitle),
+      [
+        { text: t.common.cancel, style: 'cancel' },
+        {
+          text: t.seller.deleteProduct,
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteProduct(product.id);
+              setStatusMessage(t.seller.productDeletedSuccess);
+              await loadAll();
+            } catch (error) {
+              setFormError(
+                extractReadableError(error, t.common.error, t.common.networkError),
+              );
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.skeletonWrap}>
+          <SkeletonCard />
+          <SkeletonCard />
+        </View>
+      </View>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <View style={styles.centerContainer}>
+        <ErrorState
+          message={loadError}
+          retryLabel={t.common.retry}
+          onRetry={loadAll}
+          retrying={refreshing}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.xl },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={[COLORS.primary]}
+            tintColor={COLORS.primary}
+          />
+        }
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Verification Gate Notice */}
+        {!canAddProducts ? (
+          <Card variant="outlined" padding="lg" style={styles.noticeCard}>
+            <View style={styles.noticeRow}>
+              <AppIcon name="clock" size={ICON_SIZES.md} color={COLORS.warning} />
+              <View style={styles.noticeTextWrap}>
+                <Text style={styles.noticeTitle}>
+                  {hasAnyShop ? t.seller.verifyRequiredTitle : t.seller.needShopTitle}
+                </Text>
+                <Text style={styles.noticeDesc}>
+                  {hasAnyShop ? t.seller.verifyRequiredDesc : t.seller.needShopDesc}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.noticeAction}>
+              <Button
+                title={t.seller.goToMyShop}
+                onPress={() => navigation.navigate('MyShop')}
+                variant="secondary"
+                fullWidth
+              />
+            </View>
+          </Card>
+        ) : null}
+
+        <FeedbackBanner message={statusMessage} variant="success" />
+        {!showForm ? <FeedbackBanner message={formError} variant="error" /> : null}
+
+        {/* Add Product Trigger */}
+        {!showForm ? (
+          <View style={styles.addBtnWrap}>
+            <Button
+              title={t.seller.addProduct}
+              onPress={openAddForm}
+              variant="primary"
+              fullWidth
+              disabled={!canAddProducts}
+              icon={
+                <AppIcon
+                  name="plus"
+                  size={ICON_SIZES.sm}
+                  color={COLORS.textOnPrimary}
+                />
+              }
+            />
+          </View>
+        ) : null}
+
+        {/* Add / Edit Product Form */}
+        {showForm ? (
+          <Card variant="default" padding="lg" style={styles.formCard}>
+            <SectionHeader
+              title={editingProduct ? t.seller.editProduct : t.seller.addProduct}
+              icon={<AppIcon name="package" size={ICON_SIZES.md} color={COLORS.secondary} />}
+            />
+
+            <FeedbackBanner message={formError} variant="error" />
+
+            <TextInput
+              label={t.seller.productNameEn}
+              placeholder={t.seller.productNameEnPlaceholder}
+              value={nameEn}
+              onChangeText={setNameEn}
+              required
+              editable={!saving}
+            />
+
+            <TextInput
+              label={t.seller.productNameNe}
+              placeholder={t.seller.productNameNePlaceholder}
+              value={nameNe}
+              onChangeText={setNameNe}
+              editable={!saving}
+            />
+
+            {categories.length > 0 ? (
+              <View style={styles.categoryWrap}>
+                <Text style={styles.fieldLabel}>{t.seller.categoryLabel}</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.categoryChipsRow}
+                >
+                  {categories.map((cat) => {
+                    const selected = categoryId === cat.id;
+                    return (
+                      <Pressable
+                        key={cat.id}
+                        onPress={() => setCategoryId(selected ? null : cat.id)}
+                        disabled={saving}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        style={({ pressed }) => [
+                          styles.categoryChip,
+                          selected && styles.categoryChipActive,
+                          pressed && styles.pressedFade,
+                        ]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.categoryChipText,
+                            selected && styles.categoryChipTextActive,
+                          ]}
+                        >
+                          {getLocalizedCategoryName(cat, language)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : null}
+
+            <TextInput
+              label={t.seller.priceLabel}
+              placeholder="150.00"
+              value={price}
+              onChangeText={setPrice}
+              keyboardType="decimal-pad"
+              required
+              editable={!saving}
+            />
+
+            <TextInput
+              label={t.seller.discountPriceLabel}
+              placeholder="120.00"
+              value={discountPrice}
+              onChangeText={setDiscountPrice}
+              keyboardType="decimal-pad"
+              editable={!saving}
+            />
+
+            <TextInput
+              label={t.seller.unitLabel}
+              placeholder={t.seller.unitPlaceholder}
+              value={unit}
+              onChangeText={setUnit}
+              editable={!saving}
+            />
+
+            <TextInput
+              label={t.seller.stockLabel}
+              placeholder="10"
+              value={stock}
+              onChangeText={setStock}
+              keyboardType="number-pad"
+              required
+              editable={!saving}
+            />
+
+            <TextInput
+              label={t.seller.productDescEn}
+              value={descEn}
+              onChangeText={setDescEn}
+              multiline
+              numberOfLines={2}
+              editable={!saving}
+            />
+
+            <TextInput
+              label={t.seller.productDescNe}
+              value={descNe}
+              onChangeText={setDescNe}
+              multiline
+              numberOfLines={2}
+              editable={!saving}
+            />
+
+            <View style={styles.switchRow}>
+              <Text style={styles.switchLabel}>{t.seller.availableLabel}</Text>
+              <Switch
+                value={isAvailable}
+                onValueChange={setIsAvailable}
+                disabled={saving}
+                trackColor={{ false: COLORS.border, true: COLORS.primaryLight }}
+                thumbColor={isAvailable ? COLORS.primary : COLORS.surface}
+              />
+            </View>
+
+            <View style={styles.formButtonsRow}>
+              <View style={styles.formButtonHalf}>
+                <Button
+                  title={t.common.cancel}
+                  onPress={() => setShowForm(false)}
+                  variant="ghost"
+                  fullWidth
+                  disabled={saving}
+                />
+              </View>
+              <View style={styles.formButtonHalf}>
+                <Button
+                  title={editingProduct ? t.seller.updateProduct : t.seller.addProduct}
+                  onPress={handleSaveProduct}
+                  variant="primary"
+                  fullWidth
+                  loading={saving}
+                  disabled={saving}
+                />
+              </View>
+            </View>
+          </Card>
+        ) : null}
+
+        {/* Own Products List */}
+        {products.length === 0 ? (
+          <EmptyState
+            iconName="package"
+            message={t.seller.noOwnProducts}
+          />
+        ) : (
+          products.map((item) => (
+            <View key={item.id} style={styles.productItemWrap}>
+              <ProductCard
+                product={item}
+                language={language}
+                currencyPrefix={t.marketplace.currencyPrefix}
+                inStockLabel={t.marketplace.inStock}
+                outOfStockLabel={t.marketplace.outOfStock}
+                unavailableLabel={t.marketplace.unavailable}
+                onPress={() => navigation.navigate('ProductDetail', { productId: item.id })}
+              />
+              <View style={styles.itemActionsRow}>
+                <Pressable
+                  onPress={() => openEditForm(item)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${t.seller.editProduct}: ${getLocalizedProductName(item, language)}`}
+                  style={({ pressed }) => [
+                    styles.itemActionBtn,
+                    styles.editBtn,
+                    pressed && styles.pressedFade,
+                  ]}
+                >
+                  <AppIcon name="edit" size={ICON_SIZES.xs} color={COLORS.secondary} />
+                  <Text style={styles.editBtnText}>{t.seller.editProduct}</Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => confirmDeleteProduct(item)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${t.seller.deleteProduct}: ${getLocalizedProductName(item, language)}`}
+                  style={({ pressed }) => [
+                    styles.itemActionBtn,
+                    styles.deleteBtn,
+                    pressed && styles.pressedFade,
+                  ]}
+                >
+                  <AppIcon name="trash" size={ICON_SIZES.xs} color={COLORS.errorDark} />
+                  <Text style={styles.deleteBtnText}>{t.seller.deleteProduct}</Text>
+                </Pressable>
+              </View>
+            </View>
+          ))
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  centerContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    backgroundColor: COLORS.background,
+  },
+  skeletonWrap: {
+    padding: SPACING.md,
+    gap: SPACING.sm,
+  },
+  scrollContent: {
+    padding: SPACING.md,
+    flexGrow: 1,
+  },
+  noticeCard: {
+    marginBottom: SPACING.md,
+    backgroundColor: COLORS.warningLight,
+    borderColor: COLORS.warning,
+  },
+  noticeRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: SPACING.sm,
+  },
+  noticeTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  noticeTitle: {
+    ...TYPOGRAPHY.subtitle,
+    color: COLORS.warning,
+  },
+  noticeDesc: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.textSecondary,
+    marginTop: SPACING.xxs,
+  },
+  noticeAction: {
+    marginTop: SPACING.md,
+  },
+  addBtnWrap: {
+    marginBottom: SPACING.md,
+  },
+  formCard: {
+    marginBottom: SPACING.md,
+  },
+  fieldLabel: {
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.textPrimary,
+    marginBottom: SPACING.xs,
+  },
+  categoryWrap: {
+    marginBottom: SPACING.md,
+  },
+  categoryChipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  categoryChip: {
+    minHeight: TOUCH_TARGET.min,
+    justifyContent: 'center',
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    borderRadius: BORDER_RADIUS.full,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.xs,
+  },
+  categoryChipActive: {
+    backgroundColor: COLORS.primaryLight,
+    borderColor: COLORS.primary,
+    borderWidth: BORDER_WIDTH.medium,
+  },
+  categoryChipText: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.textSecondary,
+    fontWeight: FONT_WEIGHTS.medium,
+  },
+  categoryChipTextActive: {
+    color: COLORS.primaryDark,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  switchRow: {
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.md,
+    marginBottom: SPACING.md,
+  },
+  switchLabel: {
+    flex: 1,
+    minWidth: 0,
+    ...TYPOGRAPHY.body,
+    color: COLORS.textPrimary,
+    fontWeight: FONT_WEIGHTS.medium,
+  },
+  formButtonsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.sm,
+  },
+  formButtonHalf: {
+    flex: 1,
+    minWidth: SPACING.xxl * 2.5,
+  },
+  productItemWrap: {
+    marginBottom: SPACING.md,
+  },
+  itemActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.sm,
+  },
+  itemActionBtn: {
+    flex: 1,
+    minWidth: SPACING.xxl * 2.5,
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+    borderRadius: BORDER_RADIUS.sm,
+    borderWidth: BORDER_WIDTH.hairline,
+    paddingHorizontal: SPACING.sm,
+  },
+  editBtn: {
+    backgroundColor: COLORS.surface,
+    borderColor: COLORS.border,
+  },
+  editBtnText: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.secondary,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  deleteBtn: {
+    backgroundColor: COLORS.errorLight,
+    borderColor: COLORS.error,
+  },
+  deleteBtnText: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.errorDark,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  pressedFade: {
+    opacity: OPACITY.pressed,
+  },
+});

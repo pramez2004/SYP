@@ -1,40 +1,86 @@
-# Chaad Baad (चाडबाड) - Authentication & Authorization
+# Chaad Baad (चाडबाड) - Backend & Mobile App (Sprints 1–4)
 
-Second Year Project (SYP), initial phase. This branch contains **only** the
-authentication and authorization module of the Chaad Baad platform:
+Second Year Project (SYP), Sprint 4. This branch contains the full MVP backend (**Auth, Festivals, Marketplace, and Cart & COD Orders**) plus the redesigned **Expo React Native mobile app** through Sprint 3 (`ui-redesign` + Marketplace/Seller screens):
 
-- User registration
-- Login / logout
-- Password management (change, reset)
-- User roles (customer, seller, admin)
-- Role-based access / permissions
+- User registration, login/logout, password management, and role-based access (`customer`, `seller`, `admin`)
+- Nepali festival calendar with structured BS/AD dates, ritual steps, puja checklists (linked to verified marketplace products), and admin CRUD
+- Marketplace API: categories, seller shops (with admin verification workflow), puja products, manual query filters, and seller dashboard endpoints
+- Cart & Cash-on-Delivery (COD) Orders API: scoped cart CRUD, atomic COD checkout with `select_for_update()` locking and per-shop order splitting, strict seller status progression, and cancel stock restoration
+- Mobile app screens (Sprints 1–3): Login, Register, Forgot Password, Home, Calendar, Festival Detail (rituals + persistent checklist + linked products), Marketplace (Products/Shops filters), Shop & Product Detail, Profile (EN/NE toggle, change password, logout), and Seller Portal (`MyShop`, `MyProducts`)
 
-The rest of the system (festivals, marketplace, orders, mobile app) is built in
-later sprints and is kept on the `full-system` branch.
+Mobile Cart, Checkout, and Order Tracking screens are planned for Sprint 4 Phase C; digital payment gateways (eSewa/Khalti) and SMS notifications remain future/Sprint 5 work.
 
 ## Tech stack
 Django 5, Django REST Framework, SimpleJWT (JSON Web Tokens), PostgreSQL,
-drf-spectacular (Swagger docs), Docker Compose (database).
+drf-spectacular (Swagger docs), Docker Compose (database), Expo React Native + TypeScript.
 
 ## Structure
 ```
 backend/
   config/                  settings, urls, test settings
   apps/authentication/     User model, serializers, views, permissions, tests
+  apps/festivals/          Festival, RitualStep, PujaItem (with optional product FK), views, seed_data, tests
+  apps/marketplace/        Category, Shop, Product models, views, admin verification, seed_marketplace, tests
+  apps/orders/             CartItem, Order, OrderItem models, atomic COD checkout, status state machine, tests
+mobile/
+  src/constants/           API config (EXPO_PUBLIC_API_URL) and theme
+  src/context/             AuthContext (JWT + shared 401 refresh) and LanguageContext (persisted en/ne)
+  src/i18n/                English (en.ts) and Nepali (ne.ts) dictionaries
+  src/navigation/          Auth stack and bottom-tab AppNavigator
+  src/screens/             Login, Register, ForgotPassword, Home, Calendar, Marketplace, ShopDetail, ProductDetail, FestivalDetail, Profile, MyShop, MyProducts
+  src/services/            apiClient, festivalService, marketplaceService
+  src/types/               TypeScript API contracts
+  src/utils/               Date formatting, currency/product localization, and readable error helpers
+docs/
+  sprint-2-review.md       Sprint 2 deliverables, curl demo script, and limitations
+  sprint-2-retrospective.md
+  sprint-2-mobile-test.md  Manual mobile QA checklist
+  sprint-3-review.md       Sprint 3 deliverables, verified curl demo script, and limitations
+  sprint-3-retrospective.md
+  sprint-3-mobile-test.md  Manual mobile QA checklist (Marketplace & Seller)
+  sprint-4-review.md       Sprint 4 deliverables, verified curl demo script, and limitations
+  sprint-4-retrospective.md
+  system-design.md         Architecture, ERD, API & security design notes
 docker-compose.yml         PostgreSQL for development
 ```
 
-## Setup
+## Run the app
+
+### 1. Backend
 ```bash
 docker compose up -d                      # PostgreSQL
 cd backend
-python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env                      # edit values if needed
+source venv/bin/activate
 python manage.py migrate
+python manage.py seed_data                # idempotent: seeds 8 Nepali festivals + Dashain rituals/items
+python manage.py seed_marketplace         # idempotent: seeds 6 categories, 3 verified shops, 10 products, links puja items
 python manage.py createsuperuser          # creates an ADMIN (role is set automatically)
-python manage.py runserver
+python manage.py runserver 0.0.0.0:8000   # listen on LAN so a phone on WiFi can connect
 ```
+If testing from a physical phone on WiFi, add your Mac's LAN IP (or `*`) to `ALLOWED_HOSTS` in `backend/.env` (for example `ALLOWED_HOSTS=localhost,127.0.0.1,192.168.1.100`).
+
+#### Demo Seller Accounts (`seed_marketplace`)
+Running `python manage.py seed_marketplace` creates 3 verified demo seller accounts and shops across Koshi Province cities (all use password `SellerPass123!`):
+
+| Username | Email | City | Shop Name |
+|---|---|---|---|
+| `seller_damak` | `seller.damak@chaadbaad.np` | Damak | Damak Puja Bhandar |
+| `seller_birtamod` | `seller.birtamod@chaadbaad.np` | Birtamod | Birtamod Sanskar Samagri |
+| `seller_itahari` | `seller.itahari@chaadbaad.np` | Itahari | Itahari Utsav Emporium |
+
+### 2. Mobile (Expo)
+```bash
+cd mobile
+npm install
+cp .env.example .env                      # set EXPO_PUBLIC_API_URL (localhost, 10.0.2.2, or Mac LAN IP)
+npx expo start -c                         # open with Expo Go on phone, iOS simulator, or Android emulator
+```
+TypeScript check:
+```bash
+cd mobile && npx tsc --noEmit
+```
+> **Note (Expo Go compatibility):** `@react-native-async-storage/async-storage` is pinned to `2.2.0` because `3.x` is not included in the Expo Go runtime. See [docs/sprint-2-mobile-test.md](docs/sprint-2-mobile-test.md) for the manual verification script.
+
 API docs (Swagger): http://localhost:8000/api/docs/
 
 Run the tests (uses in-memory SQLite, no PostgreSQL needed):
@@ -75,6 +121,46 @@ python manage.py test --settings=config.settings_test
 | GET | `/api/auth/demo/customer-area/` | Demo: proves role check | Customer |
 | GET | `/api/auth/demo/seller-area/` | Demo: proves role check | Seller |
 | GET | `/api/auth/demo/admin-area/` | Demo: proves role check | Admin |
+| GET | `/api/festivals/` | List festivals (filter: `?is_national_holiday=`, `?is_featured=`, `?search=`) | Public |
+| POST | `/api/festivals/` | Create festival | Admin |
+| GET | `/api/festivals/{slug}/` | Festival detail with AD/BS dates, rituals & puja items | Public |
+| PUT/PATCH/DELETE | `/api/festivals/{slug}/` | Update / delete festival | Admin |
+| GET | `/api/festivals/{slug}/rituals/` | Ordered ritual steps for a festival | Public |
+| GET | `/api/festivals/{slug}/checklist/` | Puja checklist split into `essential` & `optional` | Public |
+| GET | `/api/festivals/upcoming/` | Upcoming festivals (`date_start >= today`, limit 10) | Public |
+| GET | `/api/festivals/today/` | Festival(s) happening today | Public |
+| GET | `/api/festivals/calendar/` | Calendar view (`?year=YYYY&month=M`; 400 on invalid) | Public |
+| GET | `/api/festival-rituals/` | List ritual steps (`?festival=slug_or_id`) | Public |
+| POST/PUT/PATCH/DELETE | `/api/festival-rituals/{id}/` | Create / update / delete ritual step | Admin |
+| GET | `/api/festival-items/` | List puja checklist items (`?festival=slug_or_id`) | Public |
+| POST/PUT/PATCH/DELETE | `/api/festival-items/{id}/` | Create / update / delete puja item | Admin |
+| GET | `/api/marketplace/categories/` | List categories with public `product_count` (`?search=`, `?ordering=`) | Public |
+| GET | `/api/marketplace/categories/{slug}/` | Retrieve single category | Public |
+| POST/PATCH/DELETE | `/api/marketplace/categories/` (`{slug}/`) | Create / update / delete category | Admin |
+| GET | `/api/marketplace/shops/` | List verified & active shops (`?city=`, `?search=`, `?ordering=`) | Public |
+| GET | `/api/marketplace/shops/{id}/` | Verified & active shop detail with available products | Public |
+| POST | `/api/marketplace/shops/` | Create shop (defaults to `is_verified=False`) | Seller |
+| GET | `/api/marketplace/shops/my-shop/` | View seller's own shop(s) including unverified (`my-shops/` alias also supported) | Seller |
+| PATCH/DELETE | `/api/marketplace/shops/{id}/` | Update / delete own shop (cannot self-verify) | Shop owner |
+| PATCH | `/api/marketplace/shops/{id}/verify/` | Verify/unverify or activate/deactivate shop (`is_verified`, `is_active`) | Admin |
+| GET | `/api/marketplace/products/` | List public products (`?city=`, `?category=`, `?shop=`, `?in_stock=`, `?search=`, `?ordering=`) | Public |
+| GET | `/api/marketplace/products/{id}/` | Public product detail (only available & from verified active shop) | Public |
+| POST | `/api/marketplace/products/` | Create product in verified active own shop | Verified Seller |
+| GET | `/api/marketplace/products/my-products/` | List seller's own products including unavailable/inactive (`?is_available=`, `?shop=`, `?category=`) | Seller |
+| PATCH/DELETE | `/api/marketplace/products/{id}/` | Update / delete own product | Shop owner |
+| GET | `/api/orders/cart/` | View own cart items, item subtotals, and cart total | Logged in |
+| POST | `/api/orders/cart/` | Add or update cart item quantity (checks stock & shop verification) | Logged in |
+| PATCH/PUT | `/api/orders/cart/{id}/` | Update quantity of own cart item | Cart owner |
+| DELETE | `/api/orders/cart/{id}/` | Remove single item from cart | Cart owner |
+| DELETE | `/api/orders/cart/clear/` | Empty entire cart | Logged in |
+| POST | `/api/orders/cart/checkout/` | Atomic Cash-on-Delivery checkout (groups by shop, deducts stock, clears cart) | Logged in |
+| GET | `/api/orders/` | List scoped orders (`customer=user` / `shop__owner=user` / admin all; `?status=`, `?shop=`) | Logged in |
+| GET | `/api/orders/seller-orders/` | List orders belonging to seller's own shop(s) (`?status=`, `?shop=`) | Seller |
+| GET | `/api/orders/{id}/` | Retrieve full order detail with snapshotted `items` | Scoped owner / Admin |
+| POST | `/api/orders/{id}/update_status/` | Strict forward status transition (`confirmed` → `packed` → `out_for_delivery` → `delivered`, or `cancelled`) | Shop owner |
+| POST | `/api/orders/{id}/cancel/` | Cancel own `placed` order and restore product stock | Customer owner |
+
+Note on language toggle: festival endpoints return both English (`_en`) and Nepali (`_ne`) fields (plus `date_bs.en` / `date_bs.ne`) in every response so the client handles language switching without a backend `?lang=` query parameter.
 
 The three `demo` endpoints only exist to show role-based access working
 (wrong role gets `403 Forbidden`). They are removed once real features use the roles.

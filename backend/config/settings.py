@@ -55,6 +55,9 @@ INSTALLED_APPS = [
 
     # Local apps
     'apps.authentication',
+    'apps.festivals',
+    'apps.marketplace',
+    'apps.orders',
 ]
 
 MIDDLEWARE = [

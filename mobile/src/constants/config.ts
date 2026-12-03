@@ -1,0 +1,60 @@
+/**
+ * API Configuration for Chaad Baad (चाडबाड)
+ *
+ * Set EXPO_PUBLIC_API_URL in mobile/.env:
+ * - iOS Simulator: http://localhost:8000
+ * - Android Emulator: http://10.0.2.2:8000
+ * - Real Phone (Expo Go on same WiFi): http://<my-Mac-LAN-IP>:8000
+ */
+export const API_BASE_URL = (
+  process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8000'
+).replace(/\/+$/, '');
+
+export const API_ENDPOINTS = {
+  // Auth (Sprint 1)
+  TOKEN: '/api/token/',
+  TOKEN_REFRESH: '/api/token/refresh/',
+  REGISTER: '/api/auth/register/',
+  PROFILE: '/api/auth/profile/',
+  LOGOUT: '/api/auth/logout/',
+  CHANGE_PASSWORD: '/api/auth/change-password/',
+  PASSWORD_RESET: '/api/auth/password-reset/',
+  PASSWORD_RESET_CONFIRM: '/api/auth/password-reset/confirm/',
+
+  // Festivals (Sprint 2)
+  FESTIVALS: '/api/festivals/',
+  FESTIVALS_UPCOMING: '/api/festivals/upcoming/',
+  FESTIVALS_TODAY: '/api/festivals/today/',
+  FESTIVALS_CALENDAR: '/api/festivals/calendar/',
+  festivalDetail: (slug: string) => `/api/festivals/${slug}/`,
+  festivalRituals: (slug: string) => `/api/festivals/${slug}/rituals/`,
+  festivalChecklist: (slug: string) => `/api/festivals/${slug}/checklist/`,
+
+  // Marketplace (Sprint 3)
+  MARKETPLACE_CATEGORIES: '/api/marketplace/categories/',
+  MARKETPLACE_SHOPS: '/api/marketplace/shops/',
+  marketplaceShopDetail: (id: number) => `/api/marketplace/shops/${id}/`,
+  MARKETPLACE_MY_SHOP: '/api/marketplace/shops/my-shop/',
+  MARKETPLACE_MY_SHOPS: '/api/marketplace/shops/my-shops/',
+  MARKETPLACE_PRODUCTS: '/api/marketplace/products/',
+  marketplaceProductDetail: (id: number) => `/api/marketplace/products/${id}/`,
+  MARKETPLACE_MY_PRODUCTS: '/api/marketplace/products/my-products/',
+
+  // Orders & Cart (Sprint 4)
+  ORDERS_CART: '/api/orders/cart/',
+  orderCartItem: (id: number) => `/api/orders/cart/${id}/`,
+  ORDERS_CART_CLEAR: '/api/orders/cart/clear/',
+  ORDERS_CART_CHECKOUT: '/api/orders/cart/checkout/',
+  ORDERS: '/api/orders/',
+  ORDERS_SELLER: '/api/orders/seller-orders/',
+  orderDetail: (id: number) => `/api/orders/${id}/`,
+  orderUpdateStatus: (id: number) => `/api/orders/${id}/update_status/`,
+  orderCancel: (id: number) => `/api/orders/${id}/cancel/`,
+};
+
+export const APP_CONFIG = {
+  APP_NAME: 'Chaad Baad',
+  APP_NAME_NE: 'चाडबाड',
+  DEFAULT_LANGUAGE: 'ne' as const,
+  SUPPORTED_CITIES: ['Damak', 'Birtamod', 'Itahari'],
+};

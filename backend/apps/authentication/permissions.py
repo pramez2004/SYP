@@ -40,6 +40,35 @@ class IsAdminUser(BasePermission):
         )
 
 
+class IsVerifiedShopSeller(BasePermission):
+    """Allow access only to sellers with an active, verified shop."""
+
+    message = 'Only sellers with an active, verified shop can perform this action.'
+
+    def has_permission(self, request, view):
+        if not (request.user and request.user.is_authenticated and request.user.role == 'seller'):
+            return False
+        from apps.marketplace.models import Shop
+        return Shop.objects.filter(owner=request.user, is_verified=True, is_active=True).exists()
+
+
+class IsShopOwner(BasePermission):
+    """
+    Object-level permission: allow only if the requesting user
+    owns the shop that the object belongs to.
+    Works on objects with a direct `owner` attribute (Shop) or `shop.owner` (Product).
+    """
+
+    message = 'You can only manage your own shop resources.'
+
+    def has_object_permission(self, request, view, obj):
+        if hasattr(obj, 'owner'):
+            return obj.owner == request.user
+        if hasattr(obj, 'shop'):
+            return obj.shop.owner == request.user
+        return False
+
+
 # Role -> what that role can do in the authentication module.
 # Returned by GET /api/auth/permissions/ so a client can show/hide features.
 ROLE_PERMISSIONS = {

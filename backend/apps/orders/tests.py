@@ -1,0 +1,603 @@
+from decimal import Decimal
+from django.contrib.auth import get_user_model
+from django.urls import reverse
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from apps.marketplace.models import Category, Product, Shop
+from apps.orders.models import CartItem, Order, OrderItem
+
+User = get_user_model()
+
+
+class OrdersAPITests(APITestCase):
+    def setUp(self):
+        self.customer1 = User.objects.create_user(
+            username='cust1',
+            email='cust1@test.com',
+            password='Password123!',
+            role='customer',
+            city='Damak',
+            first_name='Customer',
+            last_name='One',
+        )
+        self.customer2 = User.objects.create_user(
+            username='cust2',
+            email='cust2@test.com',
+            password='Password123!',
+            role='customer',
+            city='Damak',
+            first_name='Customer',
+            last_name='Two',
+        )
+        self.seller1 = User.objects.create_user(
+            username='seller1',
+            email='seller1@test.com',
+            password='Password123!',
+            role='seller',
+            city='Damak',
+            first_name='Seller',
+            last_name='One',
+        )
+        self.seller2 = User.objects.create_user(
+            username='seller2',
+            email='seller2@test.com',
+            password='Password123!',
+            role='seller',
+            city='Birtamod',
+            first_name='Seller',
+            last_name='Two',
+        )
+        self.admin = User.objects.create_user(
+            username='admin1',
+            email='admin1@test.com',
+            password='Password123!',
+            role='admin',
+            is_staff=True,
+        )
+
+        self.shop1 = Shop.objects.create(
+            owner=self.seller1,
+            name='Damak Puja House',
+            city='Damak',
+            is_verified=True,
+            is_active=True,
+        )
+        self.shop2 = Shop.objects.create(
+            owner=self.seller2,
+            name='Birtamod Puja Store',
+            city='Birtamod',
+            is_verified=True,
+            is_active=True,
+        )
+
+        self.category = Category.objects.create(name_en='Puja', name_ne='पूजा', slug='puja')
+
+        self.prod1 = Product.objects.create(
+            shop=self.shop1,
+            category=self.category,
+            name_en='Damak Agarbatti',
+            price='100.00',
+            stock=10,
+            is_available=True,
+        )
+        self.prod2 = Product.objects.create(
+            shop=self.shop2,
+            category=self.category,
+            name_en='Birtamod Kalash',
+            price='500.00',
+            stock=5,
+            is_available=True,
+        )
+
+        self.cart_url = reverse('orders:cart-list')
+        self.cart_clear_url = reverse('orders:cart-clear')
+        self.checkout_url = reverse('orders:cart-checkout')
+        self.orders_url = reverse('orders:order-list')
+        self.seller_orders_url = reverse('orders:order-seller-orders')
+
+    # --- Auth & Cart Validation ---
+
+    def test_anonymous_rejected_on_cart_and_orders(self):
+        """Unauthenticated callers get 401 on cart, checkout, and order endpoints."""
+        for url in (
+            self.cart_url,
+            self.cart_clear_url,
+            self.checkout_url,
+            self.orders_url,
+            self.seller_orders_url,
+        ):
+            res = self.client.get(url)
+            self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED, url)
+
+        self.assertEqual(
+            self.client.post(self.cart_url, {'product': self.prod1.id, 'quantity': 1}).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_cart_validation_rejects_invalid_quantity_unavailable_and_unverified_shop(self):
+        """Reject quantity <= 0, quantity > stock, unavailable product, or inactive/unverified shop."""
+        unverified_shop = Shop.objects.create(
+            owner=self.seller1,
+            name='Unverified Shop',
+            city='Damak',
+            is_verified=False,
+            is_active=True,
+        )
+        inactive_shop = Shop.objects.create(
+            owner=self.seller1,
+            name='Inactive Shop',
+            city='Damak',
+            is_verified=True,
+            is_active=False,
+        )
+        prod_unverified = Product.objects.create(
+            shop=unverified_shop,
+            category=self.category,
+            name_en='Unverified Item',
+            price='50.00',
+            stock=5,
+            is_available=True,
+        )
+        prod_inactive_shop = Product.objects.create(
+            shop=inactive_shop,
+            category=self.category,
+            name_en='Inactive Shop Item',
+            price='50.00',
+            stock=5,
+            is_available=True,
+        )
+        prod_unavailable = Product.objects.create(
+            shop=self.shop1,
+            category=self.category,
+            name_en='Unavailable Item',
+            price='50.00',
+            stock=5,
+            is_available=False,
+        )
+
+        self.client.force_authenticate(user=self.customer1)
+
+        invalid_payloads = [
+            {'product': self.prod1.id, 'quantity': 0},
+            {'product': self.prod1.id, 'quantity': -2},
+            {'product': self.prod1.id, 'quantity': 11},  # stock is 10
+            {'product': prod_unavailable.id, 'quantity': 1},
+            {'product': prod_unverified.id, 'quantity': 1},
+            {'product': prod_inactive_shop.id, 'quantity': 1},
+        ]
+        for payload in invalid_payloads:
+            res = self.client.post(self.cart_url, payload)
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, payload)
+
+        self.assertEqual(CartItem.objects.count(), 0)
+
+    def test_cart_crud_totals_update_clear_and_user_isolation(self):
+        """
+        Cart list computes line totals + cart_total cleanly;
+        PATCH updates quantity; DELETE item and clear work; carts are isolated per user.
+        """
+        prod_discounted = Product.objects.create(
+            shop=self.shop1,
+            category=self.category,
+            name_en='Discounted Diyo',
+            price='150.00',
+            discount_price='120.00',
+            stock=10,
+            is_available=True,
+        )
+
+        self.client.force_authenticate(user=self.customer1)
+        add1 = self.client.post(self.cart_url, {'product': self.prod1.id, 'quantity': 2})
+        self.assertEqual(add1.status_code, status.HTTP_201_CREATED)
+        add2 = self.client.post(self.cart_url, {'product': prod_discounted.id, 'quantity': 3})
+        self.assertEqual(add2.status_code, status.HTTP_201_CREATED)
+
+        list_res = self.client.get(self.cart_url)
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(list_res.data['item_count'], 2)
+        # 2 * 100.00 + 3 * 120.00 = 560.00
+        self.assertEqual(Decimal(list_res.data['cart_total']), Decimal('560.00'))
+
+        # Customer 2 cannot modify or delete customer 1's cart item
+        item1_id = add1.data['id']
+        item1_url = reverse('orders:cart-detail', kwargs={'pk': item1_id})
+        self.client.force_authenticate(user=self.customer2)
+        self.assertEqual(self.client.patch(item1_url, {'quantity': 1}).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.client.delete(item1_url).status_code, status.HTTP_404_NOT_FOUND)
+
+        # Customer 1 updates item1 quantity -> 4
+        self.client.force_authenticate(user=self.customer1)
+        patch_res = self.client.patch(item1_url, {'quantity': 4})
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_res.data['quantity'], 4)
+        self.assertEqual(Decimal(patch_res.data['line_total']), Decimal('400.00'))
+
+        # Reject exceeding stock on PATCH
+        bad_patch = self.client.patch(item1_url, {'quantity': 99})
+        self.assertEqual(bad_patch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Delete single item
+        del_res = self.client.delete(item1_url)
+        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(CartItem.objects.filter(user=self.customer1).count(), 1)
+
+        # Clear remaining cart
+        clear_res = self.client.delete(self.cart_clear_url)
+        self.assertEqual(clear_res.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(CartItem.objects.filter(user=self.customer1).count(), 0)
+
+        empty_res = self.client.get(self.cart_url)
+        self.assertEqual(empty_res.data['item_count'], 0)
+        self.assertEqual(Decimal(empty_res.data['cart_total']), Decimal('0.00'))
+
+    # --- Atomic COD Checkout & Snapshots ---
+
+    def test_add_to_cart_and_checkout_creates_orders_snapshots_and_reduces_stock(self):
+        """
+        Cart with items from 2 verified shops in same city creates 2 COD orders,
+        snapshots product_name & effective unit_price (including discount_price),
+        deducts stock atomically, and keeps snapshots unaffected by later price edits.
+        """
+        shop1b = Shop.objects.create(
+            owner=self.seller2,
+            name='Damak Flowers Shop',
+            city='Damak',
+            is_verified=True,
+            is_active=True,
+        )
+        prod1b = Product.objects.create(
+            shop=shop1b,
+            category=self.category,
+            name_en='Damak Marigold',
+            price='80.00',
+            discount_price='50.00',
+            stock=20,
+            is_available=True,
+        )
+
+        self.client.force_authenticate(user=self.customer1)
+        self.client.post(self.cart_url, {'product': self.prod1.id, 'quantity': 2})
+        self.client.post(self.cart_url, {'product': prod1b.id, 'quantity': 3})
+
+        res = self.client.post(
+            self.checkout_url,
+            {
+                'delivery_city': 'damak',  # case-insensitive match
+                'delivery_address': 'Main Chowk, Ward 5',
+                'delivery_phone': '9801234567',
+                'customer_note': 'Deliver by 10 AM',
+            },
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(len(res.data['orders']), 2)
+
+        orders = Order.objects.filter(customer=self.customer1)
+        self.assertEqual(orders.count(), 2)
+        for order in orders:
+            self.assertEqual(order.payment_method, 'cod')
+            self.assertFalse(order.is_paid)
+            self.assertEqual(order.status, Order.Status.PLACED)
+
+        flower_order = orders.get(shop=shop1b)
+        self.assertEqual(flower_order.total, Decimal('150.00'))
+        flower_item = flower_order.items.get()
+        self.assertEqual(flower_item.product_name, 'Damak Marigold')
+        self.assertEqual(flower_item.unit_price, Decimal('50.00'))
+
+        # Mutate product price after checkout -> OrderItem snapshot stays unchanged
+        Product.objects.filter(id=prod1b.id).update(
+            price=Decimal('999.00'),
+            discount_price=None,
+        )
+        flower_item.refresh_from_db()
+        self.assertEqual(flower_item.unit_price, Decimal('50.00'))
+
+        self.prod1.refresh_from_db()
+        prod1b.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 8)
+        self.assertEqual(prod1b.stock, 17)
+        self.assertEqual(CartItem.objects.filter(user=self.customer1).count(), 0)
+
+    def test_checkout_rejections_and_atomic_rollback(self):
+        """
+        Checkout rejects empty cart, blank delivery fields, stock drops below cart qty,
+        and mismatched shop city — rolling back cleanly with cart & stock intact.
+        """
+        self.client.force_authenticate(user=self.customer1)
+
+        # 1. Empty cart checkout -> 400
+        res_empty = self.client.post(
+            self.checkout_url,
+            {
+                'delivery_city': 'Damak',
+                'delivery_address': 'Damak-5',
+                'delivery_phone': '9801234567',
+            },
+        )
+        self.assertEqual(res_empty.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('cart is empty', res_empty.data['detail'].lower())
+
+        # 2. Missing / blank delivery fields -> 400
+        self.client.post(self.cart_url, {'product': self.prod1.id, 'quantity': 2})
+        res_blank = self.client.post(
+            self.checkout_url,
+            {'delivery_city': '   ', 'delivery_address': 'Damak-5', 'delivery_phone': '9801234567'},
+        )
+        self.assertEqual(res_blank.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 3. Stock drops after adding to cart -> checkout rejects without clamping
+        self.client.post(self.cart_url, {'product': self.prod1.id, 'quantity': 5})
+        self.prod1.stock = 2
+        self.prod1.save()
+
+        res_stock = self.client.post(
+            self.checkout_url,
+            {
+                'delivery_city': 'Damak',
+                'delivery_address': 'Damak-5',
+                'delivery_phone': '9801234567',
+            },
+        )
+        self.assertEqual(res_stock.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('Insufficient stock', res_stock.data['detail'])
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 2)
+        self.assertEqual(Order.objects.count(), 0)
+
+        # 4. City mismatch rolls back multi-item cart without deducting stock
+        self.prod1.stock = 10
+        self.prod1.save()
+        self.client.post(self.cart_url, {'product': self.prod1.id, 'quantity': 2})  # Damak
+        self.client.post(self.cart_url, {'product': self.prod2.id, 'quantity': 1})  # Birtamod
+
+        res_city = self.client.post(
+            self.checkout_url,
+            {
+                'delivery_city': 'Damak',
+                'delivery_address': 'Main Chowk',
+                'delivery_phone': '9801234567',
+            },
+        )
+        self.assertEqual(res_city.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('does not match shop city', res_city.data['detail'])
+        self.prod1.refresh_from_db()
+        self.prod2.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 10)
+        self.assertEqual(self.prod2.stock, 5)
+        self.assertEqual(Order.objects.count(), 0)
+        self.assertEqual(CartItem.objects.filter(user=self.customer1).count(), 2)
+
+    # --- Role-Scoped Visibility & Filters ---
+
+    def test_customer_seller_admin_order_visibility_and_filters(self):
+        """
+        - Customer sees only own orders; 404 on other customer's order detail; 403 on seller-orders/.
+        - Seller sees only own shops' orders on /orders/ and /orders/seller-orders/.
+        - Admin sees all orders.
+        - ?status= and ?shop= filters work cleanly.
+        """
+        order1 = Order.objects.create(
+            customer=self.customer1,
+            shop=self.shop1,
+            status=Order.Status.PLACED,
+            delivery_city='Damak',
+            delivery_address='Damak',
+            delivery_phone='9800000000',
+            subtotal='100.00',
+            total='100.00',
+        )
+        order2 = Order.objects.create(
+            customer=self.customer2,
+            shop=self.shop2,
+            status=Order.Status.CONFIRMED,
+            delivery_city='Birtamod',
+            delivery_address='Birtamod',
+            delivery_phone='9800000000',
+            subtotal='500.00',
+            total='500.00',
+        )
+
+        # Customer 1 visibility + forbidden seller endpoint
+        self.client.force_authenticate(user=self.customer1)
+        res_c1 = self.client.get(self.orders_url)
+        c1_ids = [o['id'] for o in res_c1.data.get('results', res_c1.data)]
+        self.assertEqual(c1_ids, [order1.id])
+        self.assertEqual(
+            self.client.get(reverse('orders:order-detail', kwargs={'pk': order2.pk})).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+        self.assertEqual(
+            self.client.post(reverse('orders:order-cancel', kwargs={'pk': order2.pk})).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(self.client.get(self.seller_orders_url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Seller 1 visibility on /orders/ and /orders/seller-orders/
+        self.client.force_authenticate(user=self.seller1)
+        for endpoint in (self.orders_url, self.seller_orders_url):
+            res_s1 = self.client.get(endpoint)
+            self.assertEqual(res_s1.status_code, status.HTTP_200_OK)
+            s1_ids = [o['id'] for o in res_s1.data.get('results', res_s1.data)]
+            self.assertEqual(s1_ids, [order1.id])
+        self.assertEqual(
+            self.client.get(reverse('orders:order-detail', kwargs={'pk': order2.pk})).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+        # Admin sees all + ?status= and ?shop= filters work
+        self.client.force_authenticate(user=self.admin)
+        admin_all = self.client.get(self.orders_url)
+        admin_ids = {o['id'] for o in admin_all.data.get('results', admin_all.data)}
+        self.assertEqual(admin_ids, {order1.id, order2.id})
+
+        by_status = self.client.get(self.orders_url, {'status': 'confirmed'})
+        self.assertEqual([o['id'] for o in by_status.data.get('results', by_status.data)], [order2.id])
+
+        by_shop = self.client.get(self.orders_url, {'shop': self.shop1.id})
+        self.assertEqual([o['id'] for o in by_shop.data.get('results', by_shop.data)], [order1.id])
+
+    # --- Status State Machine & Cancel Stock Restoration ---
+
+    def test_status_progression_invalid_transitions_and_cancel_stock_restoration(self):
+        """
+        - Forward transitions placed -> confirmed -> packed -> out_for_delivery -> delivered succeed.
+        - delivered sets delivered_at and is_paid=True; terminal states reject further changes.
+        - Customer cancels placed order cleanly (restores stock once; 2nd cancel -> 400).
+        - Seller cancels confirmed order cleanly (restores stock once).
+        """
+        self.prod1.stock = 7
+        self.prod1.save()
+
+        order = Order.objects.create(
+            customer=self.customer1,
+            shop=self.shop1,
+            status=Order.Status.PLACED,
+            delivery_city='Damak',
+            delivery_address='Damak',
+            delivery_phone='9800000000',
+            subtotal='300.00',
+            total='300.00',
+        )
+        OrderItem.objects.create(
+            order=order,
+            product=self.prod1,
+            product_name=self.prod1.name_en,
+            unit_price=self.prod1.price,
+            quantity=3,
+            line_total='300.00',
+        )
+
+        update_status_url = reverse('orders:order-update-status', kwargs={'pk': order.pk})
+        cancel_url = reverse('orders:order-cancel', kwargs={'pk': order.pk})
+
+        # Other seller -> 403; customer -> 403 on update_status
+        self.client.force_authenticate(user=self.seller2)
+        self.assertEqual(
+            self.client.post(update_status_url, {'status': 'confirmed'}).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.client.force_authenticate(user=self.customer1)
+        self.assertEqual(
+            self.client.post(update_status_url, {'status': 'confirmed'}).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Invalid skips from placed -> packed / delivered rejected with allowed_transitions
+        self.client.force_authenticate(user=self.seller1)
+        for bad_target in ('packed', 'delivered'):
+            skip_res = self.client.post(update_status_url, {'status': bad_target})
+            self.assertEqual(skip_res.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertEqual(
+                set(skip_res.data['allowed_transitions']),
+                {'confirmed', 'cancelled'},
+            )
+
+        # placed -> confirmed
+        self.assertEqual(
+            self.client.post(update_status_url, {'status': 'confirmed'}).status_code,
+            status.HTTP_200_OK,
+        )
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.CONFIRMED)
+        self.assertIsNotNone(order.confirmed_at)
+
+        # Backward confirmed -> placed rejected; customer cancel once confirmed -> 400
+        self.assertEqual(
+            self.client.post(update_status_url, {'status': 'placed'}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.client.force_authenticate(user=self.customer1)
+        self.assertEqual(self.client.post(cancel_url).status_code, status.HTTP_400_BAD_REQUEST)
+
+        # confirmed -> packed -> cannot cancel from packed -> out_for_delivery -> delivered
+        self.client.force_authenticate(user=self.seller1)
+        self.assertEqual(
+            self.client.post(update_status_url, {'status': 'packed'}).status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.post(update_status_url, {'status': 'confirmed'}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(update_status_url, {'status': 'cancelled'}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.post(update_status_url, {'status': 'out_for_delivery'}).status_code,
+            status.HTTP_200_OK,
+        )
+        res_deliv = self.client.post(update_status_url, {'status': 'delivered'})
+        self.assertEqual(res_deliv.status_code, status.HTTP_200_OK)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.DELIVERED)
+        self.assertTrue(order.is_paid)
+        self.assertIsNotNone(order.delivered_at)
+
+        # Terminal delivered -> cancelled rejected
+        self.assertEqual(
+            self.client.post(update_status_url, {'status': 'cancelled'}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Customer cancel while placed restores stock once (7 -> 9); 2nd cancel -> 400
+        order_cust_cancel = Order.objects.create(
+            customer=self.customer1,
+            shop=self.shop1,
+            status=Order.Status.PLACED,
+            delivery_city='Damak',
+            delivery_address='Damak',
+            delivery_phone='9800000000',
+            subtotal='200.00',
+            total='200.00',
+        )
+        OrderItem.objects.create(
+            order=order_cust_cancel,
+            product=self.prod1,
+            product_name=self.prod1.name_en,
+            unit_price=self.prod1.price,
+            quantity=2,
+            line_total='200.00',
+        )
+        self.client.force_authenticate(user=self.customer1)
+        cust_cancel_url = reverse('orders:order-cancel', kwargs={'pk': order_cust_cancel.pk})
+        self.assertEqual(self.client.post(cust_cancel_url).status_code, status.HTTP_200_OK)
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 9)
+
+        # Second cancel rejected and does not double-restore stock
+        self.assertEqual(self.client.post(cust_cancel_url).status_code, status.HTTP_400_BAD_REQUEST)
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 9)
+
+        # Seller cancelling confirmed order restores stock once (9 -> 10)
+        order_seller_cancel = Order.objects.create(
+            customer=self.customer1,
+            shop=self.shop1,
+            status=Order.Status.CONFIRMED,
+            delivery_city='Damak',
+            delivery_address='Damak',
+            delivery_phone='9800000000',
+            subtotal='100.00',
+            total='100.00',
+        )
+        OrderItem.objects.create(
+            order=order_seller_cancel,
+            product=self.prod1,
+            product_name=self.prod1.name_en,
+            unit_price=self.prod1.price,
+            quantity=1,
+            line_total='100.00',
+        )
+        self.client.force_authenticate(user=self.seller1)
+        seller_cancel_url = reverse('orders:order-update-status', kwargs={'pk': order_seller_cancel.pk})
+        self.assertEqual(
+            self.client.post(seller_cancel_url, {'status': 'cancelled'}).status_code,
+            status.HTTP_200_OK,
+        )
+        order_seller_cancel.refresh_from_db()
+        self.assertEqual(order_seller_cancel.status, Order.Status.CANCELLED)
+        self.assertFalse(order_seller_cancel.is_paid)
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 10)
