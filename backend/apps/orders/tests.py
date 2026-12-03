@@ -1,9 +1,12 @@
+from datetime import timedelta
 from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from apps.festivals.models import Festival
 from apps.marketplace.models import Category, Product, Shop
 from apps.orders.models import CartItem, Order, OrderItem
 
@@ -601,3 +604,191 @@ class OrdersAPITests(APITestCase):
         self.assertFalse(order_seller_cancel.is_paid)
         self.prod1.refresh_from_db()
         self.assertEqual(self.prod1.stock, 10)
+
+    # --- Health Check & Admin Summary ---
+
+    def test_health_check_returns_ok_for_anonymous(self):
+        """GET /api/health/ returns 200 ok for unauthenticated probes."""
+        self.client.logout()
+        res = self.client.get(reverse('health-check'))
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data, {'status': 'ok', 'service': 'chaad-baad-api'})
+
+    def test_admin_summary_rbac_empty_and_populated_aggregates(self):
+        """
+        GET /api/orders/admin-summary/ restricts non-admins (401/403), handles empty
+        orders cleanly ('0.00' revenue/commission), and returns accurate aggregates &
+        descending top_shops ranking on populated data.
+        """
+        summary_url = reverse('orders:order-admin-summary')
+
+        # 1. RBAC checks
+        self.client.logout()
+        self.assertEqual(self.client.get(summary_url).status_code, status.HTTP_401_UNAUTHORIZED)
+        for non_admin in (self.customer1, self.seller1):
+            self.client.force_authenticate(user=non_admin)
+            self.assertEqual(self.client.get(summary_url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # 2. Empty-orders baseline
+        self.client.force_authenticate(user=self.admin)
+        empty_res = self.client.get(summary_url)
+        self.assertEqual(empty_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(empty_res.data['orders']['total'], 0)
+        self.assertEqual(empty_res.data['orders']['delivered_revenue'], '0.00')
+        self.assertEqual(empty_res.data['orders']['estimated_commission_5pct'], '0.00')
+        self.assertEqual(empty_res.data['orders']['estimated_commission_10pct'], '0.00')
+        self.assertEqual(empty_res.data['top_shops'], [])
+
+        # 3. Populate shops, festivals, products, and multi-status orders
+        Shop.objects.create(
+            owner=self.seller1,
+            name='Pending Shop',
+            city='Damak',
+            is_verified=False,
+            is_active=True,
+        )
+        Shop.objects.create(
+            owner=self.seller2,
+            name='Inactive Shop',
+            city='Birtamod',
+            is_verified=True,
+            is_active=False,
+        )
+
+        today = timezone.localdate()
+        Festival.objects.create(
+            name_en='Past Fest',
+            name_ne='विगत',
+            slug='summary-past',
+            date_start=today - timedelta(days=5),
+            bs_year=2083,
+            bs_month=8,
+            bs_day=1,
+        )
+        Festival.objects.create(
+            name_en='Upcoming Fest',
+            name_ne='आगामी',
+            slug='summary-upcoming',
+            date_start=today + timedelta(days=5),
+            bs_year=2083,
+            bs_month=8,
+            bs_day=20,
+        )
+
+        Product.objects.create(
+            shop=self.shop1,
+            category=self.category,
+            name_en='Zero Stock Item',
+            price='100.00',
+            stock=0,
+            is_available=False,
+        )
+
+        # Orders: shop2 delivered 500 + 250 = 750; shop1 delivered 200; placed 999 & cancelled 888 (excluded)
+        Order.objects.create(
+            customer=self.customer1,
+            shop=self.shop1,
+            status=Order.Status.DELIVERED,
+            delivery_city='Damak',
+            delivery_address='Damak-1',
+            delivery_phone='9800000001',
+            subtotal='200.00',
+            total='200.00',
+            is_paid=True,
+        )
+        Order.objects.create(
+            customer=self.customer1,
+            shop=self.shop2,
+            status=Order.Status.DELIVERED,
+            delivery_city='Birtamod',
+            delivery_address='Birtamod-1',
+            delivery_phone='9800000002',
+            subtotal='500.00',
+            total='500.00',
+            is_paid=True,
+        )
+        Order.objects.create(
+            customer=self.customer2,
+            shop=self.shop2,
+            status=Order.Status.DELIVERED,
+            delivery_city='Birtamod',
+            delivery_address='Birtamod-2',
+            delivery_phone='9800000003',
+            subtotal='250.00',
+            total='250.00',
+            is_paid=True,
+        )
+        Order.objects.create(
+            customer=self.customer1,
+            shop=self.shop1,
+            status=Order.Status.PLACED,
+            delivery_city='Damak',
+            delivery_address='Damak-2',
+            delivery_phone='9800000004',
+            subtotal='999.00',
+            total='999.00',
+        )
+        Order.objects.create(
+            customer=self.customer2,
+            shop=self.shop1,
+            status=Order.Status.CANCELLED,
+            delivery_city='Damak',
+            delivery_address='Damak-3',
+            delivery_phone='9800000005',
+            subtotal='888.00',
+            total='888.00',
+        )
+
+        pop_res = self.client.get(summary_url)
+        self.assertEqual(pop_res.status_code, status.HTTP_200_OK)
+        data = pop_res.data
+
+        self.assertEqual(
+            data['users'],
+            {'total': 5, 'customers': 2, 'sellers': 2, 'admins': 1, 'active': 5},
+        )
+        self.assertEqual(
+            data['shops'],
+            {'total': 4, 'verified': 3, 'pending_verification': 1, 'inactive': 1},
+        )
+        self.assertEqual(data['festivals'], {'total': 2, 'upcoming': 1})
+        self.assertEqual(data['products'], {'total': 3, 'available': 2, 'out_of_stock': 1})
+
+        # Delivered revenue = 200 + 500 + 250 = 950.00; 5% = 47.50; 10% = 95.00
+        self.assertEqual(data['orders']['total'], 5)
+        self.assertEqual(
+            data['orders']['by_status'],
+            {
+                'placed': 1,
+                'confirmed': 0,
+                'packed': 0,
+                'out_for_delivery': 0,
+                'delivered': 3,
+                'cancelled': 1,
+            },
+        )
+        self.assertEqual(data['orders']['delivered_revenue'], '950.00')
+        self.assertEqual(data['orders']['estimated_commission_5pct'], '47.50')
+        self.assertEqual(data['orders']['estimated_commission_10pct'], '95.00')
+
+        self.assertEqual(len(data['top_shops']), 2)
+        self.assertEqual(
+            data['top_shops'][0],
+            {
+                'shop_id': self.shop2.id,
+                'shop_name': 'Birtamod Puja Store',
+                'city': 'Birtamod',
+                'delivered_orders': 2,
+                'delivered_revenue': '750.00',
+            },
+        )
+        self.assertEqual(
+            data['top_shops'][1],
+            {
+                'shop_id': self.shop1.id,
+                'shop_name': 'Damak Puja House',
+                'city': 'Damak',
+                'delivered_orders': 1,
+                'delivered_revenue': '200.00',
+            },
+        )

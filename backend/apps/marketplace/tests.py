@@ -555,6 +555,98 @@ class MarketplaceAPITests(APITestCase):
         self.client.logout()
         self.assertEqual(self.client.get(self.my_products_url).status_code, status.HTTP_401_UNAUTHORIZED)
 
+    # --- Admin Moderation Queue ---
+
+    def test_admin_shop_moderation_queue_rbac_ordering_and_filters(self):
+        """
+        GET /api/marketplace/shops/admin-list/ restricts non-admins (401/403),
+        orders pending shops first for admins, exposes owner metadata, and
+        supports ?is_verified=, ?is_active=, ?city=, and ?search=.
+        """
+        admin_list_url = reverse('marketplace:shop-admin-list')
+
+        shop_verified = Shop.objects.create(
+            owner=self.seller1,
+            name='Verified Damak Shop',
+            city='Damak',
+            is_verified=True,
+            is_active=True,
+        )
+        Product.objects.create(
+            shop=shop_verified,
+            category=self.category,
+            name_en='Diyo',
+            price='100.00',
+            stock=5,
+        )
+        shop_pending = Shop.objects.create(
+            owner=self.seller2,
+            name='Pending Birtamod Shop',
+            city='Birtamod',
+            is_verified=False,
+            is_active=True,
+        )
+        shop_inactive = Shop.objects.create(
+            owner=self.seller1,
+            name='Inactive Damak Shop',
+            city='Damak',
+            is_verified=False,
+            is_active=False,
+        )
+
+        # RBAC: anon -> 401; customer & seller -> 403
+        self.client.logout()
+        self.assertEqual(self.client.get(admin_list_url).status_code, status.HTTP_401_UNAUTHORIZED)
+        for non_admin in (self.customer, self.seller1):
+            self.client.force_authenticate(user=non_admin)
+            self.assertEqual(self.client.get(admin_list_url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Admin sees all 3 shops, pending (is_verified=False) ordered before verified
+        self.client.force_authenticate(user=self.admin)
+        all_res = self.client.get(admin_list_url)
+        self.assertEqual(all_res.status_code, status.HTTP_200_OK)
+        rows = all_res.data.get('results', all_res.data)
+        self.assertEqual([r['id'] for r in rows], [shop_inactive.id, shop_pending.id, shop_verified.id])
+
+        # Verify serialized owner & count fields
+        verified_row = next(r for r in rows if r['id'] == shop_verified.id)
+        self.assertEqual(verified_row['owner_username'], 'seller1')
+        self.assertEqual(verified_row['owner_email'], 'seller1@test.com')
+        self.assertTrue(verified_row['is_verified'])
+        self.assertTrue(verified_row['is_active'])
+        self.assertEqual(verified_row['product_count'], 1)
+
+        # Filters: ?is_verified=false, ?is_verified=true, ?is_active=false, ?city=, ?search=
+        res_pending = self.client.get(admin_list_url, {'is_verified': 'false'})
+        self.assertEqual(
+            {r['id'] for r in res_pending.data.get('results', res_pending.data)},
+            {shop_pending.id, shop_inactive.id},
+        )
+
+        res_ver = self.client.get(admin_list_url, {'is_verified': 'true'})
+        self.assertEqual(
+            [r['id'] for r in res_ver.data.get('results', res_ver.data)],
+            [shop_verified.id],
+        )
+
+        res_inact = self.client.get(admin_list_url, {'is_active': 'false'})
+        self.assertEqual(
+            [r['id'] for r in res_inact.data.get('results', res_inact.data)],
+            [shop_inactive.id],
+        )
+
+        res_city = self.client.get(admin_list_url, {'city': 'birtamod'})
+        self.assertEqual(
+            [r['id'] for r in res_city.data.get('results', res_city.data)],
+            [shop_pending.id],
+        )
+
+        res_search = self.client.get(admin_list_url, {'search': 'Verified'})
+        self.assertEqual(
+            [r['id'] for r in res_search.data.get('results', res_search.data)],
+            [shop_verified.id],
+        )
+
 class MarketplaceSeedTests(APITestCase):
     """Verify seed_data and seed_marketplace are idempotent on a clean database."""
 
