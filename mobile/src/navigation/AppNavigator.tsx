@@ -17,7 +17,10 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 
-// Screens (Sprints 1–4)
+// Screens (Sprints 1–5)
+import AdminDashboardScreen from '../screens/AdminDashboardScreen';
+import AdminShopsScreen from '../screens/AdminShopsScreen';
+import AdminUsersScreen from '../screens/AdminUsersScreen';
 import CalendarScreen from '../screens/CalendarScreen';
 import CartScreen from '../screens/CartScreen';
 import FestivalDetailScreen from '../screens/FestivalDetailScreen';
@@ -57,6 +60,9 @@ export type AppStackParamList = {
   SellerOrders: undefined;
   MyShop: undefined;
   MyProducts: undefined;
+  AdminDashboard: undefined;
+  AdminShops: undefined;
+  AdminUsers: undefined;
 };
 
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
@@ -289,6 +295,21 @@ export default function AppNavigator() {
         name="MyProducts"
         component={MyProductsScreen}
         options={{ title: t.seller.myProducts }}
+      />
+      <AppStack.Screen
+        name="AdminDashboard"
+        component={AdminDashboardScreen}
+        options={{ title: t.admin.platformOverview }}
+      />
+      <AppStack.Screen
+        name="AdminShops"
+        component={AdminShopsScreen}
+        options={{ title: t.admin.shopApprovals }}
+      />
+      <AppStack.Screen
+        name="AdminUsers"
+        component={AdminUsersScreen}
+        options={{ title: t.admin.manageUsers }}
       />
     </AppStack.Navigator>
   );

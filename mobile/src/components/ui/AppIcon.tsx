@@ -40,7 +40,9 @@ export type AppIconName =
   | 'cart'
   | 'receipt'
   | 'minus'
-  | 'truck';
+  | 'truck'
+  | 'dashboard'
+  | 'users';
 
 export interface AppIconProps {
   name: AppIconName;
@@ -89,6 +91,8 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
   receipt: 'receipt-text-outline',
   minus: 'minus',
   truck: 'truck-delivery-outline',
+  dashboard: 'view-dashboard-outline',
+  users: 'account-group-outline',
 };
 
 /**

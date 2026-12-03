@@ -354,6 +354,85 @@ export default function ProfileScreen({ navigation }: any) {
           </Card>
         ) : null}
 
+        {/* Admin Portal Card (Admins Only) */}
+        {isAdmin ? (
+          <Card variant="default" padding="lg" style={styles.sectionCard}>
+            <SectionHeader
+              title={t.admin.portalTitle}
+              icon={
+                <AppIcon
+                  name="shield"
+                  size={ICON_SIZES.md}
+                  color={COLORS.secondary}
+                />
+              }
+            />
+
+            <Pressable
+              onPress={() => navigation.navigate('AdminDashboard')}
+              accessibilityRole="button"
+              accessibilityLabel={t.admin.platformOverview}
+              style={({ pressed }) => [
+                styles.sellerActionRow,
+                styles.sellerActionDivider,
+                pressed && styles.controlPressed,
+              ]}
+            >
+              <View style={styles.adminActionIcon}>
+                <AppIcon name="dashboard" size={ICON_SIZES.sm} color={COLORS.secondary} />
+              </View>
+              <View style={styles.sellerActionTextWrap}>
+                <Text style={styles.sellerActionTitle}>{t.admin.platformOverview}</Text>
+                <Text style={styles.sellerActionSubtitle}>
+                  {t.admin.platformOverviewSubtitle}
+                </Text>
+              </View>
+              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
+            </Pressable>
+
+            <Pressable
+              onPress={() => navigation.navigate('AdminShops')}
+              accessibilityRole="button"
+              accessibilityLabel={t.admin.shopApprovals}
+              style={({ pressed }) => [
+                styles.sellerActionRow,
+                styles.sellerActionDivider,
+                pressed && styles.controlPressed,
+              ]}
+            >
+              <View style={styles.adminActionIcon}>
+                <AppIcon name="verified" size={ICON_SIZES.sm} color={COLORS.secondary} />
+              </View>
+              <View style={styles.sellerActionTextWrap}>
+                <Text style={styles.sellerActionTitle}>{t.admin.shopApprovals}</Text>
+                <Text style={styles.sellerActionSubtitle}>
+                  {t.admin.shopApprovalsSubtitle}
+                </Text>
+              </View>
+              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
+            </Pressable>
+
+            <Pressable
+              onPress={() => navigation.navigate('AdminUsers')}
+              accessibilityRole="button"
+              accessibilityLabel={t.admin.manageUsers}
+              style={({ pressed }) => [
+                styles.sellerActionRow,
+                pressed && styles.controlPressed,
+              ]}
+            >
+              <View style={styles.adminActionIcon}>
+                <AppIcon name="users" size={ICON_SIZES.sm} color={COLORS.secondary} />
+              </View>
+              <View style={styles.sellerActionTextWrap}>
+                <Text style={styles.sellerActionTitle}>{t.admin.manageUsers}</Text>
+                <Text style={styles.sellerActionSubtitle}>{t.admin.manageUsersSubtitle}</Text>
+              </View>
+              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
+            </Pressable>
+          </Card>
+        ) : null}
+
         {/* Password Management Card */}
         <Card variant="default" padding="lg" style={styles.sectionCard}>
           <Pressable
@@ -649,6 +728,15 @@ const styles = StyleSheet.create({
     height: COMPONENT_SIZES.dayBadgeSize,
     borderRadius: BORDER_RADIUS.full,
     backgroundColor: COLORS.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  adminActionIcon: {
+    width: COMPONENT_SIZES.dayBadgeSize,
+    height: COMPONENT_SIZES.dayBadgeSize,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.accentLight,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,

@@ -50,6 +50,13 @@ export const API_ENDPOINTS = {
   orderDetail: (id: number) => `/api/orders/${id}/`,
   orderUpdateStatus: (id: number) => `/api/orders/${id}/update_status/`,
   orderCancel: (id: number) => `/api/orders/${id}/cancel/`,
+
+  // Admin & Moderation (Sprint 5 + Sprint 1 Users)
+  AUTH_USERS: '/api/auth/users/',
+  authUserDetail: (id: number) => `/api/auth/users/${id}/`,
+  MARKETPLACE_SHOPS_ADMIN: '/api/marketplace/shops/admin-list/',
+  marketplaceShopVerify: (id: number) => `/api/marketplace/shops/${id}/verify/`,
+  ORDERS_ADMIN_SUMMARY: '/api/orders/admin-summary/',
 };
 
 export const APP_CONFIG = {
