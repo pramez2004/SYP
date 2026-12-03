@@ -52,8 +52,9 @@ docker compose up -d                      # PostgreSQL
 cd backend
 source venv/bin/activate
 python manage.py migrate
-python manage.py seed_data                # idempotent: seeds 8 Nepali festivals + Dashain rituals/items
+python manage.py seed_data                # idempotent: seeds 36 Nepali festivals across 10 traditions
 python manage.py seed_marketplace         # idempotent: seeds 6 categories, 3 verified shops, 10 products, links puja items
+python manage.py seed_rituals             # idempotent: seeds 14 occasion-based Nepali life rituals (Nwaran, Pasni, etc.)
 python manage.py createsuperuser          # creates an ADMIN (role is set automatically)
 python manage.py runserver 0.0.0.0:8000   # listen on LAN so a phone on WiFi can connect
 ```
@@ -143,6 +144,13 @@ python manage.py test --settings=config.settings_test
 | POST/PUT/PATCH/DELETE | `/api/festival-rituals/{id}/` | Create / update / delete ritual step | Admin |
 | GET | `/api/festival-items/` | List puja checklist items (`?festival=slug_or_id`) | Public |
 | POST/PUT/PATCH/DELETE | `/api/festival-items/{id}/` | Create / update / delete puja item | Admin |
+| GET | `/api/rituals/` | List traditional life rituals (`?category=`, `?tradition=`, `?needs_pandit=`, `?search=`) | Public |
+| POST | `/api/rituals/` | Create traditional life ritual | Admin |
+| GET | `/api/rituals/{slug}/` | Life ritual detail with timing notes, steps & masked product items | Public |
+| PUT/PATCH/DELETE | `/api/rituals/{slug}/` | Update / delete traditional life ritual | Admin |
+| GET | `/api/rituals/{slug}/checklist/` | Life ritual checklist split into `essential` & `optional` | Public |
+| GET/POST/PATCH/DELETE | `/api/ritual-steps/` (`{id}/`) | List (`?ritual=`) or manage life-ritual steps | Public read / Admin write |
+| GET/POST/PATCH/DELETE | `/api/ritual-items/` (`{id}/`) | List (`?ritual=`) or manage life-ritual checklist items | Public read / Admin write |
 | GET | `/api/marketplace/categories/` | List categories with public `product_count` (`?search=`, `?ordering=`) | Public |
 | GET | `/api/marketplace/categories/{slug}/` | Retrieve single category | Public |
 | POST/PATCH/DELETE | `/api/marketplace/categories/` (`{slug}/`) | Create / update / delete category | Admin |

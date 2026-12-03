@@ -35,6 +35,8 @@ import OrdersScreen from '../screens/OrdersScreen';
 import ProductDetailScreen from '../screens/ProductDetailScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import RegisterScreen from '../screens/RegisterScreen';
+import RitualDetailScreen from '../screens/RitualDetailScreen';
+import RitualsScreen from '../screens/RitualsScreen';
 import SellerOrdersScreen from '../screens/SellerOrdersScreen';
 import ShopDetailScreen from '../screens/ShopDetailScreen';
 
@@ -55,6 +57,8 @@ export type MainTabParamList = {
 export type AppStackParamList = {
   MainTabs: undefined;
   FestivalDetail: { slug: string };
+  Rituals: undefined;
+  RitualDetail: { slug: string };
   ShopDetail: { shopId: number };
   ProductDetail: { productId: number };
   Cart: undefined;
@@ -273,6 +277,16 @@ export default function AppNavigator() {
         name="FestivalDetail"
         component={FestivalDetailScreen}
         options={{ title: t.festivals.title }}
+      />
+      <AppStack.Screen
+        name="Rituals"
+        component={RitualsScreen}
+        options={{ title: t.rituals.screenTitle }}
+      />
+      <AppStack.Screen
+        name="RitualDetail"
+        component={RitualDetailScreen}
+        options={{ title: t.rituals.detailTitle }}
       />
       <AppStack.Screen
         name="ShopDetail"
