@@ -22,6 +22,8 @@ const QUANTITY_UNIT_RULES: Array<[RegExp, string]> = [
   [/\bplates?\b/gi, 'प्लेट'],
   [/\brolls?\b/gi, 'रोल'],
   [/\bcopies\b|\bcopy\b/gi, 'प्रति'],
+  [/\bpairs?\b/gi, 'जोडी'],
+  [/\bdozens?\b/gi, 'दर्जन'],
   [/\bliters?\b|\blitres?\b/gi, 'लिटर'],
   [/\bkg\b/gi, 'केजी'],
   [/(\d|\s)grams?\b/gi, '$1ग्राम'],

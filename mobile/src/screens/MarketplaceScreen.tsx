@@ -158,7 +158,7 @@ export default function MarketplaceScreen({ navigation }: any) {
       {cartCount > 0 ? (
         <View style={styles.cartBadge}>
           <Text maxFontSizeMultiplier={1.2} style={styles.cartBadgeText}>
-            {cartCount}
+            {language === 'ne' ? toNepaliDigits(cartCount) : cartCount}
           </Text>
         </View>
       ) : null}

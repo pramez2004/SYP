@@ -243,7 +243,9 @@ export default function OrdersScreen({ navigation, route }: any) {
           />
         }
         renderItem={({ item }) => {
-          const placedDate = new Date(item.placed_at).toLocaleDateString();
+          const rawDate = new Date(item.placed_at).toLocaleDateString();
+          const placedDate =
+            language === 'ne' ? toNepaliDigits(rawDate) : rawDate;
           const paymentLabel = `${t.orders.codBadge} · ${
             item.is_paid ? t.orders.paidBadge : t.orders.unpaidBadge
           }`;
