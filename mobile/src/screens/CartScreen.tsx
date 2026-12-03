@@ -50,10 +50,12 @@ import {
   CartResponse,
   FulfillmentType,
 } from '../types/api';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import {
   formatCurrencyNPR,
   getLocalizedProductName,
+  localizeCity,
 } from '../utils/marketplaceUtils';
 
 const NEPAL_MOBILE_REGEX = /^(96|97|98)\d{8}$/;
@@ -369,7 +371,12 @@ export default function CartScreen({ navigation }: any) {
 
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionCount}>
-            {t.cart.itemsInCart.replace('{count}', String(cart.item_count))}
+            {t.cart.itemsInCart.replace(
+              '{count}',
+              language === 'ne'
+                ? toNepaliDigits(cart.item_count)
+                : String(cart.item_count),
+            )}
           </Text>
           <Pressable
             onPress={handleClearCart}
@@ -394,11 +401,18 @@ export default function CartScreen({ navigation }: any) {
           const unitPriceLabel = formatCurrencyNPR(
             product.effective_price,
             t.marketplace.currencyPrefix,
+            language,
           );
           const lineTotalLabel = formatCurrencyNPR(
             item.line_total,
             t.marketplace.currencyPrefix,
+            language,
           );
+          const shopCityDisplay = localizeCity(product.shop_city, language);
+          const itemQtyDisplay =
+            language === 'ne'
+              ? toNepaliDigits(item.quantity)
+              : String(item.quantity);
 
           return (
             <Card key={item.id} variant="default" padding="md" style={styles.itemCard}>
@@ -420,7 +434,7 @@ export default function CartScreen({ navigation }: any) {
                     />
                     <Text numberOfLines={1} style={styles.shopMetaText}>
                       {product.shop_name}
-                      {product.shop_city ? ` · ${product.shop_city}` : ''}
+                      {shopCityDisplay ? ` · ${shopCityDisplay}` : ''}
                     </Text>
                   </View>
                 </Pressable>
@@ -471,7 +485,7 @@ export default function CartScreen({ navigation }: any) {
                   </Pressable>
 
                   <Text style={styles.qtyValue} maxFontSizeMultiplier={1.4}>
-                    {item.quantity}
+                    {itemQtyDisplay}
                   </Text>
 
                   <Pressable
@@ -638,7 +652,7 @@ export default function CartScreen({ navigation }: any) {
                       selected && styles.cityChipTextActive,
                     ]}
                   >
-                    {option}
+                    {localizeCity(option, language)}
                   </Text>
                 </Pressable>
               );
@@ -738,10 +752,19 @@ export default function CartScreen({ navigation }: any) {
           <View style={styles.summaryRows}>
             <View style={styles.summaryRow}>
               <Text style={styles.summaryLabel}>
-                {t.cart.itemsTotalRow.replace('{count}', String(cart.item_count))}
+                {t.cart.itemsTotalRow.replace(
+                  '{count}',
+                  language === 'ne'
+                    ? toNepaliDigits(cart.item_count)
+                    : String(cart.item_count),
+                )}
               </Text>
               <Text style={styles.summaryValue}>
-                {formatCurrencyNPR(cart.cart_total, t.marketplace.currencyPrefix)}
+                {formatCurrencyNPR(
+                  cart.cart_total,
+                  t.marketplace.currencyPrefix,
+                  language,
+                )}
               </Text>
             </View>
 
@@ -761,7 +784,11 @@ export default function CartScreen({ navigation }: any) {
           <View style={styles.grandTotalRow}>
             <Text style={styles.grandTotalLabel}>{t.cart.totalInclTaxLabel}</Text>
             <Text style={styles.grandTotalValue}>
-              {formatCurrencyNPR(cart.cart_total, t.marketplace.currencyPrefix)}
+              {formatCurrencyNPR(
+                cart.cart_total,
+                t.marketplace.currencyPrefix,
+                language,
+              )}
             </Text>
           </View>
 

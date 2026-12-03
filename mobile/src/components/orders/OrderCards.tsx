@@ -12,7 +12,8 @@ import {
   TYPOGRAPHY,
 } from '../../constants/theme';
 import { OrderDetail, OrderItem, OrderStatus } from '../../types/api';
-import { formatCurrencyNPR } from '../../utils/marketplaceUtils';
+import { toNepaliDigits } from '../../utils/bsCalendar';
+import { formatCurrencyNPR, localizeCity } from '../../utils/marketplaceUtils';
 
 export const ORDER_PROGRESS_STEPS: OrderStatus[] = [
   'placed',
@@ -134,9 +135,11 @@ export function OrderProgressTracker({
 export function OrderItemsSummary({
   items,
   currencyPrefix,
+  language = 'en',
 }: {
   items: OrderItem[];
   currencyPrefix: string;
+  language?: string;
 }) {
   if (!items || items.length === 0) {
     return null;
@@ -144,16 +147,20 @@ export function OrderItemsSummary({
 
   return (
     <View style={styles.itemsList}>
-      {items.map((item) => (
-        <View key={item.id} style={styles.itemLineRow}>
-          <Text numberOfLines={2} style={styles.itemLineName}>
-            {item.quantity}x {item.product_name}
-          </Text>
-          <Text style={styles.itemLinePrice}>
-            {formatCurrencyNPR(item.line_total, currencyPrefix)}
-          </Text>
-        </View>
-      ))}
+      {items.map((item) => {
+        const qtyDisplay =
+          language === 'ne' ? toNepaliDigits(item.quantity) : String(item.quantity);
+        return (
+          <View key={item.id} style={styles.itemLineRow}>
+            <Text numberOfLines={2} style={styles.itemLineName}>
+              {qtyDisplay}x {item.product_name}
+            </Text>
+            <Text style={styles.itemLinePrice}>
+              {formatCurrencyNPR(item.line_total, currencyPrefix, language)}
+            </Text>
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -307,6 +314,7 @@ const styles = StyleSheet.create({
 
 export interface OrderDeliveryDetailsBoxProps {
   order: OrderDetail;
+  language?: string;
   recipientLabel: string;
   deliverToLabel: string;
   pickupLabel: string;
@@ -319,6 +327,7 @@ export interface OrderDeliveryDetailsBoxProps {
 
 export function OrderDeliveryDetailsBox({
   order,
+  language = 'en',
   recipientLabel,
   deliverToLabel,
   pickupLabel,
@@ -335,12 +344,16 @@ export function OrderDeliveryDetailsBox({
     .filter(Boolean)
     .join(', ');
   const streetLine = structuredAddress || (order.delivery_address || '').trim();
-  const regionLine = [order.delivery_city, order.delivery_province]
+  const displayCity = localizeCity(order.delivery_city, language);
+  const displayProvince = localizeCity(order.delivery_province, language);
+  const regionLine = [displayCity, displayProvince]
     .map((part) => (part || '').trim())
     .filter(Boolean)
     .join(', ');
   const fullAddress = [streetLine, regionLine].filter(Boolean).join(', ');
   const addressTypeText = order.address_label === 'office' ? officeLabel : homeLabel;
+  const phoneDisplay =
+    language === 'ne' ? toNepaliDigits(order.delivery_phone) : order.delivery_phone;
 
   return (
     <View style={styles.deliveryBox}>
@@ -385,14 +398,16 @@ export function OrderDeliveryDetailsBox({
         />
         <Text style={styles.metaText}>
           {isPickup
-            ? `${pickupLabel}: ${order.shop_name} (${order.delivery_city})`
+            ? `${pickupLabel}: ${order.shop_name} (${displayCity})`
             : `${deliverToLabel}: ${fullAddress}`}
         </Text>
       </View>
 
       <View style={styles.metaRow}>
         <AppIcon name="phone" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
-        <Text style={styles.metaText}>+977 {order.delivery_phone}</Text>
+        <Text style={styles.metaText}>
+          {language === 'ne' ? '+९७७' : '+977'} {phoneDisplay}
+        </Text>
       </View>
 
       {order.customer_note?.trim() ? (

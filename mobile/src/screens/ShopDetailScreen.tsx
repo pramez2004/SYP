@@ -21,7 +21,9 @@ import {
 import { useLanguage } from '../context/LanguageContext';
 import { getProducts, getShopDetail } from '../services/marketplaceService';
 import { Product, ShopDetail } from '../types/api';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
+import { localizeCity } from '../utils/marketplaceUtils';
 
 export default function ShopDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -111,7 +113,7 @@ export default function ShopDetailScreen({ route, navigation }: any) {
         <View style={styles.metaList}>
           <View style={styles.metaRow}>
             <AppIcon name="pin" size={ICON_SIZES.sm} color={COLORS.secondary} />
-            <Text style={styles.metaText}>{shop.city}</Text>
+            <Text style={styles.metaText}>{localizeCity(shop.city, language)}</Text>
           </View>
 
           {shop.address?.trim() ? (
@@ -124,7 +126,11 @@ export default function ShopDetailScreen({ route, navigation }: any) {
           {shop.phone?.trim() ? (
             <View style={styles.metaRow}>
               <AppIcon name="phone" size={ICON_SIZES.sm} color={COLORS.textSecondary} />
-              <Text style={styles.metaText}>{shop.phone.trim()}</Text>
+              <Text style={styles.metaText}>
+                {language === 'ne'
+                  ? toNepaliDigits(shop.phone.trim())
+                  : shop.phone.trim()}
+              </Text>
             </View>
           ) : null}
         </View>

@@ -44,12 +44,13 @@ import {
   updateOrderStatus,
 } from '../services/orderService';
 import { OrderDetail, OrderStatus } from '../types/api';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR } from '../utils/marketplaceUtils';
 
 export default function SellerOrdersScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   const isStackScreen = route?.name === 'SellerOrders';
 
@@ -228,7 +229,10 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
               <View style={styles.cardTopRow}>
                 <View style={styles.titleCol}>
                   <Text style={styles.orderIdText}>
-                    {t.orders.orderNumber.replace('{id}', String(item.id))}
+                    {t.orders.orderNumber.replace(
+                      '{id}',
+                      language === 'ne' ? toNepaliDigits(item.id) : String(item.id),
+                    )}
                   </Text>
                   <Text style={styles.shopSubtitle}>{item.shop_name}</Text>
                   <Text style={styles.dateText}>{placedDate}</Text>
@@ -242,6 +246,7 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
 
               <OrderDeliveryDetailsBox
                 order={item}
+                language={language}
                 recipientLabel={t.orders.recipientLabel}
                 deliverToLabel={t.orders.deliveryTo}
                 pickupLabel={t.orders.pickupAt}
@@ -255,6 +260,7 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
               <OrderItemsSummary
                 items={item.items}
                 currencyPrefix={t.marketplace.currencyPrefix}
+                language={language}
               />
 
               <View style={styles.footerRow}>
@@ -263,7 +269,11 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                 </View>
                 <Text style={styles.totalText}>
                   {t.orders.totalLabel}:{' '}
-                  {formatCurrencyNPR(item.total, t.marketplace.currencyPrefix)}
+                  {formatCurrencyNPR(
+                    item.total,
+                    t.marketplace.currencyPrefix,
+                    language,
+                  )}
                 </Text>
               </View>
 

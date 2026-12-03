@@ -560,6 +560,7 @@ class FestivalAPITests(APITestCase):
             shop=shop,
             category=category,
             name_en='Pure Sindoor',
+            name_ne='शुद्ध सिन्दूर',
             price='120.00',
             discount_price='95.00',
             stock=15,
@@ -576,20 +577,22 @@ class FestivalAPITests(APITestCase):
         item_data = res_ok.data['essential'][0]
         self.assertEqual(item_data['product'], product.id)
         self.assertEqual(item_data['product_name'], 'Pure Sindoor')
+        self.assertEqual(item_data['product_name_ne'], 'शुद्ध सिन्दूर')
         self.assertEqual(item_data['product_price'], '95.00')
         self.assertEqual(item_data['shop_name'], 'Damak Samagri')
 
-        # 2. Product becomes unavailable -> all 4 fields become null
+        # 2. Product becomes unavailable -> all 5 product fields become null
         product.is_available = False
         product.save()
         res_unavail = self.client.get(checklist_url)
         item_unavail = res_unavail.data['essential'][0]
         self.assertIsNone(item_unavail['product'])
         self.assertIsNone(item_unavail['product_name'])
+        self.assertIsNone(item_unavail['product_name_ne'])
         self.assertIsNone(item_unavail['product_price'])
         self.assertIsNone(item_unavail['shop_name'])
 
-        # 3. Restore product, unverify shop -> all 4 fields become null
+        # 3. Restore product, unverify shop -> all 5 product fields become null
         product.is_available = True
         product.save()
         shop.is_verified = False
@@ -598,10 +601,11 @@ class FestivalAPITests(APITestCase):
         item_unverified = res_unverified.data['essential'][0]
         self.assertIsNone(item_unverified['product'])
         self.assertIsNone(item_unverified['product_name'])
+        self.assertIsNone(item_unverified['product_name_ne'])
         self.assertIsNone(item_unverified['product_price'])
         self.assertIsNone(item_unverified['shop_name'])
 
-        # 4. Verify shop but deactivate it -> all 4 fields become null
+        # 4. Verify shop but deactivate it -> all 5 product fields become null
         shop.is_verified = True
         shop.is_active = False
         shop.save()
@@ -609,5 +613,6 @@ class FestivalAPITests(APITestCase):
         item_inactive = res_inactive.data['essential'][0]
         self.assertIsNone(item_inactive['product'])
         self.assertIsNone(item_inactive['product_name'])
+        self.assertIsNone(item_inactive['product_name_ne'])
         self.assertIsNone(item_inactive['product_price'])
         self.assertIsNone(item_inactive['shop_name'])

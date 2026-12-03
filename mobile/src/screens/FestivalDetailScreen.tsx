@@ -48,9 +48,10 @@ import {
   PujaItem,
   RitualStep,
 } from '../types/api';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { formatDaysUntilLabel } from '../utils/dateUtils';
 import { extractReadableError } from '../utils/errorMessages';
-import { formatCurrencyNPR } from '../utils/marketplaceUtils';
+import { formatCurrencyNPR, formatQuantity } from '../utils/marketplaceUtils';
 
 const CHECKLIST_STORAGE_PREFIX = 'festival_checklist_ticks_';
 const FULL_PERCENT = 100;
@@ -94,6 +95,16 @@ const FestivalChecklistItem = memo(function FestivalChecklistItem({
     Boolean(item.product_price);
 
   const itemName = language === 'ne' ? item.name_ne : item.name_en;
+  const localizedProductName =
+    language === 'ne'
+      ? item.product_name_ne || item.product_name
+      : item.product_name;
+  const formattedQty = formatQuantity(item.quantity, language);
+  const formattedPrice = formatCurrencyNPR(
+    item.product_price,
+    currencyPrefix,
+    language,
+  );
 
   return (
     <View style={!isLast && hasLinkedProduct ? styles.linkedGroupDivider : undefined}>
@@ -103,7 +114,7 @@ const FestivalChecklistItem = memo(function FestivalChecklistItem({
         onToggle={handleToggle}
         badgeLabel={badgeLabel}
         isEssential={isEssential}
-        quantity={item.quantity}
+        quantity={formattedQty}
         quantityLabel={quantityLabel}
         isLast={isLast || hasLinkedProduct}
       />
@@ -112,7 +123,7 @@ const FestivalChecklistItem = memo(function FestivalChecklistItem({
           <Pressable
             onPress={() => onPressProduct(item.product!)}
             accessibilityRole="button"
-            accessibilityLabel={`${item.product_name}, ${formatCurrencyNPR(item.product_price, currencyPrefix)}, ${item.shop_name || ''}`}
+            accessibilityLabel={`${localizedProductName}, ${formattedPrice}, ${item.shop_name || ''}`}
             style={({ pressed }) => [
               styles.linkedProductChip,
               pressed && styles.linkedProductChipPressed,
@@ -121,10 +132,10 @@ const FestivalChecklistItem = memo(function FestivalChecklistItem({
             <AppIcon name="storefront" size={ICON_SIZES.xs} color={COLORS.primaryDark} />
             <View style={styles.linkedProductTextWrap}>
               <Text numberOfLines={2} style={styles.linkedProductName}>
-                {item.product_name}
+                {localizedProductName}
               </Text>
               <Text numberOfLines={1} style={styles.linkedProductMeta}>
-                {formatCurrencyNPR(item.product_price, currencyPrefix)}
+                {formattedPrice}
                 {item.shop_name ? ` · ${item.shop_name}` : ''}
               </Text>
             </View>
@@ -132,9 +143,11 @@ const FestivalChecklistItem = memo(function FestivalChecklistItem({
           </Pressable>
 
           <Pressable
-            onPress={() => onQuickAddProduct(item.product!, item.product_name!)}
+            onPress={() =>
+              onQuickAddProduct(item.product!, localizedProductName!)
+            }
             accessibilityRole="button"
-            accessibilityLabel={`${quickAddLabel}: ${item.product_name}`}
+            accessibilityLabel={`${quickAddLabel}: ${localizedProductName}`}
             style={({ pressed }) => [
               styles.quickAddBtn,
               pressed && styles.linkedProductChipPressed,
@@ -332,9 +345,13 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
 
   const allItems = [...checklist.essential, ...checklist.optional];
   const completedCount = allItems.filter((item) => checkedIds[item.id]).length;
+  const doneCountDisplay =
+    language === 'ne' ? toNepaliDigits(completedCount) : String(completedCount);
+  const totalCountDisplay =
+    language === 'ne' ? toNepaliDigits(allItems.length) : String(allItems.length);
   const progressText = t.festivals.checklistProgress
-    .replace('{done}', String(completedCount))
-    .replace('{total}', String(allItems.length));
+    .replace('{done}', doneCountDisplay)
+    .replace('{total}', totalCountDisplay);
   const progressPercent =
     allItems.length > 0
       ? Math.min(
@@ -342,6 +359,8 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
           Math.max(0, Math.round((completedCount / allItems.length) * FULL_PERCENT)),
         )
       : 0;
+  const progressPercentDisplay =
+    language === 'ne' ? toNepaliDigits(progressPercent) : String(progressPercent);
   const allDone = allItems.length > 0 && completedCount === allItems.length;
 
   const uniqueLinkedProductIds: number[] = [];
@@ -550,7 +569,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
                     allDone && styles.progressTextComplete,
                   ]}
                 >
-                  {progressPercent}%
+                  {progressPercentDisplay}%
                 </Text>
               </View>
               <View
@@ -613,7 +632,9 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
               <Button
                 title={t.festivals.orderChecklistItems.replace(
                   '{count}',
-                  String(uniqueLinkedProductIds.length),
+                  language === 'ne'
+                    ? toNepaliDigits(uniqueLinkedProductIds.length)
+                    : String(uniqueLinkedProductIds.length),
                 )}
                 onPress={() => handleOrderChecklistItems(uniqueLinkedProductIds)}
                 loading={orderingChecklist}

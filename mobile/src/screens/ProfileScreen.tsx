@@ -34,6 +34,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { extractReadableError } from '../utils/errorMessages';
+import { localizeCity } from '../utils/marketplaceUtils';
 
 function getInitials(
   firstName?: string,
@@ -196,7 +197,9 @@ export default function ProfileScreen({ navigation }: any) {
                     size={ICON_SIZES.xs}
                     color={COLORS.textSecondary}
                   />
-                  <Text style={styles.cityBadgeText}>{displayCity}</Text>
+                  <Text style={styles.cityBadgeText}>
+                    {localizeCity(displayCity, language)}
+                  </Text>
                 </View>
               ) : null}
             </View>

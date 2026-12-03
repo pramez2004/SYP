@@ -45,12 +45,13 @@ import {
   getOrdersWithDetails,
 } from '../services/orderService';
 import { OrderDetail, OrderStatus } from '../types/api';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR } from '../utils/marketplaceUtils';
 
 export default function OrdersScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   const [selectedStatus, setSelectedStatus] = useState<OrderStatus | null>(null);
   const [orders, setOrders] = useState<OrderDetail[]>([]);
@@ -92,7 +93,12 @@ export default function OrdersScreen({ navigation, route }: any) {
       setActionError('');
       setActionFeedback(
         justPlacedCount > 1
-          ? t.orders.multiOrderPlacedBanner.replace('{count}', String(justPlacedCount))
+          ? t.orders.multiOrderPlacedBanner.replace(
+              '{count}',
+              language === 'ne'
+                ? toNepaliDigits(justPlacedCount)
+                : String(justPlacedCount),
+            )
           : t.orders.orderPlacedBanner,
       );
       setSelectedStatus(null);
@@ -247,7 +253,10 @@ export default function OrdersScreen({ navigation, route }: any) {
               <View style={styles.cardTopRow}>
                 <View style={styles.titleCol}>
                   <Text style={styles.orderIdText}>
-                    {t.orders.orderNumber.replace('{id}', String(item.id))}
+                    {t.orders.orderNumber.replace(
+                      '{id}',
+                      language === 'ne' ? toNepaliDigits(item.id) : String(item.id),
+                    )}
                   </Text>
                   <View style={styles.shopRow}>
                     <AppIcon
@@ -257,7 +266,6 @@ export default function OrdersScreen({ navigation, route }: any) {
                     />
                     <Text numberOfLines={1} style={styles.shopNameText}>
                       {item.shop_name}
-                      {item.delivery_city ? ` · ${item.delivery_city}` : ''}
                     </Text>
                   </View>
                   <Text style={styles.dateText}>{placedDate}</Text>
@@ -271,6 +279,7 @@ export default function OrdersScreen({ navigation, route }: any) {
 
               <OrderDeliveryDetailsBox
                 order={item}
+                language={language}
                 recipientLabel={t.orders.recipientLabel}
                 deliverToLabel={t.orders.deliveryTo}
                 pickupLabel={t.orders.pickupAt}
@@ -284,6 +293,7 @@ export default function OrdersScreen({ navigation, route }: any) {
               <OrderItemsSummary
                 items={item.items}
                 currencyPrefix={t.marketplace.currencyPrefix}
+                language={language}
               />
 
               <View style={styles.footerRow}>
@@ -293,7 +303,11 @@ export default function OrdersScreen({ navigation, route }: any) {
 
                 <Text style={styles.totalText}>
                   {t.orders.totalLabel}:{' '}
-                  {formatCurrencyNPR(item.total, t.marketplace.currencyPrefix)}
+                  {formatCurrencyNPR(
+                    item.total,
+                    t.marketplace.currencyPrefix,
+                    language,
+                  )}
                 </Text>
               </View>
 
