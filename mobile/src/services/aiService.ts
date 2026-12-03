@@ -15,13 +15,21 @@ import {
 export async function askFestivalSaathi(
   payload: AIChatPayload,
 ): Promise<AIChatResponse> {
+  const cleanHistory = payload.history?.slice(-20);
   const { data } = await apiClient.post<AIChatResponse>(
     API_ENDPOINTS.AI_CHAT,
-    payload,
+    {
+      ...payload,
+      ...(cleanHistory && cleanHistory.length > 0
+        ? { history: cleanHistory }
+        : {}),
+    },
     { timeout: 30000 },
   );
   return data;
 }
+
+export const sendAiChat = askFestivalSaathi;
 
 export async function generateSellerListingWithAI(
   payload: AISellerHelperPayload,

@@ -22,6 +22,18 @@ PROD_AKSHATA = 'Auspicious Akshata Rice Grains'
 PROD_KALASH = 'Copper Kalash & Puja Plate Set'
 PROD_MASALA = 'Tihar Bhai Masala & Makhana Box'
 PROD_BRASS_DIYO = 'Brass Akhanda Diyo Lamp'
+PROD_CAMPHOR = 'Camphor (Kapur) Tablets'
+PROD_COW_GHEE = 'Pure Cow Puja Ghee'
+PROD_COTTON_BATTI = 'Cotton Batti (Wicks) Pack'
+PROD_SUPARI_JANAI = 'Supari (Betel Nut) & Janai Set'
+PROD_KUSHA_DUBO = 'Kusha & Dubo Grass Bundle'
+PROD_PANCHAPATRA = 'Brass Panchapatra & Achamani Set'
+PROD_HAVAN_PACK = 'Havan Samagri & Samidha Pack'
+PROD_NWARAN_KIT = 'Nwaran & Pasni Sanskar Puja Kit'
+PROD_BRATABANDHA_KIT = 'Bratabandha Sacred Thread & Peetambar Kit'
+PROD_SATYANARAYAN_KIT = 'Satyanarayan Puja Complete Kit'
+PROD_SHRADDHA_KIT = 'Shraddha Til-Jau & Pinda Kit'
+PROD_SAGUN_PACK = 'Auspicious Sagun & Dry Fruits Pack'
 
 
 LIFE_RITUAL_SEEDS = [
@@ -58,12 +70,12 @@ LIFE_RITUAL_SEEDS = [
             ('Whispering the Janma Naam & Tying Doro', 'नामकरण र रक्षा डोरो', 'Tie yellow turmeric cotton thread (Doro) on the wrist and announce the Vedic name.', 'शिशुको कानमा वैदिक राशी नाम सुनाएर हातगोडामा पहेँलो रक्षा डोरो बाँधिन्छ।'),
         ],
         'items': [
-            ('Kalash & Panchapatra Set', 'तामाको कलश र पञ्चपात्र', '1 set', True, PROD_KALASH),
+            ('Kalash & Panchapatra Set', 'तामाको कलश र पञ्चपात्र', '1 set', True, PROD_PANCHAPATRA),
             ('Sacred Cotton Thread (Doro / Kalava)', 'पहेँलो रक्षा डोरो', '2 rolls', True, PROD_KALAVA),
             ('Whole Akshata Rice Grains', 'अक्षता चामल', '500g', True, PROD_AKSHATA),
             ('Barley (Jawa) & Sesame (Til)', 'जौ र कालो तिल', '250g', True, PROD_JAMARA_BARLEY),
-            ('Pure Cow Ghee & Clay Diyo Lamps', 'गाईको घ्यू र माटोको दियो', '1 set', True, PROD_CLAY_DIYO),
-            ('Sandalwood Incense Sticks', 'चन्दन धूप', '1 packet', False, PROD_INCENSE),
+            ('Pure Cow Ghee & Clay Diyo Lamps', 'गाईको घ्यू र माटोको दियो', '1 set', True, PROD_COW_GHEE),
+            ('Nwaran Starter Puja Kit', 'न्वारन र पास्नी संस्कार पूजा सेट', '1 kit', False, PROD_NWARAN_KIT),
         ],
     },
     {
@@ -103,7 +115,7 @@ LIFE_RITUAL_SEEDS = [
             ('Tika & Abir Pack', 'टीका र अबिर', '1 packet', True, PROD_SINDOOR),
             ('Brass Oil Lamp (Diyo)', 'पित्तलको दियो', '1 piece', True, PROD_BRASS_DIYO),
             ('Fresh Marigold Garland', 'सयपत्री फूलको माला', '2 garlands', True, PROD_MARIGOLD),
-            ('Copper Kalash Set', 'तामाको कलश सेट', '1 set', False, PROD_KALASH),
+            ('Pasni Sanskar Puja Kit', 'पास्नी संस्कार पूजा सेट', '1 kit', False, PROD_NWARAN_KIT),
             ('Sandalwood Agarbatti', 'चन्दन अगरबत्ती', '1 packet', False, PROD_INCENSE),
         ],
     },
@@ -140,11 +152,11 @@ LIFE_RITUAL_SEEDS = [
             ('Agni Homa & Family Tika', 'हवन र पारिवारिक आशीर्वाद', 'Offer ahuti into the sacred fire and receive tika and blessings from relatives.', 'हवन कुण्डमा आहुति दिई आफन्तजनबाट टीका र आशीर्वाद लिइन्छ।'),
         ],
         'items': [
-            ('Sacred Cotton Thread (Janai & Kalava)', 'पवित्र जनै र रक्षा सूत्र', '2 sets', True, PROD_KALAVA),
-            ('Barley (Jawa) & Sesame Homa Mix', 'हवन चरु र जौ-तिल', '500g', True, PROD_JAMARA_BARLEY),
+            ('Sacred Cotton Thread (Janai & Kalava)', 'पवित्र जनै र रक्षा सूत्र', '2 sets', True, PROD_SUPARI_JANAI),
+            ('Barley (Jawa) & Sesame Homa Mix', 'हवन चरु र जौ-तिल', '500g', True, PROD_HAVAN_PACK),
             ('Akshata Rice & Red Abir', 'अक्षता र अबिर', '1 set', True, PROD_AKSHATA),
             ('Tika Sindoor Pack', 'टीका र सिन्दूर', '1 packet', True, PROD_SINDOOR),
-            ('Copper Kalash & Puja Plate', 'तामाको कलश थाली', '1 set', True, PROD_KALASH),
+            ('Bratabandha Janai & Peetambar Kit', 'व्रतबन्ध जनै र पीताम्बर सेट', '1 kit', True, PROD_BRATABANDHA_KIT),
             ('Sandalwood Puja Incense', 'चन्दन धूप', '2 packets', False, PROD_INCENSE),
         ],
     },
@@ -225,7 +237,7 @@ LIFE_RITUAL_SEEDS = [
             ('Brass Akhanda Oil Lamp', 'पित्तलको अखण्ड दियो', '1 piece', True, PROD_BRASS_DIYO),
             ('Fresh Marigold Flower Garlands', 'सयपत्री फूलको माला', '4 garlands', True, PROD_MARIGOLD),
             ('Copper Kalash Vessel', 'तामाको कलश सेट', '1 set', True, PROD_KALASH),
-            ('Dry Fruits & Sagun Tray Box', 'काजु-बदाम सगुन बक्स', '1 box', True, PROD_MASALA),
+            ('Dry Fruits & Sagun Tray Box', 'काजु-बदाम सगुन बक्स', '1 box', True, PROD_SAGUN_PACK),
             ('Akshata Rice & Tika', 'अक्षता र टीका', '1 pack', True, PROD_AKSHATA),
             ('Pure Sandalwood Incense', 'चन्दन धूप', '2 packets', False, PROD_INCENSE),
         ],
@@ -306,9 +318,9 @@ LIFE_RITUAL_SEEDS = [
             ('Pure Sindoor & Abir Pack', 'शुद्ध सिन्दूर र अबिर', '2 packs', True, PROD_SINDOOR),
             ('Double Copper Kalash Set', 'मण्डप तामा कलश सेट', '1 set', True, PROD_KALASH),
             ('Fresh Sayapatri Marriage Garlands', 'स्वयम्बर फूलको माला', '4 garlands', True, PROD_MARIGOLD),
-            ('Sacred Cotton Thread (Kalava)', 'मण्डप रक्षा सूत्र', '2 rolls', True, PROD_KALAVA),
-            ('Sandalwood Incense & Camphor', 'धूप र कपुर', '2 packets', True, PROD_INCENSE),
-            ('Sweets & Dry Fruits Saipata Box', 'सगुन ड्राई फ्रुट्स बक्स', '1 box', False, PROD_MASALA),
+            ('Sacred Cotton Thread (Kalava)', 'मण्डप रक्षा सूत्र', '2 rolls', True, PROD_KUSHA_DUBO),
+            ('Sandalwood Incense & Camphor', 'धूप र कपुर', '2 packets', True, PROD_CAMPHOR),
+            ('Sweets & Dry Fruits Saipata Box', 'सगुन ड्राई फ्रुट्स बक्स', '1 box', False, PROD_SAGUN_PACK),
         ],
     },
     {
@@ -423,12 +435,12 @@ LIFE_RITUAL_SEEDS = [
             ('Aarti & Churun Prasad Distribution', 'आरती र चरुण प्रसाद वितरण', 'Wave oil lamps in collective aarti and serve semolina-banana prasad.', 'सामूहीक आरती पश्चात् पञ्चामृत र सूजीको प्रसाद सबैलाई बाँडिन्छ।'),
         ],
         'items': [
-            ('Copper Kalash & Puja Thali Set', 'तामाको कलश र पूजा थाली', '1 set', True, PROD_KALASH),
+            ('Satyanarayan Complete Puja Kit', 'सत्यनारायण पूजा सम्पूर्ण सेट', '1 kit', True, PROD_SATYANARAYAN_KIT),
             ('Brass Akhanda Oil Lamp', 'पित्तलको अखण्ड दियो', '1 piece', True, PROD_BRASS_DIYO),
             ('Marigold Flower Garlands', 'ताजा फूलको माला', '2 garlands', True, PROD_MARIGOLD),
             ('Whole Akshata Rice Grains', 'अक्षता चामल', '500g', True, PROD_AKSHATA),
-            ('Dry Fruits for Prasad Halwa', 'प्रसादको लागि ड्राई फ्रुट्स', '1 box', False, PROD_MASALA),
-            ('Sandalwood Incense', 'चन्दन धूप', '1 packet', False, PROD_INCENSE),
+            ('Dry Fruits for Prasad Halwa', 'प्रसादको लागि ड्राई फ्रुट्स', '1 box', False, PROD_SAGUN_PACK),
+            ('Camphor & Sandalwood Incense', 'कपुर र चन्दन धूप', '1 packet', False, PROD_CAMPHOR),
         ],
     },
     {
@@ -464,11 +476,11 @@ LIFE_RITUAL_SEEDS = [
             ('Brahman Bhojan & Daan', 'सात्त्विक भोजन र दान', 'Serve pure sattvic meal and offer dakshina and essentials in memory of ancestors.', 'पुरोहित तथा कन्या वा गरिवलाई सात्त्विक भोजन र दान दिइन्छ।'),
         ],
         'items': [
-            ('Barley (Jawa) & Sesame Seed Mix', 'पितृ कार्य जौ र तिल', '500g', True, PROD_JAMARA_BARLEY),
+            ('Barley (Jawa) & Sesame Seed Mix', 'पितृ कार्य जौ र तिल', '500g', True, PROD_SHRADDHA_KIT),
             ('Whole Akshata Rice (Unbroken)', 'पिण्डको अखण्ड चामल', '1 kg', True, PROD_AKSHATA),
-            ('Copper Kalash & Panchapatra', 'तर्पण तामाको पात्र', '1 set', True, PROD_KALASH),
-            ('Sacred Kusha Grass & Thread', 'कुश र रक्षा सूत्र', '1 bundle', True, PROD_KALAVA),
-            ('Clay Diyo & Ghee Wick', 'माटोको दियो र बत्ती', '1 set', False, PROD_CLAY_DIYO),
+            ('Copper Kalash & Panchapatra', 'तर्पण तामाको पात्र', '1 set', True, PROD_PANCHAPATRA),
+            ('Sacred Kusha Grass & Thread', 'कुश र रक्षा सूत्र', '1 bundle', True, PROD_KUSHA_DUBO),
+            ('Clay Diyo & Ghee Wick', 'माटोको दियो र बत्ती', '1 set', False, PROD_COTTON_BATTI),
         ],
     },
     {
@@ -544,10 +556,10 @@ LIFE_RITUAL_SEEDS = [
             ('Purnahuti & Bhasma Tika', 'पूर्णाहुति र भस्म टीका', 'Offer final coconut/cloth Purnahuti and apply sacred ash (bibhuti) on forehead.', 'नरिवल सहित पूर्णाहुति गरी अग्नि विभूति निधारमा लगाइन्छ।'),
         ],
         'items': [
-            ('Herbal Havan Samagri & Barley', 'हवन चरु र जौ-तिल', '1 kg', True, PROD_JAMARA_BARLEY),
+            ('Herbal Havan Samagri & Barley', 'हवन चरु र जौ-तिल', '1 kg', True, PROD_HAVAN_PACK),
             ('Chandan & Loban Aromatic Sticks', 'लोबान र चन्दन धूप', '2 packets', True, PROD_INCENSE),
-            ('Clay Diyo Lamps & Cotton Wicks', 'माटोको दियो बत्ती', '1 set', True, PROD_CLAY_DIYO),
-            ('Copper Kalash & Panchapatra', 'हवन कलश सेट', '1 set', True, PROD_KALASH),
+            ('Clay Diyo Lamps & Cotton Wicks', 'माटोको दियो बत्ती', '1 set', True, PROD_COTTON_BATTI),
+            ('Pure Cow Puja Ghee', 'शुद्ध गाईको घ्यू', '1 jar', True, PROD_COW_GHEE),
             ('Whole Akshata Rice Grains', 'अक्षता चामल', '500g', False, PROD_AKSHATA),
         ],
     },
@@ -585,7 +597,7 @@ LIFE_RITUAL_SEEDS = [
         ],
         'items': [
             ('Pure Sindoor & Abir Pack', 'सिन्दूर र अबिर', '1 packet', True, PROD_SINDOOR),
-            ('Dry Fruits & Sagun Nourishing Box', 'सगुन ड्राई फ्रुट्स बक्स', '1 box', True, PROD_MASALA),
+            ('Dry Fruits & Sagun Nourishing Box', 'सगुन ड्राई फ्रुट्स बक्स', '1 box', True, PROD_SAGUN_PACK),
             ('Marigold Flower Garland', 'सयपत्री फूलको माला', '2 garlands', True, PROD_MARIGOLD),
             ('Whole Akshata Rice Grains', 'अक्षता चामल', '500g', True, PROD_AKSHATA),
             ('Brass Oil Lamp (Sukunda Style)', 'पित्तलको दियो', '1 piece', False, PROD_BRASS_DIYO),

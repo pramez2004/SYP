@@ -677,7 +677,7 @@ class MarketplaceSeedTests(APITestCase):
         )
 
         self.assertEqual(counts_first, counts_second)
-        self.assertEqual(counts_second[2], 6)  # 6 categories
+        self.assertEqual(counts_second[2], 10)  # 10 categories
         self.assertEqual(counts_second[3], 3)  # 3 verified shops
-        self.assertEqual(counts_second[4], 10)  # 10 products
-        self.assertGreaterEqual(counts_second[5], 6)  # Dashain PujaItems linked
+        self.assertEqual(counts_second[4], 35)  # 35 products
+        self.assertGreaterEqual(counts_second[5], 6)  # PujaItems linked

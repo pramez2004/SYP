@@ -402,12 +402,18 @@ export interface AdminSummaryResponse {
 
 export type AISource = 'groq' | 'local_fallback';
 
+export interface AIChatHistoryItem {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export interface AIChatPayload {
   message: string;
   city?: string;
   festival_slug?: string;
   budget?: number | string | null;
   language?: 'en' | 'ne';
+  history?: AIChatHistoryItem[];
 }
 
 export interface AIChatResponse {
