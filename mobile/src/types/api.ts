@@ -42,6 +42,10 @@ export interface PujaItem {
   name_ne: string;
   quantity: string;
   is_essential: boolean;
+  product: number | null;
+  product_name: string | null;
+  product_price: string | null;
+  shop_name: string | null;
 }
 
 export interface FestivalDetail extends FestivalSummary {
@@ -59,4 +63,123 @@ export interface FestivalDetail extends FestivalSummary {
 export interface FestivalChecklistResponse {
   essential: PujaItem[];
   optional: PujaItem[];
+}
+
+export interface Category {
+  id: number;
+  slug: string;
+  name_en: string;
+  name_ne: string;
+  icon: string;
+  image: string | null;
+  order: number;
+  product_count: number;
+}
+
+export interface ShopOwnerPublic {
+  id: number;
+  full_name: string;
+  avatar: string | null;
+  city: string;
+}
+
+export interface ShopSummary {
+  id: number;
+  name: string;
+  city: string;
+  logo: string | null;
+  is_verified: boolean;
+  is_active: boolean;
+  rating: string;
+  total_reviews: number;
+  owner_name: string;
+  product_count: number;
+}
+
+export interface ShopDetail {
+  id: number;
+  name: string;
+  description: string;
+  phone: string;
+  city: string;
+  address: string;
+  logo: string | null;
+  banner: string | null;
+  is_verified: boolean;
+  is_active: boolean;
+  rating: string;
+  total_reviews: number;
+  owner: ShopOwnerPublic;
+  products: Product[];
+  created_at: string;
+}
+
+export interface ShopPayload {
+  name: string;
+  description?: string;
+  phone?: string;
+  city: string;
+  address?: string;
+  is_active?: boolean;
+}
+
+export interface Product {
+  id: number;
+  name_en: string;
+  name_ne: string;
+  description_en: string;
+  description_ne: string;
+  price: string;
+  discount_price: string | null;
+  effective_price: string;
+  unit: string;
+  image: string | null;
+  stock: number;
+  is_available: boolean;
+  in_stock: boolean;
+  shop: number;
+  shop_name: string;
+  shop_city: string;
+  category: number | null;
+  category_name: string | null;
+  created_at: string;
+}
+
+export interface ProductPayload {
+  shop?: number;
+  name_en: string;
+  name_ne?: string;
+  description_en?: string;
+  description_ne?: string;
+  price: string;
+  discount_price?: string | null;
+  unit?: string;
+  stock: number;
+  is_available?: boolean;
+  category?: number | null;
+}
+
+export interface ShopQueryParams {
+  city?: string;
+  search?: string;
+  ordering?: string;
+}
+
+export interface ProductQueryParams {
+  city?: string;
+  category?: number | string;
+  shop?: number;
+  in_stock?: boolean;
+  search?: string;
+  ordering?: string;
+}
+
+export interface MyProductsQueryParams {
+  city?: string;
+  category?: number | string;
+  shop?: number;
+  is_available?: boolean;
+  in_stock?: boolean;
+  search?: string;
+  ordering?: string;
 }

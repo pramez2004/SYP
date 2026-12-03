@@ -1,0 +1,573 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  FlatList,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput as RNTextInput,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  ProductCard,
+  ShopCard,
+} from '../components/marketplace/MarketplaceCards';
+import {
+  AppIcon,
+  EmptyState,
+  ErrorState,
+  ScreenHeader,
+  SkeletonCard,
+} from '../components/ui';
+import { APP_CONFIG } from '../constants/config';
+import {
+  BORDER_RADIUS,
+  BORDER_WIDTH,
+  COLORS,
+  COMPONENT_SIZES,
+  FONT_WEIGHTS,
+  ICON_SIZES,
+  OPACITY,
+  SPACING,
+  TOUCH_TARGET,
+  TYPOGRAPHY,
+} from '../constants/theme';
+import { useLanguage } from '../context/LanguageContext';
+import {
+  getCategories,
+  getProducts,
+  getShops,
+} from '../services/marketplaceService';
+import { Category, Product, ShopSummary } from '../types/api';
+import { extractReadableError } from '../utils/errorMessages';
+import { getLocalizedCategoryName } from '../utils/marketplaceUtils';
+
+type ViewMode = 'products' | 'shops';
+
+export default function MarketplaceScreen({ navigation }: any) {
+  const insets = useSafeAreaInsets();
+  const { t, language } = useLanguage();
+
+  const [mode, setMode] = useState<ViewMode>('products');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCity, setSelectedCity] = useState<string | null>(null);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null);
+
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [shops, setShops] = useState<ShopSummary[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+
+  const loadCategories = useCallback(async () => {
+    try {
+      const catList = await getCategories();
+      setCategories(catList);
+    } catch {
+      // Categories will still retry on explicit refresh if initial load failed
+    }
+  }, []);
+
+  const loadListings = useCallback(async () => {
+    setErrorMessage('');
+    const trimmedSearch = searchQuery.trim() || undefined;
+    const cityParam = selectedCity || undefined;
+
+    try {
+      if (mode === 'products') {
+        const list = await getProducts({
+          city: cityParam,
+          category: selectedCategoryId ?? undefined,
+          search: trimmedSearch,
+        });
+        setProducts(list);
+      } else {
+        const list = await getShops({
+          city: cityParam,
+          search: trimmedSearch,
+        });
+        setShops(list);
+      }
+    } catch (error) {
+      setErrorMessage(
+        extractReadableError(error, t.common.loadFailed, t.common.networkError),
+      );
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [
+    mode,
+    searchQuery,
+    selectedCategoryId,
+    selectedCity,
+    t.common.loadFailed,
+    t.common.networkError,
+  ]);
+
+  useEffect(() => {
+    loadCategories();
+  }, [loadCategories]);
+
+  useEffect(() => {
+    loadListings();
+  }, [loadListings]);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    loadCategories();
+    loadListings();
+  };
+
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() || selectedCity || (mode === 'products' && selectedCategoryId !== null),
+  );
+
+  const clearAllFilters = () => {
+    setSearchQuery('');
+    setSelectedCity(null);
+    setSelectedCategoryId(null);
+  };
+
+  const formatShopProductCount = (count: number): string => {
+    if (count === 1) {
+      return t.marketplace.productCountOne;
+    }
+    return t.marketplace.productCountMany.replace('{count}', String(count));
+  };
+
+  const listHeader = (
+    <View style={styles.controlsWrap}>
+      {/* Instant Products / Shops Toggle */}
+      <View
+        style={styles.modeToggleWrap}
+        accessibilityRole="tablist"
+      >
+        <Pressable
+          onPress={() => setMode('products')}
+          accessibilityRole="tab"
+          accessibilityLabel={t.marketplace.products}
+          accessibilityState={{ selected: mode === 'products' }}
+          style={({ pressed }) => [
+            styles.modeTab,
+            mode === 'products' && styles.modeTabActive,
+            pressed && styles.pressedFade,
+          ]}
+        >
+          <AppIcon
+            name="package"
+            size={ICON_SIZES.sm}
+            color={mode === 'products' ? COLORS.primaryDark : COLORS.textSecondary}
+          />
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.modeTabText,
+              mode === 'products' && styles.modeTabTextActive,
+            ]}
+          >
+            {t.marketplace.products}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => setMode('shops')}
+          accessibilityRole="tab"
+          accessibilityLabel={t.marketplace.shops}
+          accessibilityState={{ selected: mode === 'shops' }}
+          style={({ pressed }) => [
+            styles.modeTab,
+            mode === 'shops' && styles.modeTabActive,
+            pressed && styles.pressedFade,
+          ]}
+        >
+          <AppIcon
+            name="storefront"
+            size={ICON_SIZES.sm}
+            color={mode === 'shops' ? COLORS.primaryDark : COLORS.textSecondary}
+          />
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.modeTabText,
+              mode === 'shops' && styles.modeTabTextActive,
+            ]}
+          >
+            {t.marketplace.shops}
+          </Text>
+        </Pressable>
+      </View>
+
+      {/* Search Bar */}
+      <View style={styles.searchBar}>
+        <AppIcon name="search" size={ICON_SIZES.sm} color={COLORS.textSecondary} />
+        <RNTextInput
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder={t.marketplace.searchPlaceholder}
+          placeholderTextColor={COLORS.textMuted}
+          returnKeyType="search"
+          accessibilityLabel={t.marketplace.searchPlaceholder}
+          style={styles.searchInput}
+        />
+        {searchQuery ? (
+          <Pressable
+            onPress={() => setSearchQuery('')}
+            accessibilityRole="button"
+            accessibilityLabel={t.marketplace.clearSearch}
+            style={({ pressed }) => [
+              styles.clearBtn,
+              pressed && styles.pressedFade,
+            ]}
+          >
+            <AppIcon name="close" size={ICON_SIZES.sm} color={COLORS.textSecondary} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      {/* City Chips */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chipsRow}
+      >
+        <Pressable
+          onPress={() => setSelectedCity(null)}
+          accessibilityRole="button"
+          accessibilityState={{ selected: selectedCity === null }}
+          style={({ pressed }) => [
+            styles.filterChip,
+            selectedCity === null && styles.filterChipActive,
+            pressed && styles.pressedFade,
+          ]}
+        >
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.filterChipText,
+              selectedCity === null && styles.filterChipTextActive,
+            ]}
+          >
+            {t.marketplace.allCities}
+          </Text>
+        </Pressable>
+
+        {APP_CONFIG.SUPPORTED_CITIES.map((city) => {
+          const isSelected = selectedCity === city;
+          return (
+            <Pressable
+              key={city}
+              onPress={() => setSelectedCity(isSelected ? null : city)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isSelected }}
+              style={({ pressed }) => [
+                styles.filterChip,
+                isSelected && styles.filterChipActive,
+                pressed && styles.pressedFade,
+              ]}
+            >
+              <AppIcon
+                name="pin"
+                size={ICON_SIZES.xs}
+                color={isSelected ? COLORS.primaryDark : COLORS.textSecondary}
+              />
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.filterChipText,
+                  isSelected && styles.filterChipTextActive,
+                ]}
+              >
+                {city}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {/* Category Chips (Products Mode) */}
+      {mode === 'products' && categories.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipsRow}
+        >
+          <Pressable
+            onPress={() => setSelectedCategoryId(null)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: selectedCategoryId === null }}
+            style={({ pressed }) => [
+              styles.filterChip,
+              selectedCategoryId === null && styles.filterChipActive,
+              pressed && styles.pressedFade,
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.filterChipText,
+                selectedCategoryId === null && styles.filterChipTextActive,
+              ]}
+            >
+              {t.marketplace.allCategories}
+            </Text>
+          </Pressable>
+
+          {categories.map((cat) => {
+            const isSelected = selectedCategoryId === cat.id;
+            return (
+              <Pressable
+                key={cat.id}
+                onPress={() => setSelectedCategoryId(isSelected ? null : cat.id)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+                style={({ pressed }) => [
+                  styles.filterChip,
+                  isSelected && styles.filterChipActive,
+                  pressed && styles.pressedFade,
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.filterChipText,
+                    isSelected && styles.filterChipTextActive,
+                  ]}
+                >
+                  {getLocalizedCategoryName(cat, language)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      ) : null}
+    </View>
+  );
+
+  if (loading) {
+    return (
+      <View style={styles.container}>
+        <ScreenHeader title={t.marketplace.title} subtitle={t.marketplace.subtitle} />
+        <View style={styles.skeletonList}>
+          <SkeletonCard />
+          <SkeletonCard />
+          <SkeletonCard />
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <ScreenHeader title={t.marketplace.title} subtitle={t.marketplace.subtitle} />
+
+      {mode === 'products' ? (
+        <FlatList
+          data={errorMessage ? [] : products}
+          keyExtractor={(item) => `product-${item.id}`}
+          ListHeaderComponent={listHeader}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.xl },
+          ]}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              colors={[COLORS.primary]}
+              tintColor={COLORS.primary}
+            />
+          }
+          renderItem={({ item }) => (
+            <ProductCard
+              product={item}
+              language={language}
+              currencyPrefix={t.marketplace.currencyPrefix}
+              inStockLabel={t.marketplace.inStock}
+              outOfStockLabel={t.marketplace.outOfStock}
+              unavailableLabel={t.marketplace.unavailable}
+              onPress={() => navigation.navigate('ProductDetail', { productId: item.id })}
+            />
+          )}
+          ListEmptyComponent={
+            errorMessage ? (
+              <ErrorState
+                message={errorMessage}
+                retryLabel={t.common.retry}
+                onRetry={loadListings}
+                retrying={refreshing}
+              />
+            ) : (
+              <EmptyState
+                iconName="package"
+                message={t.marketplace.noProductsFound}
+                actionLabel={hasActiveFilters ? t.marketplace.clearFilters : undefined}
+                onAction={hasActiveFilters ? clearAllFilters : undefined}
+              />
+            )
+          }
+        />
+      ) : (
+        <FlatList
+          data={errorMessage ? [] : shops}
+          keyExtractor={(item) => `shop-${item.id}`}
+          ListHeaderComponent={listHeader}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.xl },
+          ]}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              colors={[COLORS.primary]}
+              tintColor={COLORS.primary}
+            />
+          }
+          renderItem={({ item }) => (
+            <ShopCard
+              shop={item}
+              verifiedLabel={t.marketplace.verifiedShop}
+              productCountLabel={formatShopProductCount(item.product_count)}
+              onPress={() => navigation.navigate('ShopDetail', { shopId: item.id })}
+            />
+          )}
+          ListEmptyComponent={
+            errorMessage ? (
+              <ErrorState
+                message={errorMessage}
+                retryLabel={t.common.retry}
+                onRetry={loadListings}
+                retrying={refreshing}
+              />
+            ) : (
+              <EmptyState
+                iconName="storefront"
+                message={t.marketplace.noShopsFound}
+                actionLabel={hasActiveFilters ? t.marketplace.clearFilters : undefined}
+                onAction={hasActiveFilters ? clearAllFilters : undefined}
+              />
+            )
+          }
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  skeletonList: {
+    paddingHorizontal: SPACING.md,
+    gap: SPACING.sm,
+  },
+  listContent: {
+    paddingHorizontal: SPACING.md,
+    flexGrow: 1,
+  },
+  controlsWrap: {
+    marginBottom: SPACING.sm,
+    gap: SPACING.sm,
+  },
+  modeToggleWrap: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    borderRadius: BORDER_RADIUS.md,
+    padding: SPACING.xs,
+    gap: SPACING.xs,
+  },
+  modeTab: {
+    flex: 1,
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+    borderRadius: BORDER_RADIUS.sm,
+    paddingHorizontal: SPACING.sm,
+  },
+  modeTabActive: {
+    backgroundColor: COLORS.surface,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.primary,
+  },
+  modeTabText: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.textSecondary,
+    fontWeight: FONT_WEIGHTS.medium,
+  },
+  modeTabTextActive: {
+    color: COLORS.primaryDark,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  searchBar: {
+    minHeight: COMPONENT_SIZES.inputMinHeight,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.surface,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    borderRadius: BORDER_RADIUS.md,
+    paddingLeft: SPACING.md,
+    paddingRight: SPACING.xs,
+    gap: SPACING.sm,
+  },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: TOUCH_TARGET.min,
+    ...TYPOGRAPHY.bodyLarge,
+    color: COLORS.textPrimary,
+  },
+  clearBtn: {
+    width: TOUCH_TARGET.min,
+    height: TOUCH_TARGET.min,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingVertical: SPACING.xxs,
+  },
+  filterChip: {
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.xs,
+    backgroundColor: COLORS.surface,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    borderRadius: BORDER_RADIUS.full,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.xs,
+  },
+  filterChipActive: {
+    backgroundColor: COLORS.primaryLight,
+    borderColor: COLORS.primary,
+    borderWidth: BORDER_WIDTH.medium,
+  },
+  filterChipText: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.textSecondary,
+    fontWeight: FONT_WEIGHTS.medium,
+  },
+  filterChipTextActive: {
+    color: COLORS.primaryDark,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  pressedFade: {
+    opacity: OPACITY.pressed,
+  },
+});

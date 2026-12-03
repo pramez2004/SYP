@@ -17,14 +17,19 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 
-// Screens (Sprints 1 & 2)
+// Screens (Sprints 1, 2 & 3)
 import CalendarScreen from '../screens/CalendarScreen';
 import FestivalDetailScreen from '../screens/FestivalDetailScreen';
 import ForgotPasswordScreen from '../screens/ForgotPasswordScreen';
 import HomeScreen from '../screens/HomeScreen';
 import LoginScreen from '../screens/LoginScreen';
+import MarketplaceScreen from '../screens/MarketplaceScreen';
+import MyProductsScreen from '../screens/MyProductsScreen';
+import MyShopScreen from '../screens/MyShopScreen';
+import ProductDetailScreen from '../screens/ProductDetailScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import RegisterScreen from '../screens/RegisterScreen';
+import ShopDetailScreen from '../screens/ShopDetailScreen';
 
 export type AuthStackParamList = {
   Login: undefined;
@@ -35,12 +40,17 @@ export type AuthStackParamList = {
 export type MainTabParamList = {
   HomeTab: undefined;
   CalendarTab: undefined;
+  MarketplaceTab: undefined;
   ProfileTab: undefined;
 };
 
 export type AppStackParamList = {
   MainTabs: undefined;
   FestivalDetail: { slug: string };
+  ShopDetail: { shopId: number };
+  ProductDetail: { productId: number };
+  MyShop: undefined;
+  MyProducts: undefined;
 };
 
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
@@ -116,6 +126,23 @@ function MainTabNavigator() {
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
               name="calendar"
+              size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
+              color={color}
+            />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="MarketplaceTab"
+        component={MarketplaceScreen}
+        options={{
+          tabBarAccessibilityLabel: t.tabs.marketplace,
+          tabBarLabel: ({ color }) => (
+            <TabBarLabel label={t.tabs.marketplace} color={color} />
+          ),
+          tabBarIcon: ({ focused, color }) => (
+            <AppIcon
+              name="storefront"
               size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
               color={color}
             />
@@ -203,6 +230,26 @@ export default function AppNavigator() {
         name="FestivalDetail"
         component={FestivalDetailScreen}
         options={{ title: t.festivals.title }}
+      />
+      <AppStack.Screen
+        name="ShopDetail"
+        component={ShopDetailScreen}
+        options={{ title: t.marketplace.shopDetailTitle }}
+      />
+      <AppStack.Screen
+        name="ProductDetail"
+        component={ProductDetailScreen}
+        options={{ title: t.marketplace.productDetailTitle }}
+      />
+      <AppStack.Screen
+        name="MyShop"
+        component={MyShopScreen}
+        options={{ title: t.seller.myShop }}
+      />
+      <AppStack.Screen
+        name="MyProducts"
+        component={MyProductsScreen}
+        options={{ title: t.seller.myProducts }}
       />
     </AppStack.Navigator>
   );

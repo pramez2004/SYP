@@ -29,6 +29,16 @@ export const API_ENDPOINTS = {
   festivalDetail: (slug: string) => `/api/festivals/${slug}/`,
   festivalRituals: (slug: string) => `/api/festivals/${slug}/rituals/`,
   festivalChecklist: (slug: string) => `/api/festivals/${slug}/checklist/`,
+
+  // Marketplace (Sprint 3)
+  MARKETPLACE_CATEGORIES: '/api/marketplace/categories/',
+  MARKETPLACE_SHOPS: '/api/marketplace/shops/',
+  marketplaceShopDetail: (id: number) => `/api/marketplace/shops/${id}/`,
+  MARKETPLACE_MY_SHOP: '/api/marketplace/shops/my-shop/',
+  MARKETPLACE_MY_SHOPS: '/api/marketplace/shops/my-shops/',
+  MARKETPLACE_PRODUCTS: '/api/marketplace/products/',
+  marketplaceProductDetail: (id: number) => `/api/marketplace/products/${id}/`,
+  MARKETPLACE_MY_PRODUCTS: '/api/marketplace/products/my-products/',
 };
 
 export const APP_CONFIG = {

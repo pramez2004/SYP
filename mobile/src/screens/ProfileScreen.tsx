@@ -53,7 +53,7 @@ function getInitials(
   return (Array.from(source)[0] || 'U').toUpperCase();
 }
 
-export default function ProfileScreen() {
+export default function ProfileScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { t, language, setLanguage } = useLanguage();
   const { user, logout, changePassword } = useAuth();
@@ -278,6 +278,61 @@ export default function ProfileScreen() {
             </Pressable>
           </View>
         </Card>
+
+        {/* Seller Portal Card (Sellers Only) */}
+        {isSeller ? (
+          <Card variant="default" padding="lg" style={styles.sectionCard}>
+            <SectionHeader
+              title={t.seller.portalTitle}
+              icon={
+                <AppIcon
+                  name="storefront"
+                  size={ICON_SIZES.md}
+                  color={COLORS.secondary}
+                />
+              }
+            />
+
+            <Pressable
+              onPress={() => navigation.navigate('MyShop')}
+              accessibilityRole="button"
+              accessibilityLabel={t.seller.myShop}
+              style={({ pressed }) => [
+                styles.sellerActionRow,
+                styles.sellerActionDivider,
+                pressed && styles.controlPressed,
+              ]}
+            >
+              <View style={styles.sellerActionIcon}>
+                <AppIcon name="storefront" size={ICON_SIZES.sm} color={COLORS.primaryDark} />
+              </View>
+              <View style={styles.sellerActionTextWrap}>
+                <Text style={styles.sellerActionTitle}>{t.seller.myShop}</Text>
+                <Text style={styles.sellerActionSubtitle}>{t.seller.myShopSubtitle}</Text>
+              </View>
+              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
+            </Pressable>
+
+            <Pressable
+              onPress={() => navigation.navigate('MyProducts')}
+              accessibilityRole="button"
+              accessibilityLabel={t.seller.myProducts}
+              style={({ pressed }) => [
+                styles.sellerActionRow,
+                pressed && styles.controlPressed,
+              ]}
+            >
+              <View style={styles.sellerActionIcon}>
+                <AppIcon name="package" size={ICON_SIZES.sm} color={COLORS.primaryDark} />
+              </View>
+              <View style={styles.sellerActionTextWrap}>
+                <Text style={styles.sellerActionTitle}>{t.seller.myProducts}</Text>
+                <Text style={styles.sellerActionSubtitle}>{t.seller.myProductsSubtitle}</Text>
+              </View>
+              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
+            </Pressable>
+          </Card>
+        ) : null}
 
         {/* Password Management Card */}
         <Card variant="default" padding="lg" style={styles.sectionCard}>
@@ -557,5 +612,38 @@ const styles = StyleSheet.create({
   logoutWrap: {
     marginHorizontal: SPACING.lg,
     marginTop: SPACING.xs,
+  },
+  sellerActionRow: {
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    paddingVertical: SPACING.sm,
+  },
+  sellerActionDivider: {
+    borderBottomWidth: BORDER_WIDTH.hairline,
+    borderBottomColor: COLORS.divider,
+  },
+  sellerActionIcon: {
+    width: COMPONENT_SIZES.dayBadgeSize,
+    height: COMPONENT_SIZES.dayBadgeSize,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  sellerActionTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  sellerActionTitle: {
+    ...TYPOGRAPHY.subtitle,
+    color: COLORS.textPrimary,
+  },
+  sellerActionSubtitle: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.textSecondary,
+    marginTop: SPACING.xxs,
   },
 });

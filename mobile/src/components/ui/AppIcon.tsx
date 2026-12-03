@@ -26,7 +26,17 @@ export type AppIconName =
   | 'star'
   | 'logout'
   | 'eye'
-  | 'eye-off';
+  | 'eye-off'
+  | 'search'
+  | 'close'
+  | 'package'
+  | 'tag'
+  | 'plus'
+  | 'edit'
+  | 'trash'
+  | 'verified'
+  | 'phone'
+  | 'clock';
 
 export interface AppIconProps {
   name: AppIconName;
@@ -61,6 +71,16 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
   logout: 'logout',
   eye: 'eye-outline',
   'eye-off': 'eye-off-outline',
+  search: 'magnify',
+  close: 'close',
+  package: 'package-variant-closed',
+  tag: 'tag-outline',
+  plus: 'plus',
+  edit: 'pencil-outline',
+  trash: 'trash-can-outline',
+  verified: 'check-decagram-outline',
+  phone: 'phone-outline',
+  clock: 'clock-outline',
 };
 
 /**

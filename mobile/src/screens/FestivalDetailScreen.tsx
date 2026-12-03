@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useState } from 'react';
 import {
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -22,11 +23,14 @@ import {
 } from '../components/ui';
 import {
   BORDER_RADIUS,
+  BORDER_WIDTH,
   COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
+  OPACITY,
   SPACING,
+  TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
@@ -43,6 +47,7 @@ import {
 } from '../types/api';
 import { formatDaysUntilLabel } from '../utils/dateUtils';
 import { extractReadableError } from '../utils/errorMessages';
+import { formatCurrencyNPR } from '../utils/marketplaceUtils';
 
 const CHECKLIST_STORAGE_PREFIX = 'festival_checklist_ticks_';
 const FULL_PERCENT = 100;
@@ -50,45 +55,79 @@ const FULL_PERCENT = 100;
 interface MemoChecklistItemProps {
   item: PujaItem;
   language: string;
+  currencyPrefix: string;
   checked: boolean;
   isEssential: boolean;
   badgeLabel: string;
   quantityLabel: string;
   isLast: boolean;
   onToggleId: (id: number) => void;
+  onPressProduct: (productId: number) => void;
 }
 
 const FestivalChecklistItem = memo(function FestivalChecklistItem({
   item,
   language,
+  currencyPrefix,
   checked,
   isEssential,
   badgeLabel,
   quantityLabel,
   isLast,
   onToggleId,
+  onPressProduct,
 }: MemoChecklistItemProps) {
   const handleToggle = useCallback(() => {
     onToggleId(item.id);
   }, [item.id, onToggleId]);
 
+  const hasLinkedProduct =
+    item.product !== null &&
+    Boolean(item.product_name) &&
+    Boolean(item.product_price);
+
   const itemName = language === 'ne' ? item.name_ne : item.name_en;
 
   return (
-    <ChecklistRow
-      label={itemName}
-      checked={checked}
-      onToggle={handleToggle}
-      badgeLabel={badgeLabel}
-      isEssential={isEssential}
-      quantity={item.quantity}
-      quantityLabel={quantityLabel}
-      isLast={isLast}
-    />
+    <View style={!isLast && hasLinkedProduct ? styles.linkedGroupDivider : undefined}>
+      <ChecklistRow
+        label={itemName}
+        checked={checked}
+        onToggle={handleToggle}
+        badgeLabel={badgeLabel}
+        isEssential={isEssential}
+        quantity={item.quantity}
+        quantityLabel={quantityLabel}
+        isLast={isLast || hasLinkedProduct}
+      />
+      {hasLinkedProduct ? (
+        <Pressable
+          onPress={() => onPressProduct(item.product!)}
+          accessibilityRole="button"
+          accessibilityLabel={`${item.product_name}, ${formatCurrencyNPR(item.product_price, currencyPrefix)}, ${item.shop_name || ''}`}
+          style={({ pressed }) => [
+            styles.linkedProductChip,
+            pressed && styles.linkedProductChipPressed,
+          ]}
+        >
+          <AppIcon name="storefront" size={ICON_SIZES.xs} color={COLORS.primaryDark} />
+          <View style={styles.linkedProductTextWrap}>
+            <Text numberOfLines={2} style={styles.linkedProductName}>
+              {item.product_name}
+            </Text>
+            <Text numberOfLines={1} style={styles.linkedProductMeta}>
+              {formatCurrencyNPR(item.product_price, currencyPrefix)}
+              {item.shop_name ? ` · ${item.shop_name}` : ''}
+            </Text>
+          </View>
+          <AppIcon name="chevron-right" size={ICON_SIZES.sm} color={COLORS.primaryDark} />
+        </Pressable>
+      ) : null}
+    </View>
   );
 });
 
-export default function FestivalDetailScreen({ route }: any) {
+export default function FestivalDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const { slug } = route.params;
   const { t, language } = useLanguage();
@@ -217,6 +256,13 @@ export default function FestivalDetailScreen({ route }: any) {
       : 0;
   const allDone = allItems.length > 0 && completedCount === allItems.length;
 
+  const handleOpenLinkedProduct = useCallback(
+    (productId: number) => {
+      navigation.navigate('ProductDetail', { productId });
+    },
+    [navigation],
+  );
+
   const renderChecklistItem = (
     item: PujaItem,
     isEssential: boolean,
@@ -226,12 +272,14 @@ export default function FestivalDetailScreen({ route }: any) {
       key={item.id}
       item={item}
       language={language}
+      currencyPrefix={t.marketplace.currencyPrefix}
       checked={!!checkedIds[item.id]}
       isEssential={isEssential}
       badgeLabel={isEssential ? t.festivals.essential : t.festivals.optional}
       quantityLabel={t.festivals.quantity}
       isLast={isLast}
       onToggleId={toggleChecklistItem}
+      onPressProduct={handleOpenLinkedProduct}
     />
   );
 
@@ -568,5 +616,40 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.subtitle,
     color: COLORS.textPrimary,
     marginBottom: SPACING.xs,
+  },
+  linkedGroupDivider: {
+    borderBottomWidth: BORDER_WIDTH.hairline,
+    borderBottomColor: COLORS.divider,
+    paddingBottom: SPACING.sm,
+  },
+  linkedProductChip: {
+    minHeight: TOUCH_TARGET.min,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    marginLeft: COMPONENT_SIZES.checkboxSize + SPACING.md,
+    marginBottom: SPACING.xs,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xs,
+    borderRadius: BORDER_RADIUS.sm,
+    backgroundColor: COLORS.primaryLight,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+  },
+  linkedProductChipPressed: {
+    opacity: OPACITY.pressed,
+  },
+  linkedProductTextWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  linkedProductName: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.primaryDark,
+  },
+  linkedProductMeta: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.textSecondary,
   },
 });
