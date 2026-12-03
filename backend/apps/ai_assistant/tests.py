@@ -1,0 +1,692 @@
+import base64
+import json
+from datetime import timedelta
+from decimal import Decimal
+import io
+from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError, URLError
+
+from django.contrib.auth import get_user_model
+from django.test import override_settings
+from django.urls import reverse
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from apps.festivals.models import Festival, PujaItem, RitualStep
+from apps.marketplace.models import Category, Product, Shop
+
+User = get_user_model()
+
+
+def _mock_groq_urlopen_response(content_obj):
+    """Build a context-manager mock for urllib.request.urlopen returning Groq JSON."""
+    payload = {
+        'choices': [
+            {
+                'message': {
+                    'content': json.dumps(content_obj, ensure_ascii=False),
+                }
+            }
+        ]
+    }
+    mock_resp = MagicMock()
+    mock_resp.__enter__.return_value = mock_resp
+    mock_resp.__exit__.return_value = False
+    mock_resp.read.return_value = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+    return mock_resp
+
+
+class AIAssistantTests(APITestCase):
+    def setUp(self):
+        self.customer = User.objects.create_user(
+            username='cust1',
+            email='cust1@example.com',
+            password='Password123!',
+            role=User.Role.CUSTOMER,
+            city='Damak',
+        )
+        self.seller = User.objects.create_user(
+            username='seller1',
+            email='seller1@example.com',
+            password='Password123!',
+            role=User.Role.SELLER,
+            city='Damak',
+        )
+        self.other_seller = User.objects.create_user(
+            username='seller2',
+            email='seller2@example.com',
+            password='Password123!',
+            role=User.Role.SELLER,
+            city='Itahari',
+        )
+
+        self.cat_lamps = Category.objects.create(
+            name_en='Oil Lamps & Diyas',
+            name_ne='दियो र बत्ती',
+            slug='oil-lamps',
+            order=1,
+        )
+        self.cat_incense = Category.objects.create(
+            name_en='Incense & Dhoop',
+            name_ne='धूप र अगरबत्ती',
+            slug='incense',
+            order=2,
+        )
+        self.cat_tika = Category.objects.create(
+            name_en='Tika & Sindoor',
+            name_ne='टीका र सिन्दूर',
+            slug='tika-sindoor',
+            order=3,
+        )
+
+        self.damak_shop = Shop.objects.create(
+            owner=self.seller,
+            name='Damak Puja Bhandar',
+            city='Damak',
+            is_verified=True,
+            is_active=True,
+        )
+        self.itahari_shop = Shop.objects.create(
+            owner=self.other_seller,
+            name='Itahari Samagri Store',
+            city='Itahari',
+            is_verified=True,
+            is_active=True,
+        )
+        self.unverified_shop = Shop.objects.create(
+            owner=self.other_seller,
+            name='Unverified Stall',
+            city='Damak',
+            is_verified=False,
+            is_active=True,
+        )
+
+        # Verified in-stock Damak products
+        self.diyo_product = Product.objects.create(
+            shop=self.damak_shop,
+            category=self.cat_lamps,
+            name_en='Clay Diyo Set (12 pcs)',
+            name_ne='माटोको दियो सेट',
+            description_en='Handmade clay oil lamps for Laxmi Puja and Tihar',
+            price=Decimal('120.00'),
+            unit='per set',
+            stock=25,
+            is_available=True,
+        )
+        self.dhoop_product = Product.objects.create(
+            shop=self.damak_shop,
+            category=self.cat_incense,
+            name_en='Pure Sandalwood Incense',
+            name_ne='चन्दन धूप',
+            description_en='Natural dhoop sticks for daily puja',
+            price=Decimal('180.00'),
+            unit='per pack',
+            stock=3,  # Low stock for demand alerts
+            is_available=True,
+        )
+        self.sindoor_product = Product.objects.create(
+            shop=self.damak_shop,
+            category=self.cat_tika,
+            name_en='Abir & Tika Powder Pack',
+            name_ne='अबीर र टीका प्याक',
+            description_en='Sacred red tika and sindoor powder',
+            price=Decimal('90.00'),
+            unit='per pack',
+            stock=30,
+            is_available=True,
+        )
+        self.kalash_product = Product.objects.create(
+            shop=self.damak_shop,
+            category=self.cat_lamps,
+            name_en='Copper Kalash Vessel',
+            name_ne='तामाको कलश',
+            description_en='Traditional copper kalash for festivals',
+            price=Decimal('950.00'),
+            unit='per piece',
+            stock=12,
+            is_available=True,
+        )
+        # Itahari verified product (for city filter & cross-shop fallback checks)
+        self.itahari_diyo = Product.objects.create(
+            shop=self.itahari_shop,
+            category=self.cat_lamps,
+            name_en='Brass Diyo Stand',
+            name_ne='पित्तलको दियो',
+            description_en='Brass diya lamp',
+            price=Decimal('450.00'),
+            unit='per piece',
+            stock=10,
+            is_available=True,
+        )
+        # Excluded products (out-of-stock, unavailable, unverified shop)
+        self.zero_stock_product = Product.objects.create(
+            shop=self.damak_shop,
+            category=self.cat_incense,
+            name_en='Out of Stock Diyo',
+            name_ne='सकिएको दियो',
+            price=Decimal('50.00'),
+            stock=0,
+            is_available=True,
+        )
+        self.unavailable_product = Product.objects.create(
+            shop=self.damak_shop,
+            category=self.cat_incense,
+            name_en='Hidden Diyo',
+            name_ne='लुकेको दियो',
+            price=Decimal('60.00'),
+            stock=10,
+            is_available=False,
+        )
+        self.unverified_product = Product.objects.create(
+            shop=self.unverified_shop,
+            category=self.cat_lamps,
+            name_en='Unverified Diyo',
+            name_ne='अप्रमाणित दियो',
+            price=Decimal('40.00'),
+            stock=20,
+            is_available=True,
+        )
+
+        today = timezone.localdate()
+        self.upcoming_festival = Festival.objects.create(
+            name_en='Laxmi Puja',
+            name_ne='लक्ष्मी पूजा',
+            slug='laxmi-puja',
+            tradition='hinduism',
+            description_en='Festival of lights and prosperity',
+            description_ne='दिपावली र समृद्धिको पर्व',
+            date_start=today + timedelta(days=10),
+            bs_year=2083,
+            bs_month=7,
+            bs_day=20,
+        )
+        RitualStep.objects.create(
+            festival=self.upcoming_festival,
+            order=1,
+            title_en='Light Clay Diyos at Dusk',
+            title_ne='साँझमा दियो बाल्ने',
+        )
+        PujaItem.objects.create(
+            festival=self.upcoming_festival,
+            name_en='Clay Diyo Lamps',
+            name_ne='माटोको दियो',
+            quantity='12 pieces',
+            is_essential=True,
+            product=self.diyo_product,
+        )
+        PujaItem.objects.create(
+            festival=self.upcoming_festival,
+            name_en='Sandalwood Incense',
+            name_ne='चन्दन धूप',
+            quantity='1 pack',
+            is_essential=True,
+            product=self.dhoop_product,
+        )
+        PujaItem.objects.create(
+            festival=self.upcoming_festival,
+            name_en='Abir Tika',
+            name_ne='अबीर टीका',
+            quantity='1 pack',
+            is_essential=False,
+            product=self.sindoor_product,
+        )
+
+        # Far-future festival (> 45 days away) and past festival — should not trigger alerts
+        self.far_festival = Festival.objects.create(
+            name_en='Far Future Parva',
+            name_ne='टाढाको पर्व',
+            slug='far-future-parva',
+            tradition='hinduism',
+            date_start=today + timedelta(days=90),
+            bs_year=2083,
+            bs_month=11,
+            bs_day=5,
+        )
+        PujaItem.objects.create(
+            festival=self.far_festival,
+            name_en='Special Conch Shell',
+            name_ne='शङ्ख',
+            quantity='1 piece',
+            is_essential=True,
+        )
+        self.past_festival = Festival.objects.create(
+            name_en='Past Parva',
+            name_ne='बितेको पर्व',
+            slug='past-parva',
+            tradition='hinduism',
+            date_start=today - timedelta(days=5),
+            bs_year=2083,
+            bs_month=6,
+            bs_day=10,
+        )
+        # Past Dashain + unrelated Festival of Ridván to ensure exact matching beats stopwords
+        self.dashain_festival = Festival.objects.create(
+            name_en='Dashain',
+            name_ne='दशैँ',
+            slug='dashain',
+            tradition='hinduism',
+            date_start=today - timedelta(days=30),
+            bs_year=2083,
+            bs_month=6,
+            bs_day=25,
+        )
+        RitualStep.objects.create(
+            festival=self.dashain_festival,
+            order=1,
+            title_en='Sow Jamara on Ghatasthapana',
+            title_ne='घटस्थापनामा जमरा राख्ने',
+        )
+        PujaItem.objects.create(
+            festival=self.dashain_festival,
+            name_en='Abir Tika for Dashain',
+            name_ne='दशैँ टीका',
+            quantity='1 pack',
+            is_essential=True,
+            product=self.sindoor_product,
+        )
+        self.ridvan_festival = Festival.objects.create(
+            name_en='Festival of Ridván',
+            name_ne='रिदवान पर्व',
+            slug='festival-of-ridvan',
+            tradition='bahai',
+            date_start=today + timedelta(days=35),
+            bs_year=2083,
+            bs_month=8,
+            bs_day=15,
+        )
+
+    # ------------------------------------------------------------------
+    # 1. POST /api/ai/chat/
+    # ------------------------------------------------------------------
+    def test_chat_requires_authentication(self):
+        url = reverse('ai_assistant:ai-chat')
+        res = self.client.post(url, {'message': 'What do I need for Laxmi Puja?'})
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_chat_rejects_blank_message(self):
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+        res = self.client.post(url, {'message': '   '})
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    @override_settings(GROQ_API_KEY='test-groq-key', GROQ_TEXT_MODEL='openai/gpt-oss-120b')
+    @patch('apps.ai_assistant.groq_client.urllib.request.urlopen')
+    def test_chat_groq_filters_hallucinated_product_ids_and_respects_budget(self, mock_urlopen):
+        mock_urlopen.return_value = _mock_groq_urlopen_response(
+            {
+                'reply': 'For Laxmi Puja in Damak under Rs. 200, try Clay Diyo Set and Abir Tika.',
+                'product_ids': [
+                    self.diyo_product.id,
+                    999999,  # hallucinated ID must be stripped
+                    self.unverified_product.id,  # unverified must be stripped
+                    self.kalash_product.id,  # over budget (950 > 200) must be stripped
+                    self.sindoor_product.id,
+                ],
+            }
+        )
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+        res = self.client.post(
+            url,
+            {
+                'message': 'What do I need for Laxmi Puja?',
+                'city': 'Damak',
+                'festival_slug': 'laxmi-puja',
+                'budget': '200.00',
+                'language': 'en',
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['source'], 'groq')
+        self.assertIn('Laxmi Puja', res.data['reply'])
+        returned_ids = [p['id'] for p in res.data['suggested_products']]
+        self.assertEqual(returned_ids, [self.diyo_product.id, self.sindoor_product.id])
+
+    @override_settings(GROQ_API_KEY='')
+    def test_chat_offline_fallback_in_english_and_nepali(self):
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+
+        res_en = self.client.post(
+            url,
+            {'message': 'Laxmi Puja items', 'city': 'Damak', 'budget': '250', 'language': 'en'},
+            format='json',
+        )
+        self.assertEqual(res_en.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_en.data['source'], 'local_fallback')
+        self.assertIn('Laxmi Puja', res_en.data['reply'])
+        returned_ids = {p['id'] for p in res_en.data['suggested_products']}
+        self.assertIn(self.diyo_product.id, returned_ids)
+        self.assertNotIn(self.kalash_product.id, returned_ids)
+
+        res_ne = self.client.post(
+            url,
+            {'message': 'लक्ष्मी पूजा सामग्री', 'city': 'Damak', 'language': 'ne'},
+            format='json',
+        )
+        self.assertEqual(res_ne.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_ne.data['source'], 'local_fallback')
+        self.assertIn('लक्ष्मी पूजा', res_ne.data['reply'])
+
+    @override_settings(GROQ_API_KEY='')
+    def test_chat_hello_returns_friendly_greeting_without_products(self):
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+
+        for greeting in ('Hello', 'namaste', 'नमस्ते'):
+            res = self.client.post(
+                url,
+                {'message': greeting, 'language': 'en'},
+                format='json',
+            )
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertIn('Namaste', res.data['reply'])
+            self.assertNotIn('Laxmi Puja', res.data['reply'])
+            self.assertEqual(res.data['suggested_products'], [])
+
+    @override_settings(GROQ_API_KEY='')
+    def test_chat_what_are_needed_for_dashain_matches_dashain_not_ridvan(self):
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+
+        res = self.client.post(
+            url,
+            {'message': 'What are needed for dashain', 'city': 'Damak', 'language': 'en'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn('Dashain', res.data['reply'])
+        self.assertNotIn('Ridván', res.data['reply'])
+        returned_ids = [p['id'] for p in res.data['suggested_products']]
+        self.assertIn(self.sindoor_product.id, returned_ids)
+
+    @override_settings(GROQ_API_KEY='test-groq-key', GROQ_TEXT_MODEL='openai/gpt-oss-120b')
+    @patch('apps.ai_assistant.groq_client.urllib.request.urlopen')
+    def test_groq_client_headers_plain_text_and_400_retry(self, mock_urlopen):
+        plain_resp = MagicMock()
+        plain_resp.__enter__.return_value = plain_resp
+        plain_resp.__exit__.return_value = False
+        plain_resp.read.return_value = json.dumps(
+            {'choices': [{'message': {'content': 'Namaste! Dashain needs tika and jamara.'}}]}
+        ).encode('utf-8')
+
+        http_400 = HTTPError(
+            url='https://api.groq.com/openai/v1/chat/completions',
+            code=400,
+            msg='Bad Request',
+            hdrs=None,
+            fp=io.BytesIO(b'{"error":{"message":"json_object unsupported"}}'),
+        )
+        mock_urlopen.side_effect = [http_400, plain_resp]
+
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+        res = self.client.post(
+            url,
+            {'message': 'What are needed for dashain', 'language': 'en'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['source'], 'groq')
+        self.assertIn('Dashain needs tika and jamara', res.data['reply'])
+
+        self.assertEqual(mock_urlopen.call_count, 2)
+        first_req = mock_urlopen.call_args_list[0][0][0]
+        second_req = mock_urlopen.call_args_list[1][0][0]
+        user_agent = first_req.get_header('User-agent') or ''
+        self.assertNotIn('Python-urllib', user_agent)
+        self.assertEqual(user_agent, 'ChaadBaad/1.0')
+        self.assertEqual(first_req.get_header('Accept'), 'application/json')
+        self.assertIn('response_format', json.loads(first_req.data.decode('utf-8')))
+        self.assertNotIn('response_format', json.loads(second_req.data.decode('utf-8')))
+
+    # ------------------------------------------------------------------
+    # 2. POST /api/ai/seller-helper/
+    # ------------------------------------------------------------------
+    def test_seller_helper_permissions_and_validation(self):
+        url = reverse('ai_assistant:ai-seller-helper')
+
+        # Anonymous -> 401
+        res_anon = self.client.post(url, {'name_en': 'Brass Bell'})
+        self.assertEqual(res_anon.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Customer -> 403
+        self.client.force_authenticate(user=self.customer)
+        res_cust = self.client.post(url, {'name_en': 'Brass Bell'})
+        self.assertEqual(res_cust.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Seller with blank name -> 400
+        self.client.force_authenticate(user=self.seller)
+        res_blank = self.client.post(url, {'name_en': '   '})
+        self.assertEqual(res_blank.status_code, status.HTTP_400_BAD_REQUEST)
+
+    @override_settings(GROQ_API_KEY='test-groq-key')
+    @patch('apps.ai_assistant.groq_client.urllib.request.urlopen')
+    def test_seller_helper_groq_success(self, mock_urlopen):
+        mock_urlopen.return_value = _mock_groq_urlopen_response(
+            {
+                'name_ne': 'पित्तलको दियो बत्ती',
+                'description_en': 'Handcrafted brass oil lamp ideal for Laxmi Puja.',
+                'description_ne': 'लक्ष्मी पूजाको लागि हस्तनिर्मित पित्तलको दियो।',
+                'suggested_category_id': self.cat_lamps.id,
+            }
+        )
+        self.client.force_authenticate(user=self.seller)
+        url = reverse('ai_assistant:ai-seller-helper')
+        res = self.client.post(
+            url,
+            {'name_en': 'Handcrafted Brass Diyo', 'notes': 'Pure brass, medium size'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['source'], 'groq')
+        self.assertEqual(res.data['name_ne'], 'पित्तलको दियो बत्ती')
+        self.assertEqual(res.data['suggested_category_id'], self.cat_lamps.id)
+        self.assertEqual(res.data['suggested_category_name'], self.cat_lamps.name_en)
+
+    @override_settings(GROQ_API_KEY='')
+    def test_seller_helper_offline_fallback(self):
+        self.client.force_authenticate(user=self.seller)
+        url = reverse('ai_assistant:ai-seller-helper')
+        res = self.client.post(
+            url,
+            {'name_en': 'Rose Dhoop Incense Cones', 'notes': '40 cones per box'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['source'], 'local_fallback')
+        self.assertTrue(res.data['description_en'])
+        self.assertTrue(res.data['description_ne'])
+        self.assertEqual(res.data['suggested_category_id'], self.cat_incense.id)
+
+    # ------------------------------------------------------------------
+    # 3. GET /api/ai/recommendations/?product_id=<id>
+    # ------------------------------------------------------------------
+    def test_recommendations_validation_and_priority(self):
+        url = reverse('ai_assistant:ai-recommendations')
+
+        # Missing product_id -> 400
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_400_BAD_REQUEST)
+        # Non-integer -> 400
+        self.assertEqual(
+            self.client.get(url, {'product_id': 'abc'}).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        # Missing DB row -> 404
+        self.assertEqual(
+            self.client.get(url, {'product_id': 999999}).status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+        res = self.client.get(url, {'product_id': self.diyo_product.id})
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['product_id'], self.diyo_product.id)
+        recs = res.data['recommendations']
+        self.assertLessEqual(len(recs), 5)
+        rec_ids = [r['id'] for r in recs]
+
+        # Excludes source product, zero-stock, unavailable, unverified
+        self.assertNotIn(self.diyo_product.id, rec_ids)
+        self.assertNotIn(self.zero_stock_product.id, rec_ids)
+        self.assertNotIn(self.unavailable_product.id, rec_ids)
+        self.assertNotIn(self.unverified_product.id, rec_ids)
+
+        # Same-shop co-occurring festival items (dhoop / sindoor) rank above cross-shop
+        self.assertIn(self.dhoop_product.id, rec_ids[:2])
+        self.assertIn(self.sindoor_product.id, rec_ids[:2])
+
+    # ------------------------------------------------------------------
+    # 4. GET /api/ai/search/?q=<query>&city=<city>
+    # ------------------------------------------------------------------
+    def test_fuzzy_search_variants_city_and_visibility(self):
+        url = reverse('ai_assistant:ai-search')
+
+        empty_res = self.client.get(url, {'q': ''})
+        self.assertEqual(empty_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(empty_res.data['products'], [])
+        self.assertEqual(empty_res.data['festivals'], [])
+
+        # Spelling variant "diya" matches "Clay Diyo Set" in Damak and excludes Itahari & bad stock
+        diya_res = self.client.get(url, {'q': 'diya', 'city': 'Damak'})
+        self.assertEqual(diya_res.status_code, status.HTTP_200_OK)
+        prod_ids = [p['id'] for p in diya_res.data['products']]
+        self.assertIn(self.diyo_product.id, prod_ids)
+        self.assertNotIn(self.itahari_diyo.id, prod_ids)
+        self.assertNotIn(self.zero_stock_product.id, prod_ids)
+        self.assertNotIn(self.unavailable_product.id, prod_ids)
+        self.assertNotIn(self.unverified_product.id, prod_ids)
+
+        # Spelling variant "lakshmi" matches "Laxmi Puja"
+        lakshmi_res = self.client.get(url, {'q': 'lakshmi'})
+        self.assertEqual(lakshmi_res.status_code, status.HTTP_200_OK)
+        fest_slugs = [f['slug'] for f in lakshmi_res.data['festivals']]
+        self.assertIn('laxmi-puja', fest_slugs)
+
+    # ------------------------------------------------------------------
+    # 5. GET /api/ai/seller-demand/
+    # ------------------------------------------------------------------
+    def test_seller_demand_permissions_and_45_day_window(self):
+        url = reverse('ai_assistant:ai-seller-demand')
+
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_401_UNAUTHORIZED)
+
+        self.client.force_authenticate(user=self.customer)
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(user=self.seller)
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['window_days'], 45)
+        self.assertTrue(res.data['has_shop'])
+
+        alert_slugs = [a['festival_slug'] for a in res.data['alerts']]
+        self.assertIn('laxmi-puja', alert_slugs)
+        self.assertNotIn('far-future-parva', alert_slugs)
+        self.assertNotIn('past-parva', alert_slugs)
+
+        laxmi_alert = next(a for a in res.data['alerts'] if a['festival_slug'] == 'laxmi-puja')
+        self.assertGreaterEqual(len(laxmi_alert['high_demand_items']), 3)
+        low_stock_ids = {p['id'] for p in laxmi_alert['low_stock_products']}
+        self.assertIn(self.dhoop_product.id, low_stock_ids)
+
+    # ------------------------------------------------------------------
+    # 6. POST /api/ai/scan-list/
+    # ------------------------------------------------------------------
+    def test_scan_list_auth_and_validation(self):
+        url = reverse('ai_assistant:ai-scan-list')
+
+        self.assertEqual(
+            self.client.post(url, {'image_base64': 'aGVsbG8='}).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        self.client.force_authenticate(user=self.customer)
+
+        # Invalid base64 -> 400
+        res_bad = self.client.post(url, {'image_base64': 'not-valid-base64!!!'}, format='json')
+        self.assertEqual(res_bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Invalid mime_type -> 400
+        valid_b64 = base64.b64encode(b'fake-jpeg-bytes').decode('ascii')
+        res_mime = self.client.post(
+            url,
+            {'image_base64': valid_b64, 'mime_type': 'application/pdf'},
+            format='json',
+        )
+        self.assertEqual(res_mime.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Oversized payload (> 5 MB) -> 400
+        oversized = base64.b64encode(b'x' * (5 * 1024 * 1024 + 10)).decode('ascii')
+        res_big = self.client.post(url, {'image_base64': oversized}, format='json')
+        self.assertEqual(res_big.status_code, status.HTTP_400_BAD_REQUEST)
+
+    @override_settings(
+        GROQ_API_KEY='test-groq-key',
+        GROQ_VISION_MODEL='meta-llama/llama-4-scout-17b-16e-instruct',
+    )
+    @patch('apps.ai_assistant.groq_client.urllib.request.urlopen')
+    def test_scan_list_groq_vision_matching(self, mock_urlopen):
+        mock_urlopen.return_value = _mock_groq_urlopen_response(
+            {
+                'items': [
+                    {'raw_text': 'Clay diya set', 'quantity': '12 pcs'},
+                    {'raw_text': 'Rare Himalayan Yak Butter', 'quantity': '500g'},
+                ]
+            }
+        )
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-scan-list')
+        valid_b64 = base64.b64encode(b'fake-jpeg-image').decode('ascii')
+
+        res = self.client.post(
+            url,
+            {
+                'image_base64': f'data:image/jpeg;base64,{valid_b64}',
+                'mime_type': 'image/jpeg',
+                'city': 'Damak',
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['source'], 'groq')
+        self.assertEqual(res.data['unmatched_count'], 1)
+        self.assertEqual(len(res.data['extracted_items']), 2)
+        self.assertEqual(
+            res.data['extracted_items'][0]['matched_product']['id'],
+            self.diyo_product.id,
+        )
+        self.assertIsNone(res.data['extracted_items'][1]['matched_product'])
+
+    @override_settings(GROQ_API_KEY='')
+    def test_scan_list_missing_key_graceful_fallback(self):
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-scan-list')
+        valid_b64 = base64.b64encode(b'fake-png-image').decode('ascii')
+
+        res = self.client.post(
+            url,
+            {'image_base64': valid_b64, 'mime_type': 'image/png'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['source'], 'local_fallback')
+        self.assertEqual(res.data['extracted_items'], [])
+        self.assertEqual(res.data['unmatched_count'], 0)
+
+    @override_settings(GROQ_API_KEY='test-groq-key')
+    @patch('apps.ai_assistant.groq_client.urllib.request.urlopen')
+    def test_scan_list_network_error_graceful_fallback(self, mock_urlopen):
+        mock_urlopen.side_effect = URLError('Network unreachable')
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-scan-list')
+        valid_b64 = base64.b64encode(b'fake-jpeg-image').decode('ascii')
+
+        res = self.client.post(
+            url,
+            {'image_base64': valid_b64, 'mime_type': 'image/jpeg'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['source'], 'local_fallback')

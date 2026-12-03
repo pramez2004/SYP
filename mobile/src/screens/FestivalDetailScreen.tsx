@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -184,6 +184,33 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
   const [orderingChecklist, setOrderingChecklist] = useState(false);
 
   const storageKey = `${CHECKLIST_STORAGE_PREFIX}${slug}`;
+
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight: () => (
+        <Pressable
+          onPress={() =>
+            navigation.navigate('AiAssistant', {
+              festivalSlug: slug,
+              festivalName: festival
+                ? language === 'ne'
+                  ? festival.name_ne
+                  : festival.name_en
+                : undefined,
+            })
+          }
+          accessibilityRole="button"
+          accessibilityLabel={t.ai.headerButtonLabel}
+          style={({ pressed }) => [
+            styles.headerSparkleBtn,
+            pressed && styles.linkedProductChipPressed,
+          ]}
+        >
+          <AppIcon name="sparkle" size={ICON_SIZES.md} color={COLORS.primary} />
+        </Pressable>
+      ),
+    });
+  }, [festival, language, navigation, slug, t.ai.headerButtonLabel]);
 
   const loadStoredTicks = useCallback(async () => {
     try {
@@ -872,5 +899,11 @@ const styles = StyleSheet.create({
   },
   checklistActionsCol: {
     gap: SPACING.sm,
+  },
+  headerSparkleBtn: {
+    minWidth: TOUCH_TARGET.min,
+    minHeight: TOUCH_TARGET.min,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

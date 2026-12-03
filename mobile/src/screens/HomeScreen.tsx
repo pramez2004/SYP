@@ -299,6 +299,34 @@ export default function HomeScreen({ navigation }: any) {
       {!loading && !errorMessage ? renderRoyalCrimsonHero() : null}
 
       {!loading && !errorMessage ? (
+        <Pressable
+          onPress={() => navigation.navigate('AiAssistant')}
+          accessibilityRole="button"
+          accessibilityLabel={`${t.ai.homeBannerTitle}. ${t.ai.homeBannerSubtitle}`}
+          style={({ pressed }) => [
+            styles.saathiBanner,
+            pressed && styles.saathiBannerPressed,
+          ]}
+        >
+          <View style={styles.saathiMedallion}>
+            <AppIcon name="sparkle" size={ICON_SIZES.md} color={COLORS.primary} />
+          </View>
+          <View style={styles.saathiTextWrap}>
+            <Text numberOfLines={1} style={styles.saathiEyebrow}>
+              {t.ai.homeBannerEyebrow}
+            </Text>
+            <Text numberOfLines={1} style={styles.saathiTitle}>
+              {t.ai.homeBannerTitle}
+            </Text>
+            <Text numberOfLines={2} style={styles.saathiSubtitle}>
+              {t.ai.homeBannerSubtitle}
+            </Text>
+          </View>
+          <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.secondary} />
+        </Pressable>
+      ) : null}
+
+      {!loading && !errorMessage ? (
         <View>
           <TraditionFilterBar
             selected={selectedTradition}
@@ -571,5 +599,52 @@ const styles = StyleSheet.create({
   },
   sectionHeader: {
     marginBottom: SPACING.sm,
+  },
+  saathiBanner: {
+    marginHorizontal: SPACING.lg,
+    marginBottom: SPACING.md,
+    minHeight: TOUCH_TARGET.min,
+    borderRadius: BORDER_RADIUS.lg,
+    backgroundColor: COLORS.surface,
+    borderWidth: BORDER_WIDTH.medium,
+    borderColor: COLORS.medallionRing,
+    padding: SPACING.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    ...SHADOWS.sm,
+  },
+  saathiBannerPressed: {
+    backgroundColor: COLORS.medallionBg,
+  },
+  saathiMedallion: {
+    width: TOUCH_TARGET.min,
+    height: TOUCH_TARGET.min,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.medallionBg,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.medallionRing,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  saathiTextWrap: {
+    flex: 1,
+    minWidth: 0,
+    gap: SPACING.xxs,
+  },
+  saathiEyebrow: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.secondary,
+  },
+  saathiTitle: {
+    ...TYPOGRAPHY.subtitle,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.primaryDark,
+  },
+  saathiSubtitle: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.textSecondary,
   },
 });

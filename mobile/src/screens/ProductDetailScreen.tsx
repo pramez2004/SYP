@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
+import { FrequentlyBoughtTogetherStrip } from '../components/marketplace/FrequentlyBoughtTogetherStrip';
 import {
   AppIcon,
   Button,
@@ -30,6 +31,7 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
+import { getProductRecommendations } from '../services/aiService';
 import { getProductDetail } from '../services/marketplaceService';
 import { addToCart } from '../services/orderService';
 import { Product } from '../types/api';
@@ -49,6 +51,8 @@ export default function ProductDetailScreen({ route, navigation }: any) {
   const { t, language } = useLanguage();
 
   const [product, setProduct] = useState<Product | null>(null);
+  const [recommendations, setRecommendations] = useState<Product[]>([]);
+  const [addingRecId, setAddingRecId] = useState<number | null>(null);
   const [quantity, setQuantity] = useState(1);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -77,9 +81,18 @@ export default function ProductDetailScreen({ route, navigation }: any) {
 
   const loadProduct = useCallback(async () => {
     setErrorMessage('');
+    setCartSuccess('');
+    setCartError('');
     try {
-      const data = await getProductDetail(productId);
+      const [data, recData] = await Promise.all([
+        getProductDetail(productId),
+        getProductRecommendations(productId).catch(() => ({
+          product_id: productId,
+          recommendations: [],
+        })),
+      ]);
       setProduct(data);
+      setRecommendations(recData.recommendations || []);
       setQuantity((prev) => {
         if (data.stock <= 0) {
           return 1;
@@ -125,6 +138,26 @@ export default function ProductDetailScreen({ route, navigation }: any) {
       );
     } finally {
       setAdding(false);
+    }
+  };
+
+  const handleAddRecommendation = async (recProduct: Product) => {
+    if (!recProduct.is_available || recProduct.stock <= 0 || addingRecId !== null) {
+      return;
+    }
+    setAddingRecId(recProduct.id);
+    setCartSuccess('');
+    setCartError('');
+    try {
+      await addToCart({ product: recProduct.id, quantity: 1 });
+      const localizedName = getLocalizedProductName(recProduct, language);
+      setCartSuccess(t.cart.addedToCart.replace('{name}', localizedName));
+    } catch (error) {
+      setCartError(
+        extractReadableError(error, t.common.error, t.common.networkError),
+      );
+    } finally {
+      setAddingRecId(null);
     }
   };
 
@@ -367,6 +400,18 @@ export default function ProductDetailScreen({ route, navigation }: any) {
           <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
         </View>
       </Card>
+
+      <FrequentlyBoughtTogetherStrip
+        products={recommendations}
+        language={language}
+        title={t.ai.frequentlyBoughtTitle}
+        subtitle={t.ai.frequentlyBoughtSubtitle}
+        currencyPrefix={t.marketplace.currencyPrefix}
+        addLabel={t.ai.addOne}
+        addingProductId={addingRecId}
+        onPressProduct={(id) => navigation.navigate('ProductDetail', { productId: id })}
+        onAddProduct={handleAddRecommendation}
+      />
     </ScrollView>
   );
 }

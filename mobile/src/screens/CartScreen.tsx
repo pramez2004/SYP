@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
+import { FrequentlyBoughtTogetherStrip } from '../components/marketplace/FrequentlyBoughtTogetherStrip';
 import {
   AppIcon,
   Button,
@@ -37,7 +38,9 @@ import {
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { getProductRecommendations } from '../services/aiService';
 import {
+  addToCart,
   checkoutCart,
   clearCart,
   getCart,
@@ -49,6 +52,7 @@ import {
   CartItem,
   CartResponse,
   FulfillmentType,
+  Product,
 } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
@@ -103,6 +107,8 @@ export default function CartScreen({ navigation }: any) {
 
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
+  const [recommendations, setRecommendations] = useState<Product[]>([]);
+  const [addingRecId, setAddingRecId] = useState<number | null>(null);
 
   const [fulfillmentType, setFulfillmentType] =
     useState<FulfillmentType>('delivery');
@@ -133,6 +139,21 @@ export default function CartScreen({ navigation }: any) {
     try {
       const data = await getCart();
       setCart(data);
+      const firstProdId = data.items[0]?.product;
+      if (firstProdId) {
+        const cartProductIds = new Set(data.items.map((item) => item.product));
+        const recRes = await getProductRecommendations(firstProdId).catch(() => ({
+          product_id: firstProdId,
+          recommendations: [],
+        }));
+        setRecommendations(
+          (recRes.recommendations || []).filter(
+            (rec) => !cartProductIds.has(rec.id),
+          ),
+        );
+      } else {
+        setRecommendations([]);
+      }
     } catch (error) {
       setLoadError(
         extractReadableError(error, t.common.loadFailed, t.common.networkError),
@@ -236,6 +257,24 @@ export default function CartScreen({ navigation }: any) {
         },
       },
     ]);
+  };
+
+  const handleAddRecommendedProduct = async (recProduct: Product) => {
+    if (!recProduct.is_available || recProduct.stock <= 0 || addingRecId !== null) {
+      return;
+    }
+    setActionError('');
+    setAddingRecId(recProduct.id);
+    try {
+      await addToCart({ product: recProduct.id, quantity: 1 });
+      await loadCart();
+    } catch (error) {
+      setActionError(
+        extractReadableError(error, t.common.error, t.common.networkError),
+      );
+    } finally {
+      setAddingRecId(null);
+    }
   };
 
   const handleCheckout = async () => {
@@ -518,6 +557,21 @@ export default function CartScreen({ navigation }: any) {
             </Card>
           );
         })}
+
+        {/* Frequently Bought Together Strip */}
+        <FrequentlyBoughtTogetherStrip
+          products={recommendations}
+          language={language}
+          title={t.ai.frequentlyBoughtTitle}
+          subtitle={t.ai.frequentlyBoughtSubtitle}
+          currencyPrefix={t.marketplace.currencyPrefix}
+          addLabel={t.ai.addOne}
+          addingProductId={addingRecId}
+          onPressProduct={(id) =>
+            navigation.navigate('ProductDetail', { productId: id })
+          }
+          onAddProduct={handleAddRecommendedProduct}
+        />
 
         {/* Card 1: Delivery or Pickup Selector */}
         <Card variant="default" padding="lg" style={styles.sectionCard}>

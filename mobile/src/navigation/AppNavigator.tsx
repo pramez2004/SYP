@@ -21,6 +21,7 @@ import { useLanguage } from '../context/LanguageContext';
 import AdminDashboardScreen from '../screens/AdminDashboardScreen';
 import AdminShopsScreen from '../screens/AdminShopsScreen';
 import AdminUsersScreen from '../screens/AdminUsersScreen';
+import AiAssistantScreen from '../screens/AiAssistantScreen';
 import CalendarScreen from '../screens/CalendarScreen';
 import CartScreen from '../screens/CartScreen';
 import FestivalDetailScreen from '../screens/FestivalDetailScreen';
@@ -57,6 +58,13 @@ export type AppStackParamList = {
   ShopDetail: { shopId: number };
   ProductDetail: { productId: number };
   Cart: undefined;
+  AiAssistant:
+    | {
+        festivalSlug?: string;
+        festivalName?: string;
+        initialTab?: 'chat' | 'scan';
+      }
+    | undefined;
   SellerOrders: undefined;
   MyShop: undefined;
   MyProducts: undefined;
@@ -280,6 +288,11 @@ export default function AppNavigator() {
         name="Cart"
         component={CartScreen}
         options={{ title: t.cart.title }}
+      />
+      <AppStack.Screen
+        name="AiAssistant"
+        component={AiAssistantScreen}
+        options={{ title: t.ai.screenTitle }}
       />
       <AppStack.Screen
         name="SellerOrders"

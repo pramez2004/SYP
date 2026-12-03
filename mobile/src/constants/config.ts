@@ -57,6 +57,14 @@ export const API_ENDPOINTS = {
   MARKETPLACE_SHOPS_ADMIN: '/api/marketplace/shops/admin-list/',
   marketplaceShopVerify: (id: number) => `/api/marketplace/shops/${id}/verify/`,
   ORDERS_ADMIN_SUMMARY: '/api/orders/admin-summary/',
+
+  // AI Suite (Chaad Baad Saathi)
+  AI_CHAT: '/api/ai/chat/',
+  AI_SELLER_HELPER: '/api/ai/seller-helper/',
+  AI_RECOMMENDATIONS: '/api/ai/recommendations/',
+  AI_SEARCH: '/api/ai/search/',
+  AI_SELLER_DEMAND: '/api/ai/seller-demand/',
+  AI_SCAN_LIST: '/api/ai/scan-list/',
 };
 
 export const APP_CONFIG = {

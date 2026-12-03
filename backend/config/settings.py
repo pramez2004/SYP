@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     'apps.festivals',
     'apps.marketplace',
     'apps.orders',
+    'apps.ai_assistant',
 ]
 
 MIDDLEWARE = [
@@ -155,6 +156,7 @@ REST_FRAMEWORK = {
         'anon': '1000/hour',
         'user': '5000/hour',
         'login': '5/minute',
+        'ai': '20/minute',
     },
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,
@@ -226,5 +228,16 @@ MEDIA_ROOT = BASE_DIR / 'media'
 # =============================================================================
 # DEFAULT PRIMARY KEY FIELD TYPE
 # =============================================================================
+
+# =============================================================================
+# GROQ AI SUITE SETTINGS
+# =============================================================================
+
+GROQ_API_KEY = config('GROQ_API_KEY', default='')
+GROQ_TEXT_MODEL = config('GROQ_TEXT_MODEL', default='openai/gpt-oss-120b')
+GROQ_VISION_MODEL = config(
+    'GROQ_VISION_MODEL',
+    default='meta-llama/llama-4-scout-17b-16e-instruct',
+)
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
