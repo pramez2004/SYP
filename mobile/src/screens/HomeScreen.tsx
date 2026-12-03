@@ -12,7 +12,6 @@ import { FestivalListCard } from '../components/festivals/FestivalListCard';
 import { HomeSkeleton } from '../components/festivals/FestivalSkeletons';
 import {
   AppIcon,
-  Card,
   EmptyState,
   ErrorState,
   ScreenHeader,
@@ -32,8 +31,12 @@ import {
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
-import { getTodayFestivals, getUpcomingFestivals } from '../services/festivalService';
-import { FestivalSummary } from '../types/api';
+import {
+  getFestivalDetail,
+  getTodayFestivals,
+  getUpcomingFestivals,
+} from '../services/festivalService';
+import { FestivalDetail, FestivalSummary } from '../types/api';
 import { formatDaysUntilLabel } from '../utils/dateUtils';
 import { extractReadableError } from '../utils/errorMessages';
 
@@ -44,6 +47,7 @@ export default function HomeScreen({ navigation }: any) {
 
   const [upcomingFestivals, setUpcomingFestivals] = useState<FestivalSummary[]>([]);
   const [todayFestival, setTodayFestival] = useState<FestivalSummary | null>(null);
+  const [heroDetail, setHeroDetail] = useState<FestivalDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -56,7 +60,20 @@ export default function HomeScreen({ navigation }: any) {
         getTodayFestivals(),
       ]);
       setUpcomingFestivals(upcomingRes);
-      setTodayFestival(todayRes.length > 0 ? todayRes[0] : null);
+      const firstToday = todayRes.length > 0 ? todayRes[0] : null;
+      setTodayFestival(firstToday);
+
+      const featured = firstToday || (upcomingRes.length > 0 ? upcomingRes[0] : null);
+      if (featured) {
+        try {
+          const detail = await getFestivalDetail(featured.slug);
+          setHeroDetail(detail);
+        } catch {
+          setHeroDetail(null);
+        }
+      } else {
+        setHeroDetail(null);
+      }
     } catch (error) {
       setErrorMessage(
         extractReadableError(error, t.common.loadFailed, t.common.networkError),
@@ -76,18 +93,176 @@ export default function HomeScreen({ navigation }: any) {
     loadData();
   };
 
-  const getFestivalName = (f: FestivalSummary) => (language === 'ne' ? f.name_ne : f.name_en);
-  const getBsDate = (f: FestivalSummary) => (language === 'ne' ? f.date_bs.ne : f.date_bs.en);
+  const getFestivalName = (f: FestivalSummary) =>
+    language === 'ne' ? f.name_ne : f.name_en;
+  const getBsDate = (f: FestivalSummary) =>
+    language === 'ne' ? f.date_bs.ne : f.date_bs.en;
+
   const displayName = user?.first_name?.trim() || user?.username || '';
   const greetingEyebrow = displayName
     ? `${t.festivals.greeting}, ${displayName}`
     : t.festivals.greeting;
 
+  const heroFestival = todayFestival || (upcomingFestivals.length > 0 ? upcomingFestivals[0] : null);
+  const isHeroToday = Boolean(todayFestival);
+  const matchingHeroDetail =
+    heroFestival && heroDetail?.slug === heroFestival.slug ? heroDetail : null;
+  const heroDescription = matchingHeroDetail
+    ? (language === 'ne'
+        ? matchingHeroDetail.description_ne
+        : matchingHeroDetail.description_en
+      ).trim()
+    : '';
+
+  const renderHeroOrnaments = () => (
+    <View style={styles.ornamentLayer} pointerEvents="none">
+      <View style={[styles.ornamentRing, styles.ornamentRightOuter]} />
+      <View style={[styles.ornamentRing, styles.ornamentRightInner]} />
+      <View style={[styles.ornamentRing, styles.ornamentLeftOuter]} />
+      <View style={[styles.ornamentRing, styles.ornamentLeftInner]} />
+    </View>
+  );
+
+  const renderRoyalCrimsonHero = () => {
+    if (heroFestival) {
+      const festivalTitle = isHeroToday
+        ? t.festivals.todayHeroTitle.replace('{name}', getFestivalName(heroFestival))
+        : getFestivalName(heroFestival);
+      const eyebrowText = isHeroToday
+        ? t.festivals.today
+        : t.festivals.nextUpcoming;
+      const countdownText = isHeroToday
+        ? null
+        : formatDaysUntilLabel(heroFestival.days_until, t.festivals);
+
+      return (
+        <Pressable
+          onPress={() =>
+            navigation.navigate('FestivalDetail', { slug: heroFestival.slug })
+          }
+          accessibilityRole="button"
+          accessibilityLabel={`${eyebrowText}: ${festivalTitle}. ${t.festivals.viewDetailsCta}`}
+          style={({ pressed }) => [
+            styles.heroCard,
+            pressed && styles.heroCardPressed,
+          ]}
+        >
+          {renderHeroOrnaments()}
+
+          <View style={styles.heroContent}>
+            <View style={styles.heroTopRow}>
+              <View style={styles.heroEyebrowPill}>
+                <AppIcon
+                  name={isHeroToday ? 'flame' : 'star'}
+                  size={ICON_SIZES.xs}
+                  color={COLORS.statusUpcomingText}
+                />
+                <Text style={styles.heroEyebrowText}>{eyebrowText}</Text>
+              </View>
+
+              {countdownText ? (
+                <View style={styles.heroMetaPill}>
+                  <Text style={styles.heroMetaText}>{countdownText}</Text>
+                </View>
+              ) : null}
+
+              {heroFestival.is_national_holiday ? (
+                <View style={styles.heroHolidayPill}>
+                  <AppIcon
+                    name="flag"
+                    size={ICON_SIZES.xs}
+                    color={COLORS.textOnPrimary}
+                  />
+                  <Text style={styles.heroHolidayText}>
+                    {t.festivals.holiday}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
+            <Text style={styles.heroTitle}>{festivalTitle}</Text>
+
+            <Text style={styles.heroDateLine}>
+              {t.festivals.bsDateLabel}: {getBsDate(heroFestival)} ·{' '}
+              {t.festivals.adDateLabel}: {heroFestival.date_ad}
+            </Text>
+
+            {heroDescription ? (
+              <Text numberOfLines={2} style={styles.heroDescription}>
+                {heroDescription}
+              </Text>
+            ) : null}
+
+            <View style={styles.heroCtaWrap}>
+              <View style={styles.heroCtaPill}>
+                <Text style={styles.heroCtaText}>
+                  {t.festivals.viewDetailsCta}
+                </Text>
+                <AppIcon
+                  name="chevron-right"
+                  size={ICON_SIZES.sm}
+                  color={COLORS.textOnPrimary}
+                />
+              </View>
+            </View>
+          </View>
+        </Pressable>
+      );
+    }
+
+    return (
+      <Pressable
+        onPress={() => navigation.navigate('CalendarTab')}
+        accessibilityRole="button"
+        accessibilityLabel={`${t.app.tagline}. ${t.festivals.exploreCalendar}`}
+        style={({ pressed }) => [
+          styles.heroCard,
+          pressed && styles.heroCardPressed,
+        ]}
+      >
+        {renderHeroOrnaments()}
+
+        <View style={styles.heroContent}>
+          <View style={styles.heroTopRow}>
+            <View style={styles.heroEyebrowPill}>
+              <AppIcon
+                name="calendar"
+                size={ICON_SIZES.xs}
+                color={COLORS.statusUpcomingText}
+              />
+              <Text style={styles.heroEyebrowText}>{t.app.name}</Text>
+            </View>
+          </View>
+
+          <Text style={styles.heroTitle}>{t.app.tagline}</Text>
+          <Text numberOfLines={2} style={styles.heroDescription}>
+            {t.festivals.noUpcoming}
+          </Text>
+
+          <View style={styles.heroCtaWrap}>
+            <View style={styles.heroCtaPill}>
+              <Text style={styles.heroCtaText}>
+                {t.festivals.exploreCalendar}
+              </Text>
+              <AppIcon
+                name="chevron-right"
+                size={ICON_SIZES.sm}
+                color={COLORS.textOnPrimary}
+              />
+            </View>
+          </View>
+        </View>
+      </Pressable>
+    );
+  };
+
   const renderHeader = () => (
     <View>
       <ScreenHeader
         eyebrow={greetingEyebrow}
+        eyebrowStyle={styles.homeEyebrow}
         title={t.app.name}
+        titleStyle={styles.homeTitle}
         subtitle={t.app.tagline}
         rightAccessory={
           <Pressable
@@ -95,74 +270,18 @@ export default function HomeScreen({ navigation }: any) {
             accessibilityRole="button"
             accessibilityLabel={t.profile.switchLanguage}
             style={({ pressed }) => [
-              styles.langButton,
-              pressed && styles.langButtonPressed,
+              styles.langMedallion,
+              pressed && styles.langMedallionPressed,
             ]}
           >
-            <AppIcon name="globe" size={ICON_SIZES.sm} color={COLORS.primary} />
-            <Text maxFontSizeMultiplier={1.4} style={styles.langButtonText}>
+            <Text maxFontSizeMultiplier={1.25} style={styles.langMedallionText}>
               {t.profile.switchShort}
             </Text>
           </Pressable>
         }
       />
 
-      {!loading && !errorMessage && todayFestival ? (
-        <Card
-          variant="default"
-          padding="lg"
-          onPress={() =>
-            navigation.navigate('FestivalDetail', { slug: todayFestival.slug })
-          }
-          accessibilityLabel={`${t.festivals.today}: ${getFestivalName(todayFestival)}`}
-          style={styles.todayBanner}
-          pressedStyle={styles.todayBannerPressed}
-        >
-          <View style={styles.todayTopRow}>
-            <View style={styles.todayBadge}>
-              <AppIcon
-                name="flame"
-                size={ICON_SIZES.xs}
-                color={COLORS.primaryDark}
-              />
-              <Text style={styles.todayBadgeText}>{t.festivals.today}</Text>
-            </View>
-
-            {todayFestival.is_national_holiday ? (
-              <View style={styles.todayHolidayBadge}>
-                <AppIcon
-                  name="flag"
-                  size={ICON_SIZES.xs}
-                  color={COLORS.textOnPrimary}
-                />
-                <Text style={styles.todayHolidayText}>
-                  {t.festivals.holiday}
-                </Text>
-              </View>
-            ) : null}
-          </View>
-
-          <Text style={styles.todayName}>{getFestivalName(todayFestival)}</Text>
-
-          <View style={styles.todayDateBlock}>
-            <Text style={styles.todayDate}>
-              {t.festivals.bsDateLabel}: {getBsDate(todayFestival)}
-            </Text>
-            <Text style={styles.todayDate}>
-              {t.festivals.adDateLabel}: {todayFestival.date_ad}
-            </Text>
-          </View>
-
-          <View style={styles.todayCtaRow}>
-            <Text style={styles.todayCtaText}>{t.festivals.viewDetails}</Text>
-            <AppIcon
-              name="chevron-right"
-              size={ICON_SIZES.sm}
-              color={COLORS.textOnPrimary}
-            />
-          </View>
-        </Card>
-      ) : null}
+      {!loading && !errorMessage ? renderRoyalCrimsonHero() : null}
 
       {!loading && !errorMessage ? (
         <View style={styles.sectionHeaderWrap}>
@@ -214,10 +333,7 @@ export default function HomeScreen({ navigation }: any) {
     }
 
     return (
-      <EmptyState
-        iconName="calendar"
-        message={t.festivals.noUpcoming}
-      />
+      <EmptyState iconName="calendar" message={t.festivals.noUpcoming} />
     );
   };
 
@@ -257,64 +373,123 @@ const styles = StyleSheet.create({
   listContent: {
     flexGrow: 1,
   },
-  langButton: {
-    minWidth: TOUCH_TARGET.min,
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.surface,
-    paddingHorizontal: SPACING.md,
-    borderRadius: BORDER_RADIUS.full,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    ...SHADOWS.sm,
-  },
-  langButtonPressed: {
-    opacity: OPACITY.pressed,
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  langButtonText: {
+  homeEyebrow: {
     ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
+    fontWeight: FONT_WEIGHTS.medium,
+    color: COLORS.textPrimary,
+  },
+  homeTitle: {
+    ...TYPOGRAPHY.hero,
+    fontWeight: FONT_WEIGHTS.bold,
     color: COLORS.primary,
   },
-  todayBanner: {
+  langMedallion: {
+    width: TOUCH_TARGET.min,
+    height: TOUCH_TARGET.min,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.surface,
+    borderWidth: BORDER_WIDTH.medium,
+    borderColor: COLORS.medallionRing,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...SHADOWS.sm,
+  },
+  langMedallionPressed: {
+    opacity: OPACITY.pressed,
+    backgroundColor: COLORS.medallionBg,
+  },
+  langMedallionText: {
+    ...TYPOGRAPHY.bodyLarge,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.primary,
+  },
+  heroCard: {
     marginHorizontal: SPACING.lg,
     marginTop: SPACING.xs,
     marginBottom: SPACING.lg,
     borderRadius: BORDER_RADIUS.xl,
     backgroundColor: COLORS.primary,
+    borderWidth: BORDER_WIDTH.hairline,
     borderColor: COLORS.primaryDark,
+    overflow: 'hidden',
     ...SHADOWS.lg,
   },
-  todayBannerPressed: {
+  heroCardPressed: {
     backgroundColor: COLORS.primaryDark,
   },
-  todayTopRow: {
+  ornamentLayer: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  ornamentRing: {
+    position: 'absolute',
+    borderRadius: BORDER_RADIUS.full,
+    borderWidth: BORDER_WIDTH.medium,
+    borderColor: COLORS.heroGoldOrnament,
+  },
+  ornamentRightOuter: {
+    width: 148,
+    height: 148,
+    right: -46,
+    top: -32,
+  },
+  ornamentRightInner: {
+    width: 102,
+    height: 102,
+    right: -23,
+    top: -9,
+  },
+  ornamentLeftOuter: {
+    width: 112,
+    height: 112,
+    left: -56,
+    bottom: -44,
+  },
+  ornamentLeftInner: {
+    width: 74,
+    height: 74,
+    left: -37,
+    bottom: -25,
+  },
+  heroContent: {
+    padding: SPACING.lg,
+  },
+  heroTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: SPACING.sm,
     marginBottom: SPACING.sm,
   },
-  todayBadge: {
+  heroEyebrowPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.xs,
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.medallionBg,
     paddingHorizontal: SPACING.sm,
     paddingVertical: SPACING.xs,
     borderRadius: BORDER_RADIUS.full,
   },
-  todayBadgeText: {
+  heroEyebrowText: {
     ...TYPOGRAPHY.caption,
     fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primaryDark,
+    color: COLORS.statusUpcomingText,
   },
-  todayHolidayBadge: {
+  heroMetaPill: {
+    backgroundColor: COLORS.secondary,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xs,
+    borderRadius: BORDER_RADIUS.full,
+  },
+  heroMetaText: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.textOnPrimary,
+  },
+  heroHolidayPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.xs,
@@ -323,33 +498,44 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING.xs,
     borderRadius: BORDER_RADIUS.full,
   },
-  todayHolidayText: {
+  heroHolidayText: {
     ...TYPOGRAPHY.caption,
     fontWeight: FONT_WEIGHTS.semibold,
     color: COLORS.textOnPrimary,
   },
-  todayName: {
+  heroTitle: {
     ...TYPOGRAPHY.heading,
     color: COLORS.textOnPrimary,
   },
-  todayDateBlock: {
+  heroDateLine: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.medallionBg,
+    fontWeight: FONT_WEIGHTS.medium,
     marginTop: SPACING.xs,
-    gap: SPACING.xxs,
   },
-  todayDate: {
+  heroDescription: {
     ...TYPOGRAPHY.body,
     color: COLORS.textOnPrimary,
+    marginTop: SPACING.sm,
   },
-  todayCtaRow: {
+  heroCtaWrap: {
+    marginTop: SPACING.md,
+    alignItems: 'flex-start',
+  },
+  heroCtaPill: {
+    minHeight: TOUCH_TARGET.min,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-end',
+    justifyContent: 'center',
     gap: SPACING.xs,
-    marginTop: SPACING.md,
+    backgroundColor: COLORS.secondary,
+    borderRadius: BORDER_RADIUS.full,
+    paddingHorizontal: SPACING.lg,
+    ...SHADOWS.sm,
   },
-  todayCtaText: {
+  heroCtaText: {
     ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
+    fontWeight: FONT_WEIGHTS.bold,
     color: COLORS.textOnPrimary,
   },
   sectionHeaderWrap: {

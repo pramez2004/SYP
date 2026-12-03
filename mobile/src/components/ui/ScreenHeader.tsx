@@ -1,5 +1,13 @@
 import React from 'react';
-import { StatusBar, StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import {
+  StatusBar,
+  StyleProp,
+  StyleSheet,
+  Text,
+  TextStyle,
+  View,
+  ViewStyle,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SPACING, TYPOGRAPHY } from '../../constants/theme';
 
@@ -10,6 +18,8 @@ export interface ScreenHeaderProps {
   rightAccessory?: React.ReactNode;
   includeTopInset?: boolean;
   style?: StyleProp<ViewStyle>;
+  eyebrowStyle?: StyleProp<TextStyle>;
+  titleStyle?: StyleProp<TextStyle>;
 }
 
 export function ScreenHeader({
@@ -19,6 +29,8 @@ export function ScreenHeader({
   rightAccessory,
   includeTopInset = true,
   style,
+  eyebrowStyle,
+  titleStyle,
 }: ScreenHeaderProps) {
   const insets = useSafeAreaInsets();
   const topPadding = includeTopInset
@@ -33,12 +45,12 @@ export function ScreenHeader({
             <Text
               numberOfLines={2}
               ellipsizeMode="tail"
-              style={styles.eyebrow}
+              style={[styles.eyebrow, eyebrowStyle]}
             >
               {eyebrow}
             </Text>
           ) : null}
-          <Text accessibilityRole="header" style={styles.title}>
+          <Text accessibilityRole="header" style={[styles.title, titleStyle]}>
             {title}
           </Text>
           {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}

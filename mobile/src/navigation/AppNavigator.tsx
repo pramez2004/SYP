@@ -126,7 +126,7 @@ function MainTabNavigator() {
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
-              name="flame"
+              name={focused ? 'home-filled' : 'home'}
               size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
               color={color}
             />
@@ -143,7 +143,7 @@ function MainTabNavigator() {
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
-              name="calendar"
+              name={focused ? 'calendar-filled' : 'calendar'}
               size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
               color={color}
             />
@@ -160,7 +160,7 @@ function MainTabNavigator() {
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
-              name="storefront"
+              name={focused ? 'shopping-filled' : 'shopping'}
               size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
               color={color}
             />
@@ -177,7 +177,7 @@ function MainTabNavigator() {
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
-              name="receipt"
+              name={focused ? 'orders-filled' : 'orders'}
               size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
               color={color}
             />
@@ -194,7 +194,7 @@ function MainTabNavigator() {
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
-              name="user"
+              name={focused ? 'user-filled' : 'user'}
               size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
               color={color}
             />

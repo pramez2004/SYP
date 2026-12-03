@@ -10,54 +10,70 @@ import { Easing } from 'react-native';
  */
 
 export const PALETTE = {
-  sindoor600: '#C5451A',
-  sindoor700: '#9E3614',
-  sindoor50: '#FCEEE8',
-  brass800: '#7A3B1E',
-  marigold700: '#B45309',
-  marigold800: '#92400E',
-  marigold100: '#FFF3D6',
-  cotton50: '#FFFAF6',
-  cotton100: '#FFF5EE',
+  mandir700: '#9B1C1C',
+  mandir800: '#7A1515',
+  mandir50: '#F8EBEB',
+  brass800: '#784212',
+  brass100: '#F3E8D2',
+  medallionBg: '#F4E4C1',
+  medallionRing: '#C8A055',
+  medallionInnerRing: '#D9B978',
+  heroGoldOrnament: 'rgba(236, 215, 163, 0.22)',
+  antiqueGoldBg: '#ECD7A3',
+  antiqueTomorrowBg: '#F2DFA8',
+  antiqueGoldText: '#5C320D',
+  gold700: '#9A5B0A',
+  gold800: '#78350F',
+  gold100: '#F5E6C4',
+  ivory50: '#FAF7F2',
+  ivory100: '#F5EFE6',
   white: '#FFFFFF',
-  stone900: '#1C1917',
+  charcoal900: '#18181B',
+  slate600: '#52525B',
+  taupe400: '#8C857B',
   stone600: '#57534E',
-  stone400: '#A8A29E',
   stone100: '#F5F5F4',
-  sand300: '#E7DDD5',
-  sand200: '#F0E6DE',
+  ivoryBorder: '#E6DDD1',
+  ivoryDivider: '#EFE7DC',
   leaf700: '#15803D',
   leaf50: '#DCFCE7',
   crimson600: '#DC2626',
   crimson700: '#B91C1C',
   crimson50: '#FEE2E2',
+  marigold700: '#B45309',
   amber50: '#FEF3C7',
   info600: '#0E7490',
 } as const;
 
 export const COLORS = {
-  // Primary — warm sindoor vermilion
-  primary: PALETTE.sindoor600,
-  primaryDark: PALETTE.sindoor700,
-  primaryLight: PALETTE.sindoor50,
+  // Primary — Mandir Crimson
+  primary: PALETTE.mandir700,
+  primaryDark: PALETTE.mandir800,
+  primaryLight: PALETTE.mandir50,
 
-  // Secondary — warm brass / earth
+  // Secondary — Temple Brass
   secondary: PALETTE.brass800,
-  secondaryLight: PALETTE.cotton100,
+  secondaryLight: PALETTE.ivory100,
 
-  // Accent — marigold (WCAG AA compliant on white)
-  accent: PALETTE.marigold700,
-  accentLight: PALETTE.marigold100,
+  // Accent — Burnished Gold (WCAG AA compliant on white)
+  accent: PALETTE.gold700,
+  accentLight: PALETTE.gold100,
 
-  // Surfaces — unbleached cotton & crisp paper
-  background: PALETTE.cotton50,
+  // Medallion & Hero Ornamental Gold Tokens
+  medallionBg: PALETTE.medallionBg,
+  medallionRing: PALETTE.medallionRing,
+  medallionInnerRing: PALETTE.medallionInnerRing,
+  heroGoldOrnament: PALETTE.heroGoldOrnament,
+
+  // Surfaces — Warm Ivory & Warm Parchment
+  background: PALETTE.ivory50,
   surface: PALETTE.white,
-  surfaceElevated: PALETTE.cotton100,
+  surfaceElevated: PALETTE.ivory100,
 
   // Text
-  textPrimary: PALETTE.stone900,
-  textSecondary: PALETTE.stone600,
-  textMuted: PALETTE.stone400,
+  textPrimary: PALETTE.charcoal900,
+  textSecondary: PALETTE.slate600,
+  textMuted: PALETTE.taupe400,
   textOnPrimary: PALETTE.white,
   textOnSecondary: PALETTE.white,
   textOnError: PALETTE.white,
@@ -73,16 +89,16 @@ export const COLORS = {
   info: PALETTE.info600,
 
   // Borders & dividers
-  border: PALETTE.sand300,
-  divider: PALETTE.sand200,
+  border: PALETTE.ivoryBorder,
+  divider: PALETTE.ivoryDivider,
 
   // Festival status pills
-  statusTodayBg: PALETTE.sindoor600,
+  statusTodayBg: PALETTE.mandir700,
   statusTodayText: PALETTE.white,
-  statusTomorrowBg: PALETTE.marigold100,
-  statusTomorrowText: PALETTE.marigold800,
-  statusUpcomingBg: PALETTE.cotton100,
-  statusUpcomingText: PALETTE.brass800,
+  statusTomorrowBg: PALETTE.antiqueTomorrowBg,
+  statusTomorrowText: PALETTE.antiqueGoldText,
+  statusUpcomingBg: PALETTE.antiqueGoldBg,
+  statusUpcomingText: PALETTE.antiqueGoldText,
   statusEndedBg: PALETTE.stone100,
   statusEndedText: PALETTE.stone600,
 } as const;
@@ -184,28 +200,28 @@ export const BORDER_WIDTH = {
 
 export const SHADOWS = {
   none: {
-    shadowColor: PALETTE.stone900,
+    shadowColor: PALETTE.charcoal900,
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0,
     shadowRadius: 0,
     elevation: 0,
   },
   sm: {
-    shadowColor: PALETTE.stone900,
+    shadowColor: PALETTE.charcoal900,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.06,
     shadowRadius: 3,
     elevation: 1,
   },
   md: {
-    shadowColor: PALETTE.stone900,
+    shadowColor: PALETTE.charcoal900,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.08,
     shadowRadius: 8,
     elevation: 3,
   },
   lg: {
-    shadowColor: PALETTE.stone900,
+    shadowColor: PALETTE.charcoal900,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.12,
     shadowRadius: 16,
@@ -247,6 +263,7 @@ export const COMPONENT_SIZES = {
   statusPillPaddingX: 10,
   statusPillPaddingY: 4,
   badgeContainerSize: 56,
+  medallionSize: 56,
   authBadgeSize: 48,
   authCardMaxWidth: 480,
   dayBadgeSize: 48,

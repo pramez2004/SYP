@@ -28,33 +28,33 @@ All colours are tested for WCAG AA contrast against their intended background.
 
 | Token Name        | Hex       | Used For                                              | Contrast Notes                     |
 |-------------------|-----------|-------------------------------------------------------|------------------------------------|
-| `primary`         | `#C5451A` | Primary buttons, active tab, links, today's banner    | 4.78:1 on `#FFFAF6` (AA ✓)        |
-| `primaryDark`     | `#9E3614` | Pressed state of primary buttons                      | 7.0:1 on `#FFFAF6` (AAA ✓)        |
-| `primaryLight`    | `#FCEEE8` | Subtle primary tint for selected chips, light fills   | Background use only                |
-| `secondary`       | `#7A3B1E` | Section titles (Significance, Rituals), secondary CTA | 7.6:1 on `#FFFFFF` (AAA ✓)        |
-| `accent`          | `#B45309` | Gold highlights: featured badge, today badge on banner | 5.02:1 on `#FFFFFF` (AA ✓)        |
-| `accentLight`     | `#FFF3D6` | Accent chip background (featured festivals)           | Background use only                |
-| `background`      | `#FFFAF6` | App background — warm off-white like unbleached cotton | —                                  |
-| `surface`         | `#FFFFFF` | Cards, inputs, modals                                 | —                                  |
-| `surfaceElevated` | `#FFF5EE` | Input fill, elevated cards, quick-action tiles        | —                                  |
-| `textPrimary`     | `#1C1917` | Headings, body text, festival names                   | 15.5:1 on `#FFFAF6` (AAA ✓)       |
-| `textSecondary`   | `#57534E` | Dates, descriptions, secondary info                   | 6.3:1 on `#FFFAF6` (AA ✓)         |
-| `textMuted`       | `#A8A29E` | Placeholders, disabled text, captions                 | 3.1:1 on `#FFFFFF` — decorative only, never sole info carrier |
-| `textOnPrimary`   | `#FFFFFF` | Text on primary-coloured backgrounds                  | 4.98:1 on `#C5451A` (AA ✓)        |
-| `success`         | `#15803D` | Success messages, checklist completion                 | 5.02:1 on `#FFFFFF` (AA ✓)        |
-| `error`           | `#DC2626` | Errors, destructive actions                           | 4.6:1 on `#FFFFFF` (AA ✓)         |
-| `warning`         | `#B45309` | Warnings                                              | 5.02:1 on `#FFFFFF` (AA ✓)        |
-| `border`          | `#E7DDD5` | Input borders, card borders, dividers                 | Decorative                         |
-| `divider`         | `#F0E6DE` | List separators, section dividers                     | Decorative                         |
+| `primary`         | `#9B1C1C` | Mandir Crimson — primary buttons, active tab, links, today's banner | 7.63:1 on `#FAF7F2` (AAA ✓), 8.15:1 with `#FFFFFF` (AAA ✓) |
+| `primaryDark`     | `#7A1515` | Pressed crimson state of primary buttons              | 10.10:1 on `#FAF7F2` (AAA ✓)       |
+| `primaryLight`    | `#F8EBEB` | Soft crimson tint for selected chips, light fills     | 7.01:1 with `#9B1C1C`              |
+| `secondary`       | `#784212` | Temple Brass — section titles, secondary CTA          | 7.60:1 on `#FAF7F2` (AAA ✓), 8.12:1 on `#FFFFFF` (AAA ✓) |
+| `accent`          | `#9A5B0A` | Burnished Gold — featured badge, today highlights     | 5.42:1 on `#FFFFFF` (AA ✓)         |
+| `accentLight`     | `#F5E6C4` | Soft gold chip background (featured festivals)        | Background use only                |
+| `background`      | `#FAF7F2` | Warm Ivory app background                             | —                                  |
+| `surface`         | `#FFFFFF` | Pure White cards, inputs, modals                      | —                                  |
+| `surfaceElevated` | `#F5EFE6` | Warm Parchment elevated/input fill, quick-action tiles | 7.13:1 with `#9B1C1C`             |
+| `textPrimary`     | `#18181B` | Charcoal — headings, body text, festival names        | 16.58:1 on `#FAF7F2` (AAA ✓)       |
+| `textSecondary`   | `#52525B` | Warm Slate — dates, descriptions, secondary info      | 7.23:1 on `#FAF7F2` (AAA ✓)        |
+| `textMuted`       | `#8C857B` | Placeholders, disabled text, decorative captions      | Decorative/placeholder only        |
+| `textOnPrimary`   | `#FFFFFF` | Text on primary-coloured backgrounds                  | 8.15:1 on `#9B1C1C` (AAA ✓)        |
+| `success`         | `#15803D` | Success messages, checklist completion                | 5.02:1 on `#FFFFFF` (AA ✓)         |
+| `error`           | `#DC2626` | Errors, destructive actions                           | 4.83:1 on `#FFFFFF` (AA ✓)         |
+| `warning`         | `#B45309` | Warnings                                              | 5.02:1 on `#FFFFFF` (AA ✓)         |
+| `border`          | `#E6DDD1` | Warm ivory input borders, card borders                | Decorative                         |
+| `divider`         | `#EFE7DC` | Subtle hairline list separators, section dividers     | Decorative                         |
 
 ### Status pill colours (used only on status pills/badges)
 
 | Status     | Background  | Text        | Reasoning                            |
 |------------|-------------|-------------|--------------------------------------|
-| Today      | `#C5451A`   | `#FFFFFF`   | High-attention, sindoor red          |
-| Tomorrow   | `#FFF3D6`   | `#92400E`   | Warm gold, anticipation              |
-| In N days  | `#FFF5EE`   | `#7A3B1E`   | Neutral warm, no urgency             |
-| Ended      | `#F5F5F4`   | `#57534E`   | Muted stone, past tense (6.99:1 AA ✓)|
+| Today      | `#9B1C1C`   | `#FFFFFF`   | Mandir Crimson high-attention (8.15:1 AAA ✓) |
+| Tomorrow   | `#F5E6C4`   | `#78350F`   | Soft gold anticipation pill (7.34:1 AAA ✓) |
+| Upcoming   | `#F3E8D2`   | `#784212`   | Warm brass neutral pill (6.68:1 AA+ ✓) |
+| Ended      | `#F5F5F4`   | `#57534E`   | Muted stone, past tense (6.99:1 AA+ ✓) |
 
 ---
 
@@ -114,9 +114,9 @@ We use three elevation levels. Shadows are subtle and warm-toned (not pure black
 
 | Token | Shadow Color | Offset Y | Opacity | Radius | Elevation (Android) | Used For             |
 |-------|-------------|----------|---------|--------|---------------------|----------------------|
-| `sm`  | `#1C1917`   | 1        | 0.06    | 3      | 1                   | List items, badges   |
-| `md`  | `#1C1917`   | 2        | 0.08    | 8      | 3                   | Cards, inputs        |
-| `lg`  | `#1C1917`   | 4        | 0.12    | 16     | 6                   | Modals, today banner |
+| `sm`  | `#18181B`   | 1        | 0.06    | 3      | 1                   | List items, badges   |
+| `md`  | `#18181B`   | 2        | 0.08    | 8      | 3                   | Cards, inputs        |
+| `lg`  | `#18181B`   | 4        | 0.12    | 16     | 6                   | Modals, today banner |
 
 ---
 
