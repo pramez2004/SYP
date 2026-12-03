@@ -583,6 +583,73 @@ def _build_local_chat_reply(
     return ' '.join(parts)
 
 
+_MD_TABLE_SEP_RE = re.compile(r'^\s*\|?\s*:?-{2,}:?(?:\s*\|\s*:?-{2,}:?)+\s*\|?\s*$')
+_MD_HEADING_RE = re.compile(r'^\s{0,3}#{1,6}\s+')
+_INLINE_DB_ID_RE = re.compile(r'\s*[\(\[]\s*(?:id|product_id)\s*[:#]?\s*\d+\s*[\)\]]', re.IGNORECASE)
+_PURE_ID_CELL_RE = re.compile(r'^(?:id\s*[:#]?\s*)?\d+$', re.IGNORECASE)
+
+
+def _clean_mobile_reply(text):
+    """Strip stray Markdown formatting/tables and internal DB IDs for clean mobile plain-text display."""
+    raw = (text or '').strip()
+    if not raw:
+        return ''
+
+    # Strip bold/underline markers and inline (ID: N) leaks first
+    cleaned = raw.replace('**', '').replace('__', '')
+    cleaned = _INLINE_DB_ID_RE.sub('', cleaned)
+
+    lines = cleaned.splitlines()
+    out_lines = []
+    table_idx = 0
+    total = len(lines)
+
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped:
+            table_idx = 0
+            out_lines.append('')
+            continue
+
+        # Drop Markdown pipe-table separator rows (e.g., |---|---| or ---|---)
+        if _MD_TABLE_SEP_RE.match(stripped):
+            continue
+
+        # Strip Markdown headings (e.g., ### Section -> Section)
+        stripped = _MD_HEADING_RE.sub('', stripped)
+
+        if '|' in stripped:
+            # Skip table header row immediately preceding a |---|---| separator row
+            next_non_empty = ''
+            for lookahead in range(idx + 1, total):
+                cand = lines[lookahead].strip()
+                if cand:
+                    next_non_empty = cand
+                    break
+            if next_non_empty and _MD_TABLE_SEP_RE.match(next_non_empty):
+                continue
+
+            cells = [c.strip() for c in stripped.strip('|').split('|')]
+            cells = [c for c in cells if c]
+            if len(cells) >= 2 and _PURE_ID_CELL_RE.match(cells[0]):
+                cells = cells[1:]
+            if len(cells) >= 2:
+                table_idx += 1
+                if len(cells) >= 3 and re.search(r'(?:rs\.?|npr|रू|रु|\d)', cells[1], re.IGNORECASE):
+                    formatted = f"{table_idx}. {cells[0]} — {cells[1]} ({', '.join(cells[2:])})"
+                else:
+                    formatted = f"{table_idx}. {' — '.join(cells)}"
+                out_lines.append(formatted)
+                continue
+
+        table_idx = 0
+        out_lines.append(stripped)
+
+    result = '\n'.join(out_lines)
+    result = re.sub(r'\n{3,}', '\n\n', result).strip()
+    return result
+
+
 def _sanitize_chat_history(history):
     """Sanitize up to the last 20 prior user/assistant turns for Groq chat completions."""
     if not isinstance(history, list):
@@ -739,7 +806,9 @@ def answer_festival_chat(
         user_context_line = ''
 
     lang_instruction = (
-        'Reply in natural Nepali (Devanagari script), unless the user clearly wrote in English or Romanized Nepali.'
+        'Reply in natural Nepali (Devanagari script), unless the user clearly wrote in English or Romanized Nepali. '
+        'When listing items in Nepali, use a clean numbered list in Nepali with Nepali product names and रू. '
+        '(e.g., "1. ताजा सयपत्री माला — रू. 150 (बिर्तामोड संस्कार सामग्री, बिर्तामोड)").'
         if language == 'ne'
         else 'Match the user\'s language and style naturally: reply in clear English, Devanagari Nepali, or Romanized Nepali (e.g. "K cha?") when the user uses it.'
     )
@@ -754,6 +823,12 @@ def answer_festival_chat(
         '"Hey wassup", "Hello", or "K cha?") like a real friendly assistant—do not repeat any rigid canned script, '
         'and return "product_ids": [] whenever no shopping, festival, or ritual items were asked for. '
         f'{lang_instruction} '
+        'STRICT MOBILE FORMATTING RULES FOR "reply": NEVER use Markdown pipe tables ("| ... |", "---|---"), '
+        '**bold** asterisks, __underlines__, ### headings, or internal database IDs (like "ID 5", "19 | ...") '
+        'inside "reply"—database IDs belong ONLY in the JSON "product_ids" array, never in "reply". '
+        'Always write clean, natural, mobile-friendly plain text. When listing items, prices, or steps, '
+        'use a clean numbered list ("1. ...", "2. ...", "3. ...") with one item per line, e.g.: '
+        '"1. Fresh Marigold Garland — Rs. 150 (Birtamod Sanskar Samagri, Birtamod)". '
         'Whenever festivals, rituals, costs, or puja items are discussed, stay strictly grounded ONLY in the '
         'retrieved database JSON below (retrieved_festivals, retrieved_life_rituals, retrieved_products). Never '
         'invent prices, discounts, products, or shop names not present in retrieved_products. '
@@ -797,7 +872,7 @@ def answer_festival_chat(
         if raw_ids is None and not valid_products and products:
             valid_products = products[:3]
         return {
-            'reply': groq_result['reply'].strip(),
+            'reply': _clean_mobile_reply(groq_result['reply']) or groq_result['reply'].strip(),
             'suggested_products': _serialize_products(valid_products, request),
             'source': 'groq',
         }

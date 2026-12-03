@@ -23,6 +23,8 @@ from apps.festivals.models import (
 )
 from apps.marketplace.models import Category, Product, Shop
 
+from .rag import _clean_mobile_reply
+
 User = get_user_model()
 
 
@@ -650,6 +652,52 @@ class AIAssistantTests(APITestCase):
         self.assertGreater(len(followup_products), 0)
         for item in followup_products:
             self.assertLessEqual(Decimal(item['price']), Decimal('200.00'))
+
+    @override_settings(GROQ_API_KEY='test-groq-key')
+    @patch('apps.ai_assistant.groq_client.urllib.request.urlopen')
+    def test_clean_mobile_reply_strips_markdown_tables_and_ids(self, mock_urlopen):
+        raw_table = (
+            '### Recommended **Puja Items**\n\n'
+            '| ID | Item | Price | Shop |\n'
+            '| --- | --- | --- | --- |\n'
+            '| 5 | **Fresh Marigold Garland** | Rs. 150 | Birtamod Sanskar Samagri |\n'
+            '| 19 | __Brass Puja Bell__ (ID: 19) | Rs. 595 | Itahari Utsav Emporium |\n\n'
+            'Let me know which ones you want to add!'
+        )
+        cleaned = _clean_mobile_reply(raw_table)
+        self.assertNotIn('|', cleaned)
+        self.assertNotIn('---', cleaned)
+        self.assertNotIn('**', cleaned)
+        self.assertNotIn('__', cleaned)
+        self.assertNotIn('###', cleaned)
+        self.assertNotIn('(ID: 19)', cleaned)
+        self.assertIn('Recommended Puja Items', cleaned)
+        self.assertIn('1. Fresh Marigold Garland — Rs. 150 (Birtamod Sanskar Samagri)', cleaned)
+        self.assertIn('2. Brass Puja Bell — Rs. 595 (Itahari Utsav Emporium)', cleaned)
+
+        # Also verify POST /api/ai/chat/ sanitizes Groq output and passes prompt rules
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+        mock_urlopen.return_value = _mock_groq_urlopen_response(
+            {
+                'reply': (
+                    '5 | **Clay Diyo Set (12 pcs)** | Rs. 120 | Damak Puja Bhandar\n'
+                    '12 | Copper Kalash Vessel | Rs. 450 | Damak Puja Bhandar'
+                ),
+                'product_ids': [self.diyo_product.id, self.kalash_product.id],
+            }
+        )
+        res = self.client.post(url, {'message': 'List puja items', 'language': 'ne'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            res.data['reply'],
+            '1. Clay Diyo Set (12 pcs) — Rs. 120 (Damak Puja Bhandar)\n'
+            '2. Copper Kalash Vessel — Rs. 450 (Damak Puja Bhandar)',
+        )
+        sent_messages = json.loads(mock_urlopen.call_args[0][0].data.decode('utf-8'))['messages']
+        system_prompt = sent_messages[0]['content']
+        self.assertIn('NEVER use Markdown pipe tables', system_prompt)
+        self.assertIn('रू.', system_prompt)
 
     # ------------------------------------------------------------------
     # 2. POST /api/ai/seller-helper/
