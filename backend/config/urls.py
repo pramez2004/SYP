@@ -50,6 +50,7 @@ urlpatterns = [
     path('api/festivals/', include('apps.festivals.urls')),
     path('api/marketplace/', include('apps.marketplace.urls')),
     path('api/orders/', include('apps.orders.urls')),
+    path('api/ai/', include('apps.ai_assistant.urls')),
     path('api/', include(festivals_extra_router.urls)),
 
     # API Documentation

@@ -27,5 +27,6 @@ REST_FRAMEWORK = {
         'anon': '10000/day',
         'user': '10000/day',
         'login': '10000/day',
+        'ai': '10000/day',
     },
 }

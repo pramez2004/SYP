@@ -1,0 +1,741 @@
+"""
+RAG retrieval, spelling-tolerant fuzzy search, local recommendations,
+seller demand alerts, and Groq/offline response orchestration.
+"""
+
+from datetime import timedelta
+from decimal import Decimal
+import difflib
+import json
+import re
+
+from django.conf import settings
+from django.db.models import Q
+from django.utils import timezone
+
+from apps.festivals.models import Festival, PujaItem
+from apps.festivals.serializers import FestivalListSerializer
+from apps.marketplace.models import Category, Product, Shop
+from apps.marketplace.serializers import ProductSerializer
+
+from .groq_client import call_groq_chat
+
+SPELLING_NORMALIZATION = {
+    'diya': 'diyo',
+    'diyas': 'diyo',
+    'diyo': 'diyo',
+    'diyoo': 'diyo',
+    'lakshmi': 'laxmi',
+    'laxmi': 'laxmi',
+    'teeka': 'tika',
+    'tika': 'tika',
+    'pooja': 'puja',
+    'puja': 'puja',
+    'kalas': 'kalash',
+    'kalash': 'kalash',
+    'sindur': 'sindoor',
+    'sindoor': 'sindoor',
+    'abir': 'abir',
+    'aveer': 'abir',
+    'agarbati': 'agarbatti',
+    'agarbatti': 'agarbatti',
+    'incense': 'agarbatti',
+    'dhoop': 'agarbatti',
+    'dhup': 'agarbatti',
+    'sayapatri': 'marigold',
+    'makhamali': 'marigold',
+    'phool': 'flower',
+    'ful': 'flower',
+    'batti': 'lamp',
+    'chaku': 'molasses',
+    'deepawali': 'tihar',
+    'deepavali': 'tihar',
+    'diwali': 'tihar',
+    'dashai': 'dashain',
+    'dasain': 'dashain',
+    'chhat': 'chhath',
+    'chhath': 'chhath',
+    'sivaratri': 'shivaratri',
+    'kalawa': 'kalava',
+    'raksha': 'kalava',
+    'rice': 'akshata',
+    'achheta': 'akshata',
+}
+
+_STOP_WORDS = {
+    'a', 'an', 'and', 'are', 'for', 'from', 'have', 'help', 'how', 'i', 'in',
+    'is', 'items', 'list', 'me', 'my', 'need', 'of', 'on', 'or', 'please',
+    'puja', 'prepare', 'show', 'some', 'tell', 'the', 'to', 'what', 'which',
+    'with', 'under', 'within', 'rs', 'npr', 'rupees',
+}
+
+DEFAULT_LOW_STOCK_THRESHOLD = 10
+UPCOMING_DEMAND_WINDOW_DAYS = 45
+
+
+def normalize_tokens(text):
+    """Lowercase, strip punctuation, and normalize common Nepali spelling variants."""
+    raw_words = re.findall(r'[a-z0-9\u0900-\u097f]+', (text or '').lower())
+    return [SPELLING_NORMALIZATION.get(w, w) for w in raw_words]
+
+
+def normalize_text(text):
+    return ' '.join(normalize_tokens(text))
+
+
+def fuzzy_score(query_text, *candidate_texts):
+    """
+    Compute a combined exact/token/SequenceMatcher similarity score in [0.0, 1.0].
+    """
+    q_tokens = normalize_tokens(query_text)
+    if not q_tokens:
+        return 0.0
+    q_joined = ' '.join(q_tokens)
+
+    cand_joined = normalize_text(' '.join(c for c in candidate_texts if c))
+    if not cand_joined:
+        return 0.0
+    cand_tokens = cand_joined.split()
+
+    if q_joined in cand_joined:
+        return 1.0
+
+    # Token-level overlap + per-token fuzzy match handles multi-word catalog titles
+    token_scores = []
+    significant_q = [t for t in q_tokens if t not in _STOP_WORDS] or q_tokens
+    for qt in significant_q:
+        best_tok = 0.0
+        for ct in cand_tokens:
+            if qt == ct:
+                best_tok = 1.0
+                break
+            if len(qt) >= 3 and (qt in ct or ct in qt):
+                best_tok = max(best_tok, 0.88)
+            else:
+                best_tok = max(best_tok, difflib.SequenceMatcher(None, qt, ct).ratio())
+        token_scores.append(best_tok)
+
+    avg_token = sum(token_scores) / len(token_scores) if token_scores else 0.0
+    whole_ratio = difflib.SequenceMatcher(None, q_joined, cand_joined).ratio()
+    return max(avg_token, whole_ratio)
+
+
+def verified_public_products_qs(city=None, max_budget=None):
+    qs = Product.objects.select_related('shop', 'category').filter(
+        is_available=True,
+        stock__gt=0,
+        shop__is_active=True,
+        shop__is_verified=True,
+    )
+    if city:
+        qs = qs.filter(shop__city__iexact=city.strip())
+    if max_budget is not None:
+        qs = qs.filter(
+            Q(discount_price__lte=max_budget)
+            | Q(discount_price__isnull=True, price__lte=max_budget)
+        )
+    return qs
+
+
+def find_best_matching_products(
+    query_text,
+    *,
+    city=None,
+    max_budget=None,
+    limit=5,
+    min_score=0.52,
+):
+    """Rank verified, active, in-stock products against query_text (prioritizing city)."""
+    all_products = list(verified_public_products_qs(city=None, max_budget=max_budget))
+    clean_city = (city or '').strip().lower()
+
+    scored = []
+    for prod in all_products:
+        score = fuzzy_score(
+            query_text,
+            prod.name_en,
+            prod.name_ne,
+            prod.description_en,
+            prod.category.name_en if prod.category else '',
+        )
+        if score < min_score:
+            continue
+        if clean_city and prod.shop.city.strip().lower() == clean_city:
+            score += 0.15
+        scored.append((score, -float(prod.effective_price), prod))
+
+    scored.sort(key=lambda entry: (-entry[0], -entry[1], entry[2].id))
+    return [entry[2] for entry in scored[:limit]]
+
+
+def _match_festivals_for_chat(message, festival_slug=''):
+    qs = Festival.objects.prefetch_related(
+        'ritual_steps',
+        'puja_items__product',
+        'puja_items__product__shop',
+    )
+    if festival_slug:
+        exact = list(qs.filter(slug=festival_slug.strip()))
+        if exact:
+            return exact
+
+    all_festivals = list(qs.all())
+    scored = []
+    for fest in all_festivals:
+        score = fuzzy_score(message, fest.name_en, fest.name_ne, fest.slug, fest.tradition)
+        if score >= 0.68:
+            scored.append((score, fest))
+    scored.sort(key=lambda x: -x[0])
+
+    if scored:
+        return [entry[1] for entry in scored[:3]]
+
+    today = timezone.localdate()
+    return list(qs.filter(date_start__gte=today)[:3])
+
+
+def _retrieve_chat_products(message, festivals, city='', budget=None, limit=6):
+    """Collect verified products from matched festival checklists and fuzzy query."""
+    candidates_by_id = {}
+    clean_city = (city or '').strip().lower()
+
+    for fest in festivals:
+        for item in fest.puja_items.all():
+            prod = item.product
+            if (
+                prod
+                and prod.is_available
+                and prod.stock > 0
+                and prod.shop.is_active
+                and prod.shop.is_verified
+            ):
+                if budget is not None and prod.effective_price > budget:
+                    continue
+                candidates_by_id[prod.id] = prod
+
+    fuzzy_matches = find_best_matching_products(
+        message,
+        city=city,
+        max_budget=budget,
+        limit=limit,
+        min_score=0.5,
+    )
+    for prod in fuzzy_matches:
+        candidates_by_id[prod.id] = prod
+
+    if not candidates_by_id:
+        fallback_qs = verified_public_products_qs(city=city or None, max_budget=budget)[:limit]
+        for prod in fallback_qs:
+            candidates_by_id[prod.id] = prod
+        if not candidates_by_id and city:
+            for prod in verified_public_products_qs(city=None, max_budget=budget)[:limit]:
+                candidates_by_id[prod.id] = prod
+
+    products = list(candidates_by_id.values())
+    products.sort(
+        key=lambda p: (
+            0 if clean_city and p.shop.city.strip().lower() == clean_city else 1,
+            float(p.effective_price),
+            p.id,
+        )
+    )
+    return products[:limit]
+
+
+def _serialize_products(products, request):
+    return ProductSerializer(products, many=True, context={'request': request}).data
+
+
+def _build_local_chat_reply(festivals, products, language, budget, city):
+    if language == 'ne':
+        parts = []
+        if festivals:
+            lead = festivals[0]
+            date_ne = lead.format_bs_date().get('ne', lead.date_start.isoformat())
+            parts.append(
+                f"{lead.name_ne} ({date_ne}) का लागि मुख्य पूजा विधि र सामग्री यहाँ छन्।"
+            )
+            step_titles = [s.title_ne for s in lead.ritual_steps.all()[:3] if s.title_ne]
+            if step_titles:
+                parts.append('मुख्य विधि: ' + ', '.join(step_titles) + '।')
+        if products:
+            summary_items = [
+                f"{p.name_ne or p.name_en} (रू. {p.effective_price}, {p.shop.name})"
+                for p in products[:4]
+            ]
+            parts.append('सुझाव गरिएका प्रमाणित सामग्री: ' + '; '.join(summary_items) + '।')
+        else:
+            parts.append('तपाईंको शहर र बजेट अनुसार हाल कुनै उपलब्ध सामग्री भेटिएन।')
+        return ' '.join(parts)
+
+    parts = []
+    if festivals:
+        lead = festivals[0]
+        date_en = lead.format_bs_date().get('en', lead.date_start.isoformat())
+        parts.append(f"Here is a grounded guide for {lead.name_en} ({date_en}).")
+        step_titles = [s.title_en for s in lead.ritual_steps.all()[:3] if s.title_en]
+        if step_titles:
+            parts.append('Key rituals: ' + ', '.join(step_titles) + '.')
+    if products:
+        summary_items = [
+            f"{p.name_en} (Rs. {p.effective_price} at {p.shop.name}, {p.shop.city})"
+            for p in products[:4]
+        ]
+        parts.append('Recommended verified items: ' + '; '.join(summary_items) + '.')
+    else:
+        constraint = []
+        if city:
+            constraint.append(f'in {city}')
+        if budget is not None:
+            constraint.append(f'under Rs. {budget}')
+        suffix = f" {' '.join(constraint)}" if constraint else ''
+        parts.append(f'No matching verified in-stock products were found{suffix}.')
+    return ' '.join(parts)
+
+
+def answer_festival_chat(
+    *,
+    message,
+    city='',
+    festival_slug='',
+    budget=None,
+    language='en',
+    request=None,
+):
+    """Retrieve matching DB festivals/products and generate a grounded response."""
+    festivals = _match_festivals_for_chat(message, festival_slug=festival_slug)
+    products = _retrieve_chat_products(
+        message, festivals, city=city, budget=budget, limit=6
+    )
+    products_by_id = {p.id: p for p in products}
+
+    festivals_context = [
+        {
+            'slug': f.slug,
+            'name_en': f.name_en,
+            'name_ne': f.name_ne,
+            'tradition': f.tradition,
+            'date_ad': f.format_ad_date(),
+            'date_bs': f.format_bs_date(),
+            'rituals': [
+                {'order': r.order, 'title_en': r.title_en, 'title_ne': r.title_ne}
+                for r in f.ritual_steps.all()[:5]
+            ],
+            'checklist_items': [
+                {
+                    'name_en': i.name_en,
+                    'name_ne': i.name_ne,
+                    'quantity': i.quantity,
+                    'is_essential': i.is_essential,
+                    'linked_product_id': i.product_id,
+                }
+                for i in f.puja_items.all()[:8]
+            ],
+        }
+        for f in festivals
+    ]
+    products_context = [
+        {
+            'id': p.id,
+            'name_en': p.name_en,
+            'name_ne': p.name_ne,
+            'price': str(p.effective_price),
+            'unit': p.unit,
+            'shop_name': p.shop.name,
+            'shop_city': p.shop.city,
+            'stock': p.stock,
+        }
+        for p in products
+    ]
+
+    lang_instruction = (
+        'Reply in natural Nepali (Devanagari script), unless the user clearly wrote in Romanized Nepali.'
+        if language == 'ne'
+        else 'Reply in clear English (or match Romanized Nepali if the user wrote in Romanized Nepali).'
+    )
+
+    system_prompt = (
+        'You are Chaad Baad AI Saathi, a respectful assistant for Nepali festivals, pujas, '
+        'and local puja samagri shopping. '
+        f'{lang_instruction} '
+        'Stay strictly grounded ONLY in the retrieved database JSON below. Never invent prices, '
+        'products, discounts, or shop names that are not present in retrieved_products. '
+        'Respond ONLY with JSON matching {"reply": "<string>", "product_ids": [<int>, ...]}.'
+    )
+    user_payload = json.dumps(
+        {
+            'question': message,
+            'preferred_city': city or None,
+            'max_budget_npr': str(budget) if budget is not None else None,
+            'retrieved_festivals': festivals_context,
+            'retrieved_products': products_context,
+        },
+        ensure_ascii=False,
+    )
+
+    groq_result = call_groq_chat(
+        [
+            {'role': 'system', 'content': system_prompt},
+            {'role': 'user', 'content': user_payload},
+        ],
+        model=settings.GROQ_TEXT_MODEL,
+        expect_json=True,
+    )
+
+    if groq_result and isinstance(groq_result.get('reply'), str) and groq_result['reply'].strip():
+        raw_ids = groq_result.get('product_ids') or []
+        valid_products = []
+        seen = set()
+        if isinstance(raw_ids, list):
+            for pid in raw_ids:
+                if isinstance(pid, int) and pid in products_by_id and pid not in seen:
+                    seen.add(pid)
+                    valid_products.append(products_by_id[pid])
+        if not valid_products and products:
+            valid_products = products[:3]
+        return {
+            'reply': groq_result['reply'].strip(),
+            'suggested_products': _serialize_products(valid_products, request),
+            'source': 'groq',
+        }
+
+    fallback_reply = _build_local_chat_reply(festivals, products, language, budget, city)
+    return {
+        'reply': fallback_reply,
+        'suggested_products': _serialize_products(products[:4], request),
+        'source': 'local_fallback',
+    }
+
+
+def generate_seller_listing(*, name_en, notes=''):
+    """Generate bilingual catalog metadata and suggest an existing Category."""
+    categories = list(Category.objects.all().order_by('order', 'id'))
+    cat_by_id = {c.id: c for c in categories}
+
+    def _best_fallback_category():
+        if not categories:
+            return None
+        query = f'{name_en} {notes}'.strip()
+        ranked = sorted(
+            categories,
+            key=lambda c: (-fuzzy_score(query, c.name_en, c.name_ne, c.slug), c.order, c.id),
+        )
+        return ranked[0]
+
+    categories_context = [
+        {'id': c.id, 'name_en': c.name_en, 'name_ne': c.name_ne, 'slug': c.slug}
+        for c in categories
+    ]
+
+    system_prompt = (
+        'You help local Nepali puja shopkeepers write clean bilingual marketplace product listings. '
+        'Choose suggested_category_id strictly from the provided categories list. '
+        'Return ONLY JSON matching: '
+        '{"name_ne": "...", "description_en": "...", "description_ne": "...", "suggested_category_id": <int>}.'
+    )
+    user_payload = json.dumps(
+        {
+            'name_en': name_en,
+            'seller_notes': notes,
+            'categories': categories_context,
+        },
+        ensure_ascii=False,
+    )
+
+    groq_result = call_groq_chat(
+        [
+            {'role': 'system', 'content': system_prompt},
+            {'role': 'user', 'content': user_payload},
+        ],
+        model=settings.GROQ_TEXT_MODEL,
+        expect_json=True,
+    )
+
+    fallback_cat = _best_fallback_category()
+
+    if (
+        groq_result
+        and isinstance(groq_result.get('name_ne'), str)
+        and isinstance(groq_result.get('description_en'), str)
+        and isinstance(groq_result.get('description_ne'), str)
+        and groq_result['name_ne'].strip()
+    ):
+        suggested_id = groq_result.get('suggested_category_id')
+        chosen_cat = cat_by_id.get(suggested_id) if isinstance(suggested_id, int) else None
+        if chosen_cat is None:
+            chosen_cat = fallback_cat
+        return {
+            'name_ne': groq_result['name_ne'].strip(),
+            'description_en': groq_result['description_en'].strip(),
+            'description_ne': groq_result['description_ne'].strip(),
+            'suggested_category_id': chosen_cat.id if chosen_cat else None,
+            'suggested_category_name': chosen_cat.name_en if chosen_cat else None,
+            'source': 'groq',
+        }
+
+    notes_clean = notes.strip()
+    desc_en = (
+        f'{name_en} prepared for Nepali festival and daily puja rituals. {notes_clean}'.strip()
+        if notes_clean
+        else f'Authentic {name_en} suitable for Nepali festivals and daily household puja rituals.'
+    )
+    desc_ne = f'नेपाली चाडपर्व तथा दैनिक पूजापाठका लागि उपयुक्त {name_en}।'
+    return {
+        'name_ne': name_en,
+        'description_en': desc_en,
+        'description_ne': desc_ne,
+        'suggested_category_id': fallback_cat.id if fallback_cat else None,
+        'suggested_category_name': fallback_cat.name_en if fallback_cat else None,
+        'source': 'local_fallback',
+    }
+
+
+def get_product_recommendations(product, *, limit=5, request=None):
+    """
+    Recommend complementary verified in-stock products ("Frequently Bought Together"),
+    prioritizing products from the same shop (single-shop COD checkout) and co-occurring
+    in festival checklists.
+    """
+    festival_ids = list(
+        PujaItem.objects.filter(product=product).values_list('festival_id', flat=True)
+    )
+    cooccurring_ids = set(
+        PujaItem.objects.filter(festival_id__in=festival_ids, product__isnull=False)
+        .exclude(product_id=product.id)
+        .values_list('product_id', flat=True)
+    )
+
+    candidates = list(
+        verified_public_products_qs().exclude(id=product.id)
+    )
+    scored = []
+    for cand in candidates:
+        score = 0
+        if cand.shop_id == product.shop_id:
+            score += 100
+        if cand.id in cooccurring_ids:
+            score += 40
+        if cand.category_id and cand.category_id != product.category_id:
+            score += 15
+        elif cand.category_id == product.category_id:
+            score += 8
+        if cand.shop.city.strip().lower() == product.shop.city.strip().lower():
+            score += 5
+        scored.append((score, -float(cand.effective_price), cand))
+
+    scored.sort(key=lambda item: (-item[0], -item[1], item[2].id))
+    top_products = [entry[2] for entry in scored[:limit]]
+    return _serialize_products(top_products, request)
+
+
+def fuzzy_search(*, query, city='', request=None):
+    """Spelling-tolerant bilingual search across verified in-stock products and festivals."""
+    clean_query = (query or '').strip()
+    clean_city = (city or '').strip()
+    if not clean_query:
+        return {'query': '', 'city': clean_city, 'products': [], 'festivals': []}
+
+    product_qs = verified_public_products_qs(city=clean_city or None)
+    scored_products = []
+    for prod in product_qs:
+        score = fuzzy_score(
+            clean_query,
+            prod.name_en,
+            prod.name_ne,
+            prod.description_en,
+            prod.category.name_en if prod.category else '',
+        )
+        if score >= 0.55:
+            scored_products.append((score, prod))
+    scored_products.sort(key=lambda item: (-item[0], item[1].id))
+    matched_products = [entry[1] for entry in scored_products[:10]]
+
+    scored_festivals = []
+    for fest in Festival.objects.all():
+        score = fuzzy_score(
+            clean_query,
+            fest.name_en,
+            fest.name_ne,
+            fest.slug,
+            fest.tradition,
+        )
+        if score >= 0.58:
+            scored_festivals.append((score, fest))
+    scored_festivals.sort(key=lambda item: (-item[0], item[1].date_start))
+    matched_festivals = [entry[1] for entry in scored_festivals[:5]]
+
+    return {
+        'query': clean_query,
+        'city': clean_city,
+        'products': _serialize_products(matched_products, request),
+        'festivals': FestivalListSerializer(
+            matched_festivals, many=True, context={'request': request}
+        ).data,
+    }
+
+
+def get_seller_demand_alerts(seller_user):
+    """
+    Identify upcoming festivals in the next 45 days (Asia/Kathmandu) and match
+    their PujaItems against the seller's own shop inventory for restock / opportunity alerts.
+    """
+    today = timezone.localdate()
+    horizon = today + timedelta(days=UPCOMING_DEMAND_WINDOW_DAYS)
+
+    seller_products = list(
+        Product.objects.select_related('shop', 'category').filter(shop__owner=seller_user)
+    )
+    seller_product_ids = {p.id for p in seller_products}
+    seller_shops_exist = Shop.objects.filter(owner=seller_user).exists()
+
+    low_stock_global = [
+        {
+            'id': p.id,
+            'name_en': p.name_en,
+            'name_ne': p.name_ne,
+            'stock': p.stock,
+            'is_available': p.is_available,
+            'shop_name': p.shop.name,
+        }
+        for p in seller_products
+        if p.stock <= DEFAULT_LOW_STOCK_THRESHOLD or not p.is_available
+    ]
+
+    upcoming_festivals = list(
+        Festival.objects.filter(date_start__gte=today, date_start__lte=horizon)
+        .prefetch_related('puja_items')
+        .order_by('date_start')
+    )
+
+    alerts = []
+    for fest in upcoming_festivals:
+        high_demand_items = []
+        matched_low_stock = {}
+
+        for item in fest.puja_items.all():
+            seller_matches = []
+            if item.product_id in seller_product_ids:
+                exact_prod = next((p for p in seller_products if p.id == item.product_id), None)
+                if exact_prod:
+                    seller_matches.append(exact_prod)
+            else:
+                for prod in seller_products:
+                    if fuzzy_score(item.name_en, prod.name_en, prod.name_ne) >= 0.72:
+                        seller_matches.append(prod)
+
+            high_demand_items.append(
+                {
+                    'name_en': item.name_en,
+                    'name_ne': item.name_ne,
+                    'quantity': item.quantity,
+                    'is_essential': item.is_essential,
+                    'seller_has_match': len(seller_matches) > 0,
+                }
+            )
+            for prod in seller_matches:
+                if prod.stock <= DEFAULT_LOW_STOCK_THRESHOLD or not prod.is_available:
+                    matched_low_stock[prod.id] = {
+                        'id': prod.id,
+                        'name_en': prod.name_en,
+                        'name_ne': prod.name_ne,
+                        'stock': prod.stock,
+                        'is_available': prod.is_available,
+                        'shop_name': prod.shop.name,
+                    }
+
+        festival_low_stock = list(matched_low_stock.values()) or low_stock_global[:5]
+        alerts.append(
+            {
+                'festival_id': fest.id,
+                'festival_slug': fest.slug,
+                'festival_name_en': fest.name_en,
+                'festival_name_ne': fest.name_ne,
+                'date_start': fest.date_start.isoformat(),
+                'days_until': (fest.date_start - today).days,
+                'high_demand_items': high_demand_items[:8],
+                'low_stock_products': festival_low_stock,
+            }
+        )
+
+    return {
+        'window_days': UPCOMING_DEMAND_WINDOW_DAYS,
+        'has_shop': seller_shops_exist,
+        'low_stock_products': low_stock_global,
+        'alerts': alerts,
+    }
+
+
+def scan_handwritten_list(*, image_base64, mime_type='image/jpeg', city='', request=None):
+    """Extract puja items via Groq multimodal vision and match them to local verified products."""
+    system_prompt = (
+        'You transcribe handwritten or printed Nepali and English puja shopping lists from photos. '
+        'Extract each line item and its quantity (use "1 pack" if unspecified). '
+        'Return ONLY JSON matching: {"items": [{"raw_text": "...", "quantity": "..."}]}.'
+    )
+    user_content = [
+        {
+            'type': 'text',
+            'text': 'Transcribe every puja checklist item and quantity visible in this image as JSON.',
+        },
+        {
+            'type': 'image_url',
+            'image_url': {'url': f'data:{mime_type};base64,{image_base64}'},
+        },
+    ]
+
+    groq_result = call_groq_chat(
+        [
+            {'role': 'system', 'content': system_prompt},
+            {'role': 'user', 'content': user_content},
+        ],
+        model=settings.GROQ_VISION_MODEL,
+        expect_json=True,
+        timeout=20,
+    )
+
+    if groq_result is None or not isinstance(groq_result.get('items'), list):
+        return {
+            'extracted_items': [],
+            'unmatched_count': 0,
+            'source': 'local_fallback',
+            'notice': (
+                'Vision scanning is temporarily unavailable (check GROQ_API_KEY configuration). '
+                'You can still search items directly in the Marketplace.'
+            ),
+        }
+
+    extracted_items = []
+    unmatched_count = 0
+    for row in groq_result['items']:
+        if not isinstance(row, dict):
+            continue
+        raw_text = str(row.get('raw_text') or '').strip()
+        quantity = str(row.get('quantity') or '').strip() or '1'
+        if not raw_text:
+            continue
+        matches = find_best_matching_products(
+            raw_text,
+            city=city,
+            limit=1,
+            min_score=0.55,
+        )
+        matched_serialized = (
+            ProductSerializer(matches[0], context={'request': request}).data
+            if matches
+            else None
+        )
+        if matched_serialized is None:
+            unmatched_count += 1
+        extracted_items.append(
+            {
+                'raw_text': raw_text,
+                'quantity': quantity,
+                'matched_product': matched_serialized,
+            }
+        )
+
+    return {
+        'extracted_items': extracted_items,
+        'unmatched_count': unmatched_count,
+        'source': 'groq',
+    }
