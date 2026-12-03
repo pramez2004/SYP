@@ -13,7 +13,14 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from apps.festivals.models import Festival, PujaItem, RitualStep
+from apps.festivals.models import (
+    Festival,
+    LifeRitual,
+    LifeRitualItem,
+    LifeRitualStep,
+    PujaItem,
+    RitualStep,
+)
 from apps.marketplace.models import Category, Product, Shop
 
 User = get_user_model()
@@ -441,6 +448,46 @@ class AIAssistantTests(APITestCase):
         self.assertEqual(first_req.get_header('Accept'), 'application/json')
         self.assertIn('response_format', json.loads(first_req.data.decode('utf-8')))
         self.assertNotIn('response_format', json.loads(second_req.data.decode('utf-8')))
+
+    @override_settings(GROQ_API_KEY='')
+    def test_chat_answers_life_ritual_nwaran_and_pasni_grounded(self):
+        nwaran = LifeRitual.objects.create(
+            slug='nwaran',
+            name_en='Nwaran (Naming Ceremony)',
+            name_ne='न्वारन (नामकरण संस्कार)',
+            category='sanskar',
+            tradition='hinduism',
+            timing_note_en='9th or 11th day after birth',
+            timing_note_ne='९ औं वा ११ औं दिन',
+            needs_pandit=True,
+        )
+        LifeRitualStep.objects.create(
+            ritual=nwaran,
+            order=1,
+            title_en='Surya Darshan & Gahat Purification',
+            title_ne='सूर्य दर्शन र गहुँत शुद्धीकरण',
+        )
+        LifeRitualItem.objects.create(
+            ritual=nwaran,
+            name_en='Clay Diyo Lamps',
+            name_ne='माटोको दियो',
+            quantity='1 set',
+            is_essential=True,
+            product=self.diyo_product,
+        )
+
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+        res = self.client.post(
+            url,
+            {'message': 'What do I need for Nwaran?', 'city': 'Damak', 'language': 'en'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn('Nwaran', res.data['reply'])
+        self.assertIn('9th or 11th day after birth', res.data['reply'])
+        returned_ids = [p['id'] for p in res.data['suggested_products']]
+        self.assertIn(self.diyo_product.id, returned_ids)
 
     # ------------------------------------------------------------------
     # 2. POST /api/ai/seller-helper/

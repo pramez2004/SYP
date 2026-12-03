@@ -12,7 +12,12 @@ from drf_spectacular.views import (
     SpectacularRedocView,
 )
 from apps.authentication.views import LoginView
-from apps.festivals.views import RitualStepViewSet, PujaItemViewSet
+from apps.festivals.views import (
+    LifeRitualItemViewSet,
+    LifeRitualStepViewSet,
+    PujaItemViewSet,
+    RitualStepViewSet,
+)
 from rest_framework import permissions as drf_permissions
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.response import Response
@@ -33,6 +38,8 @@ def health_check(request):
 festivals_extra_router = DefaultRouter()
 festivals_extra_router.register('festival-rituals', RitualStepViewSet, basename='festival-ritual')
 festivals_extra_router.register('festival-items', PujaItemViewSet, basename='festival-item')
+festivals_extra_router.register('ritual-steps', LifeRitualStepViewSet, basename='ritual-step')
+festivals_extra_router.register('ritual-items', LifeRitualItemViewSet, basename='ritual-item')
 
 urlpatterns = [
     # Admin
@@ -48,6 +55,7 @@ urlpatterns = [
     # App API endpoints
     path('api/auth/', include('apps.authentication.urls')),
     path('api/festivals/', include('apps.festivals.urls')),
+    path('api/rituals/', include('apps.festivals.ritual_urls')),
     path('api/marketplace/', include('apps.marketplace.urls')),
     path('api/orders/', include('apps.orders.urls')),
     path('api/ai/', include('apps.ai_assistant.urls')),

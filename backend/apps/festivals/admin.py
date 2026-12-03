@@ -1,5 +1,12 @@
 from django.contrib import admin
-from .models import Festival, RitualStep, PujaItem
+from .models import (
+    Festival,
+    LifeRitual,
+    LifeRitualItem,
+    LifeRitualStep,
+    PujaItem,
+    RitualStep,
+)
 
 
 class RitualStepInline(admin.TabularInline):
@@ -20,3 +27,23 @@ class FestivalAdmin(admin.ModelAdmin):
     search_fields = ('name_en', 'name_ne')
     prepopulated_fields = {'slug': ('name_en',)}
     inlines = [RitualStepInline, PujaItemInline]
+
+
+class LifeRitualStepInline(admin.TabularInline):
+    model = LifeRitualStep
+    extra = 1
+    ordering = ['order']
+
+
+class LifeRitualItemInline(admin.TabularInline):
+    model = LifeRitualItem
+    extra = 1
+
+
+@admin.register(LifeRitual)
+class LifeRitualAdmin(admin.ModelAdmin):
+    list_display = ('name_en', 'name_ne', 'category', 'tradition', 'needs_pandit', 'is_featured')
+    list_filter = ('category', 'tradition', 'needs_pandit', 'is_featured')
+    search_fields = ('name_en', 'name_ne', 'timing_note_en', 'timing_note_ne')
+    prepopulated_fields = {'slug': ('name_en',)}
+    inlines = [LifeRitualStepInline, LifeRitualItemInline]
