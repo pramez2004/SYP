@@ -141,7 +141,7 @@ curl -i -X DELETE "$BASE_URL/api/festivals/demo-fest/" \
 ---
 
 ## Known Limitations
-1. **Unverified festival dates:** Seed dates in `seed_data.py` are sourced from public holiday lists for 2083/2084 BS and must still be verified against the official Nepali Patro (Nepal Panchanga Nirnayak Samiti). **Buddha Jayanti (2027)** and **Maghe Sankranti (2083)** are omitted until confirmed.
+1. **2083/2084 festival dates verified:** All 2083 BS seed dates in `seed_data.py` have been verified against Hamro Patro / Saral Patro, and 2084 BS dates against AstroFusion / Sacred Trails (pending final Nepal Gazette 2084 public-holiday notice). **Udhauli Parva / Yomari Punhi**, **Maghe Sankranti**, **Saraswati Puja**, and **Buddha Jayanti (2027)** have been added alongside the existing 8 festivals (`12` seeded festivals total).
 2. **No backend `?lang=` parameter:** Both `_en` and `_ne` fields are returned together; language selection is handled client-side.
 3. **Expo Go AsyncStorage compatibility:** `@react-native-async-storage/async-storage` must stay pinned at `2.2.0` (3.x is not bundled in Expo Go and fails at runtime).
 4. **Marketplace / cart deferred to Sprint 3:** Marketplace, cart, orders, and seller shop/product mobile screens remain on `full-system` until Sprint 3.

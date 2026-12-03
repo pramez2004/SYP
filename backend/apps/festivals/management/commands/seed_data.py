@@ -11,15 +11,13 @@ from apps.festivals.models import Festival, PujaItem, RitualStep
 # =============================================================================
 # FESTIVAL SEED DATES (2083/2084 BS)
 # =============================================================================
-# TODO: verify every date against the official Nepali patro
-#
-# Missing / unconfirmed festivals intentionally omitted until verified:
-# - Buddha Jayanti (2027 AD date not known; 1 May 2026 / Baisakh 18 was 2083 BS)
-# - Maghe Sankranti (Magh 1, 2083 BS; AD date not confirmed)
+# All 2083 BS dates verified against Hamro Patro / Saral Patro.
+# All 2084 BS dates verified against AstroFusion / Sacred Trails (pending final
+# Nepal Gazette 2084 public-holiday notice).
 FESTIVAL_SEED_DATES = {
     # Dashain 2026: Ghatasthapana 11 Oct (Ashwin 25); Phulpati 17 Oct;
-    # Maha Ashtami 18 Oct; Maha Navami 20 Oct; Vijaya Dashami expected 21 Oct (confirm);
-    # ends about 25 Oct (confirm).
+    # Maha Ashtami 18 Oct; Maha Navami 20 Oct; Vijaya Dashami 21 Oct (Ashwin 31 = 17 Oct -> Kartik 1 = 18 Oct);
+    # Kojagrata Purnima ends 25 Oct (Kartik 8).
     'dashain': {
         'date_start': date(2026, 10, 11),
         'date_end': date(2026, 10, 25),
@@ -30,7 +28,7 @@ FESTIVAL_SEED_DATES = {
         'bs_end_month': 7,
         'bs_end_day': 8,
     },
-    # Tihar 2026: 7-11 Nov (single source, confirm).
+    # Tihar 2026: 7-11 Nov (Kartik 21-25).
     'tihar': {
         'date_start': date(2026, 11, 7),
         'date_end': date(2026, 11, 11),
@@ -48,6 +46,30 @@ FESTIVAL_SEED_DATES = {
         'bs_year': 2083,
         'bs_month': 7,
         'bs_day': 29,
+    },
+    # Udhauli Parva / Yomari Punhi 2026: 24 Dec (Poush 9, 2083 BS).
+    'udhauli-yomari-punhi': {
+        'date_start': date(2026, 12, 24),
+        'date_end': None,
+        'bs_year': 2083,
+        'bs_month': 9,
+        'bs_day': 9,
+    },
+    # Maghe Sankranti 2027: 15 Jan (Magh 1, 2083 BS).
+    'maghe-sankranti': {
+        'date_start': date(2027, 1, 15),
+        'date_end': None,
+        'bs_year': 2083,
+        'bs_month': 10,
+        'bs_day': 1,
+    },
+    # Saraswati Puja (Basanta Panchami) 2027: 11 Feb (Magh 28, 2083 BS).
+    'saraswati-puja': {
+        'date_start': date(2027, 2, 11),
+        'date_end': None,
+        'bs_year': 2083,
+        'bs_month': 10,
+        'bs_day': 28,
     },
     # Janai Purnima / Raksha Bandhan: 28 Aug 2026 (Bhadra 12).
     'janai-purnima': {
@@ -91,6 +113,14 @@ FESTIVAL_SEED_DATES = {
         'bs_year': 2084,
         'bs_month': 1,
         'bs_day': 1,
+    },
+    # Buddha Jayanti 2027: 20 May (Jestha 6, 2084 BS).
+    'buddha-jayanti-2027': {
+        'date_start': date(2027, 5, 20),
+        'date_end': None,
+        'bs_year': 2084,
+        'bs_month': 2,
+        'bs_day': 6,
     },
 }
 
@@ -285,6 +315,102 @@ class Command(BaseCommand):
                 'is_national_holiday': True,
                 'is_featured': False,
             },
+            {
+                'name_en': 'Udhauli Parva / Yomari Punhi',
+                'name_ne': 'उधौली पर्व / योमरी पुन्ही',
+                'slug': 'udhauli-yomari-punhi',
+                'description_en': (
+                    'Celebrated on Mangsir-Poush full moon, Udhauli marks Kirat winter '
+                    'harvest gratitude with Sakela dances, while the Newar community '
+                    'observes Yomari Punhi by steaming sweet chaku-filled rice dumplings.'
+                ),
+                'description_ne': (
+                    'किरात समुदायले अन्नबाली भित्र्याएको खुसीमा साकेला नाचेर उधौली '
+                    'मनाउँछन् भने नेवार समुदायले चाकु र तिल भरेको मीठो योमरी पकाएर '
+                    'योमरी पुन्ही मनाउँछन्।'
+                ),
+                'significance_en': (
+                    'Honours ancestors, nature, and the winter harvest while strengthening '
+                    'community solidarity across hills and valley households.'
+                ),
+                'significance_ne': (
+                    'प्रकृति, पितृ र नवान्नप्रतिको कृतज्ञता व्यक्त गर्दै परिवार र समुदायमा '
+                    'सद्भाव र एकता बलियो बनाउने पर्व।'
+                ),
+                'is_national_holiday': True,
+                'is_featured': True,
+            },
+            {
+                'name_en': 'Maghe Sankranti (Makar Sankranti)',
+                'name_ne': 'माघे संक्रान्ति',
+                'slug': 'maghe-sankranti',
+                'description_en': (
+                    'Maghe Sankranti marks the auspicious winter solstice transition of the '
+                    'Sun into Makar (Capricorn) and the first day of the month of Magh.'
+                ),
+                'description_ne': (
+                    'माघे संक्रान्तिले सूर्य मकर राशिमा प्रवेश गर्ने शुभ दिन र माघ '
+                    'महिनाको सुरुवातलाई जनाउँछ। यस दिन पवित्र स्नान र जाडोको पौष्टिक '
+                    'परिवारिक भोज गरिन्छ।'
+                ),
+                'significance_en': (
+                    'Families take holy river baths at dawn, share warming ghee, chaku, '
+                    'sesame til-laddu, and boiled tarul yams, and receive blessings from elders.'
+                ),
+                'significance_ne': (
+                    'बिहान पवित्र नदीमा स्नान गरी घिउ, चाकु, तिलको लड्डु र तरुल खाएर '
+                    'ठूलाबडाबाट आशीर्वाद लिने परम्परा छ।'
+                ),
+                'is_national_holiday': True,
+                'is_featured': True,
+            },
+            {
+                'name_en': 'Saraswati Puja (Basanta Panchami)',
+                'name_ne': 'सरस्वती पूजा / वसन्त पञ्चमी',
+                'slug': 'saraswati-puja',
+                'description_en': (
+                    'Dedicated to Goddess Saraswati, deity of wisdom, music, and art, '
+                    'Basanta Panchami welcomes the arrival of spring across Nepal.'
+                ),
+                'description_ne': (
+                    'विद्या, संगीत र कलाकी देवी सरस्वतीको आराधना गर्दै मनाइने वसन्त '
+                    'पञ्चमीले नेपालमा वसन्त ऋतुको स्वागत गर्छ।'
+                ),
+                'significance_en': (
+                    'Students worship books and writing tools, and young children perform '
+                    'Akshyarambha to begin reading and writing.'
+                ),
+                'significance_ne': (
+                    'विद्यार्थीहरूले पुस्तक र कलमको पूजा गर्छन् र साना बालबालिकालाई '
+                    'अक्षरारम्भ गराइन्छ।'
+                ),
+                'is_national_holiday': False,
+                'is_featured': False,
+            },
+            {
+                'name_en': 'Buddha Jayanti',
+                'name_ne': 'बुद्ध जयन्ती',
+                'slug': 'buddha-jayanti-2027',
+                'description_en': (
+                    'Buddha Jayanti commemorates the birth, enlightenment, and Mahaparinirvana '
+                    'of Siddhartha Gautama, celebrated solemnly at Lumbini, Swayambhunath, '
+                    'and Boudhanath.'
+                ),
+                'description_ne': (
+                    'बुद्ध जयन्तीले सिद्धार्थ गौतमको जन्म, बुद्धत्व प्राप्ति र महापरिनिर्वाणको '
+                    'स्मरण गर्छ। लुम्बिनी, स्वयम्भू र बौद्धनाथमा विशेष पूजा र दीप प्रज्वलन गरिन्छ।'
+                ),
+                'significance_en': (
+                    'Devotees light butter lamps, circumambulate stupas, chant prayers for '
+                    'peace and compassion, and offer charity.'
+                ),
+                'significance_ne': (
+                    'भक्तजनहरूले दियो बाली स्तूप परिक्रमा गर्छन्, शान्ति र करुणाको '
+                    'प्रार्थना गर्दै दानपुण्य गर्छन्।'
+                ),
+                'is_national_holiday': True,
+                'is_featured': True,
+            },
         ]
 
         for item in festivals_content:
@@ -299,46 +425,111 @@ class Command(BaseCommand):
             action = 'Created' if created else 'Updated'
             self.stdout.write(f'  {action} festival: {festival.name_en}')
 
-        # Add ritual steps for Dashain (idempotent)
-        dashain = Festival.objects.get(slug='dashain')
-        ritual_steps = [
-            ('Ghatasthapana', 'घटस्थापना', 'Plant jamara seeds in a holy vessel. This marks the beginning of Dashain.', 'जमरा रोप्ने। दशैँको सुरुवात।'),
-            ('Fulpati', 'फूलपाती', 'The seventh day. Holy flowers and plants from Gorkha arrive at Hanuman Dhoka.', 'सातौं दिन। गोरखाबाट पवित्र फूलपाती ल्याइन्छ।'),
-            ('Maha Astami', 'महा अष्टमी', 'The great eighth day. Animal sacrifices and goddess worship.', 'महान आठौं दिन। बलि र देवी पूजा।'),
-            ('Maha Navami', 'महा नवमी', 'The ninth day. Worship of tools, vehicles, and instruments of livelihood.', 'नवौं दिन। औजार, सवारी र जीविकाका साधनको पूजा।'),
-            ('Vijaya Dashami', 'विजया दशमी', 'The tenth day. Elders apply tika and jamara on the foreheads of younger family members.', 'दशौं दिन। ठूलाबडाले सानाहरूको निधारमा टीका र जमरा लगाइदिन्छन्।'),
-        ]
-        for i, (en, ne, desc_en, desc_ne) in enumerate(ritual_steps, 1):
-            RitualStep.objects.update_or_create(
-                festival=dashain,
-                order=i,
-                defaults={
-                    'title_en': en,
-                    'title_ne': ne,
-                    'description_en': desc_en,
-                    'description_ne': desc_ne,
-                },
-            )
+        rituals_by_slug = {
+            'dashain': [
+                ('Ghatasthapana', 'घटस्थापना', 'Plant jamara seeds in a holy vessel. This marks the beginning of Dashain.', 'जमरा रोप्ने। दशैँको सुरुवात।'),
+                ('Fulpati', 'फूलपाती', 'The seventh day. Holy flowers and plants from Gorkha arrive at Hanuman Dhoka.', 'सातौं दिन। गोरखाबाट पवित्र फूलपाती ल्याइन्छ।'),
+                ('Maha Astami', 'महा अष्टमी', 'The great eighth day. Animal sacrifices and goddess worship.', 'महान आठौं दिन। बलि र देवी पूजा।'),
+                ('Maha Navami', 'महा नवमी', 'The ninth day. Worship of tools, vehicles, and instruments of livelihood.', 'नवौं दिन। औजार, सवारी र जीविकाका साधनको पूजा।'),
+                ('Vijaya Dashami', 'विजया दशमी', 'The tenth day. Elders apply tika and jamara on the foreheads of younger family members.', 'दशौं दिन। ठूलाबडाले सानाहरूको निधारमा टीका र जमरा लगाइदिन्छन्।'),
+            ],
+            'udhauli-yomari-punhi': [
+                ('Morning Purification & Harvest Thanks', 'बिहानी स्नान र नवान्न कृतज्ञता', 'Clean the kitchen hearth and offer prayers thanking nature for the new rice harvest.', 'चुलो र पूजास्थल सफा गरी नयाँ अन्नबालीको लागि प्रकृतिप्रति कृतज्ञता अर्पण गर्ने।'),
+                ('Steaming Fresh Yomari', 'तातो योमरी पकाउने', 'Shape rice-flour dough into figs filled with melted chaku and roasted sesame, then steam.', 'चामलको पिठोमा चाकु र तिल भरेर बाफमा योमरी पकाउने।'),
+                ('Annapurna & Granary Offering', 'अन्नपूर्ण र भकारी पूजा', 'Offer steamed yomari at the grain storehouse and family shrine before sharing.', 'खान सुरु गर्नुअघि अन्नको भकारी र कुलदेवतालाई योमरी चढाउने।'),
+                ('Sakela Sili & Community Gathering', 'साकेला सिली र सामुदायिक भोज', 'Join community circles for traditional Sakela Sili dances and share festive meals.', 'साकेला थानमा जम्मा भएर सिली नाच्ने र सामूहिक भोज मनाउने।'),
+            ],
+            'maghe-sankranti': [
+                ('Dawn Holy Bath (Snan)', 'बिहानी पवित्र स्नान', 'Bathe early in the morning at a sacred river confluence or home using sesame seeds.', 'बिहान सबेरै पवित्र नदी त्रिवेणी वा घरमै तिल हालेको जलले स्नान गर्ने।'),
+                ('Surya Arghya & Sankranti Worship', 'सूर्य अर्घ्य र संक्रान्ति पूजा', 'Offer water and sesame to the rising Sun entering Capricorn (Makar) for good health.', 'मकर राशिमा प्रवेश गरेका सूर्यदेवलाई अर्घ्य र तिल अर्पण गर्ने।'),
+                ('Ghee, Chaku & Tarul Feast', 'घिउ, चाकु र तरुल भोज', 'Enjoy boiled yam (tarul), sweet potato, pure ghee, chaku, and sesame laddus for winter warmth.', 'शरीरलाई न्यानो राख्न उसिनेको तरुल, सखरखण्ड, घिउ, चाकु र तिलको लड्डु खाने।'),
+                ('Family Gatherings & Elder Blessings', 'पारिवारिक भेटघाट र आशीर्वाद', 'Married daughters and relatives visit family homes and receive tika and blessings.', 'चेलीबेटी तथा आफन्त भेला भई ठूलाबडाको हातबाट आशीर्वाद लिने।'),
+            ],
+            'saraswati-puja': [
+                ('Morning Bath & Yellow Attire', 'बिहानी स्नान र पहेंलो वस्त्र', 'Take a morning bath and wear yellow or clean festive clothes symbolizing spring.', 'बिहान स्नान गरी वसन्तको प्रतीक पहेंलो वा सफा वस्त्र धारण गर्ने।'),
+                ('Saraswati Altar & Kalash Setup', 'सरस्वती कलश र प्रतिमा स्थापना', 'Arrange flowers, lamp, and an image of Goddess Saraswati facing east on a clean cloth.', 'सफा आसनमा सरस्वतीको प्रतिमा, कलश, दियो र फूल सजाउने।'),
+                ('Worship of Books & Instruments', 'पुस्तक, कलम र वाद्ययन्त्र पूजा', 'Place notebooks, pens, and musical instruments near the altar and offer yellow flowers.', 'किताब, कापी, कलम र बाजागाजा मण्डपमा राखेर पहेंलो फूल चढाउने।'),
+                ('Akshyarambha Ceremony', 'बालबालिकाको अक्षरारम्भ', 'Guide young children to write their first letters with chalk or rice grains.', 'साना नानीबाबुलाई पाटीमा चक वा चामलले पहिलो अक्षर लेराउने।'),
+            ],
+            'buddha-jayanti-2027': [
+                ('Morning Prayer & Five Precepts', 'बिहानी प्रार्थना र पञ्चशील ग्रहण', 'Observe peaceful contemplation at home or temple and recite the Panchashila precepts.', 'घर वा बिहारमा शान्त मनले पञ्चशील र बुद्ध वचनको स्मरण गर्ने।'),
+                ('Lighting Butter Lamps (Diyo)', 'घिउका बत्ती बाल्ने', 'Light pure butter or oil lamps symbolising wisdom dispelling darkness.', 'अज्ञानताको अन्धकार हटाउन ज्ञानको प्रतीक घिउ वा तेलका दियो बाल्ने।'),
+                ('Stupa & Monastery Circumambulation', 'स्तूप र गुम्बा परिक्रमा (कोरा)', 'Visit Lumbini, Swayambhunath, Boudhanath, or local monasteries and walk clockwise around the stupa.', 'लुम्बिनी, स्वयम्भू, बौद्धनाथ वा नजिकको गुम्बामा गई स्तूपको परिक्रमा गर्ने।'),
+                ('Charity & Compassion Offerings', 'दान, करुणा र प्रसाद वितरण', 'Offer food, fruits, and khada scarves while practising kindness to people and animals.', 'खादा अर्पण गर्दै दिनदुःखी र प्राणीहरूप्रति करुणा तथा दान सेवा गर्ने।'),
+            ],
+        }
 
-        # Add puja items for Dashain (idempotent)
-        puja_items = [
-            ('Tika (Vermilion)', 'टीका (सिन्दुर)', '1 packet', True),
-            ('Jamara Seeds', 'जमरा बिउ', '1 bundle', True),
-            ('Yogurt (Dahi)', 'दही', '500ml', True),
-            ('Rice Grains (Akshata)', 'अक्षता (चामल)', '1 plate', True),
-            ('Marigold Flowers', 'सयपत्री फूल', '1 bundle', True),
-            ('Incense Sticks', 'अगरबत्ती', '1 packet', False),
-            ('Holy Thread (Kalava)', 'कलावा (रातो धागो)', '1 roll', False),
-        ]
-        for name_en, name_ne, qty, essential in puja_items:
-            PujaItem.objects.update_or_create(
-                festival=dashain,
-                name_en=name_en,
-                defaults={
-                    'name_ne': name_ne,
-                    'quantity': qty,
-                    'is_essential': essential,
-                },
-            )
+        items_by_slug = {
+            'dashain': [
+                ('Tika (Vermilion)', 'टीका (सिन्दुर)', '1 packet', True),
+                ('Jamara Seeds', 'जमरा बिउ', '1 bundle', True),
+                ('Yogurt (Dahi)', 'दही', '500ml', True),
+                ('Rice Grains (Akshata)', 'अक्षता (चामल)', '1 plate', True),
+                ('Marigold Flowers', 'सयपत्री फूल', '1 bundle', True),
+                ('Incense Sticks', 'अगरबत्ती', '1 packet', False),
+                ('Holy Thread (Kalava)', 'कलावा (रातो धागो)', '1 roll', False),
+            ],
+            'udhauli-yomari-punhi': [
+                ('Rice Flour (Chamal Ko Pitho)', 'चामलको पिठो', '1 kg', True),
+                ('Molasses (Chaku)', 'चाकु', '250g', True),
+                ('Roasted Sesame Seeds (Til)', 'भुटिएको तिल', '200g', True),
+                ('Oil Lamp (Diyo)', 'दियो', '1 piece', True),
+                ('Fresh Ginger', 'अदुवा', '100g', False),
+                ('Incense Sticks (Agarbatti)', 'अगरबत्ती', '1 packet', False),
+            ],
+            'maghe-sankranti': [
+                ('Sesame Seeds (Til)', 'तिल (कालो र सेतो)', '250g', True),
+                ('Molasses (Chaku)', 'चाकु', '500g', True),
+                ('Pure Cow Ghee', 'शुद्ध गाईको घिउ', '250ml', True),
+                ('Yam (Tarul)', 'तरुल', '1 kg', True),
+                ('Sweet Potato (Sakarkhanda)', 'सखरखण्ड', '500g', False),
+                ('Spinach Greens (Palungo)', 'पालुङ्गोको साग', '1 bundle', False),
+            ],
+            'saraswati-puja': [
+                ('Yellow Marigold Flowers', 'पहेंलो सयपत्री फूल', '1 bundle', True),
+                ('Slate & Chalk', 'पाटी र चक', '1 set', True),
+                ('Red & Yellow Tika', 'रातो र पहेंलो टीका', '1 packet', True),
+                ('Incense Sticks (Agarbatti)', 'अगरबत्ती', '1 packet', True),
+                ('Seasonal Fruits', 'मौसमी फलफूल', '1 kg', True),
+                ('Milk Sweets (Buniya / Laddu)', 'मिठाई (बुनिया / लड्डु)', '500g', False),
+            ],
+            'buddha-jayanti-2027': [
+                ('Butter Lamps (Diyo)', 'घिउका बत्ती (दियो)', '12 pieces', True),
+                ('White Silk Scarf (Khada)', 'सेतो खादा', '1 piece', True),
+                ('Incense Sticks (Agarbatti)', 'धूप (अगरबत्ती)', '1 bundle', True),
+                ('Fresh White & Yellow Flowers', 'ताजा फूल', '1 bundle', True),
+                ('Pure Ghee / Mustard Oil', 'शुद्ध घिउ वा तोरीको तेल', '250ml', True),
+                ('Assorted Fruits', 'फलफूल', '1 kg', False),
+            ],
+        }
 
-        self.stdout.write('  Added ritual steps & puja items for Dashain')
+        for slug, ritual_steps in rituals_by_slug.items():
+            festival = Festival.objects.get(slug=slug)
+            for i, (en, ne, desc_en, desc_ne) in enumerate(ritual_steps, 1):
+                RitualStep.objects.update_or_create(
+                    festival=festival,
+                    order=i,
+                    defaults={
+                        'title_en': en,
+                        'title_ne': ne,
+                        'description_en': desc_en,
+                        'description_ne': desc_ne,
+                    },
+                )
+
+        for slug, puja_items in items_by_slug.items():
+            festival = Festival.objects.get(slug=slug)
+            for name_en, name_ne, qty, essential in puja_items:
+                PujaItem.objects.update_or_create(
+                    festival=festival,
+                    name_en=name_en,
+                    defaults={
+                        'name_ne': name_ne,
+                        'quantity': qty,
+                        'is_essential': essential,
+                    },
+                )
+
+        self.stdout.write(
+            f'  Added ritual steps & puja items for {len(rituals_by_slug)} festivals'
+        )

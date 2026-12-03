@@ -382,7 +382,7 @@ class FestivalAPITests(APITestCase):
     # --- Seed Command Idempotency ---
 
     def test_seed_data_command_runs_twice_without_duplicates(self):
-        """seed_data is idempotent and creates 8 festivals, 5 ritual steps, and 7 puja items."""
+        """seed_data is idempotent and seeds all 12 festivals with ritual steps & puja items."""
         out = StringIO()
         call_command('seed_data', stdout=out)
         count_fest_1 = Festival.objects.count()
@@ -393,10 +393,23 @@ class FestivalAPITests(APITestCase):
         self.assertEqual(Festival.objects.count(), count_fest_1)
         self.assertEqual(RitualStep.objects.count(), count_rit_1)
         self.assertEqual(PujaItem.objects.count(), count_item_1)
-        # 3 setup festivals + 8 seeded festivals = 11 total
-        self.assertEqual(Festival.objects.count(), 11)
+        # 3 setup festivals + 12 seeded festivals = 15 total
+        self.assertEqual(Festival.objects.count(), 15)
         self.assertEqual(RitualStep.objects.filter(festival__slug='dashain').count(), 5)
         self.assertEqual(PujaItem.objects.filter(festival__slug='dashain').count(), 7)
+        for new_slug in (
+            'udhauli-yomari-punhi',
+            'maghe-sankranti',
+            'saraswati-puja',
+            'buddha-jayanti-2027',
+        ):
+            self.assertTrue(Festival.objects.filter(slug=new_slug).exists())
+            self.assertGreaterEqual(
+                RitualStep.objects.filter(festival__slug=new_slug).count(), 4
+            )
+            self.assertGreaterEqual(
+                PujaItem.objects.filter(festival__slug=new_slug).count(), 5
+            )
 
     # --- Timezone Regression ---
 
