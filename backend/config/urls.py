@@ -13,10 +13,22 @@ from drf_spectacular.views import (
 )
 from apps.authentication.views import LoginView
 from apps.festivals.views import RitualStepViewSet, PujaItemViewSet
+from rest_framework import permissions as drf_permissions
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.response import Response
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import (
     TokenRefreshView,
 )
+
+
+@api_view(['GET'])
+@permission_classes([drf_permissions.AllowAny])
+@throttle_classes([])
+def health_check(request):
+    """Public service health check endpoint."""
+    return Response({'status': 'ok', 'service': 'chaad-baad-api'})
+
 
 festivals_extra_router = DefaultRouter()
 festivals_extra_router.register('festival-rituals', RitualStepViewSet, basename='festival-ritual')
@@ -25,6 +37,9 @@ festivals_extra_router.register('festival-items', PujaItemViewSet, basename='fes
 urlpatterns = [
     # Admin
     path('admin/', admin.site.urls),
+
+    # Health check
+    path('api/health/', health_check, name='health-check'),
 
     # JWT Authentication
     path('api/token/', LoginView.as_view(), name='token_obtain_pair'),

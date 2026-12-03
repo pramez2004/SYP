@@ -76,6 +76,24 @@ class ShopVerifySerializer(serializers.Serializer):
         return attrs
 
 
+class ShopAdminSerializer(serializers.ModelSerializer):
+    """Admin moderation serializer exposing owner identity, verification, and status flags."""
+
+    owner_username = serializers.CharField(source='owner.username', read_only=True)
+    owner_email = serializers.EmailField(source='owner.email', read_only=True)
+    owner_name = serializers.CharField(source='owner.get_full_name', read_only=True)
+    product_count = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = Shop
+        fields = [
+            'id', 'name', 'description', 'phone', 'city', 'address',
+            'is_verified', 'is_active', 'rating', 'total_reviews',
+            'owner', 'owner_username', 'owner_email', 'owner_name',
+            'product_count', 'created_at',
+        ]
+
+
 class ProductSerializer(serializers.ModelSerializer):
     shop_name = serializers.CharField(source='shop.name', read_only=True)
     shop_city = serializers.CharField(source='shop.city', read_only=True)

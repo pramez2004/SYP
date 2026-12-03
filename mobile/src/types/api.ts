@@ -269,3 +269,93 @@ export interface OrderQueryParams {
   status?: OrderStatus;
   shop?: number;
 }
+
+export interface AdminUser {
+  id: number;
+  username: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+  phone_number: string;
+  city: string;
+  role: 'customer' | 'seller' | 'admin';
+  is_active: boolean;
+  date_joined: string;
+}
+
+export interface AdminUserUpdatePayload {
+  is_active?: boolean;
+  role?: 'customer' | 'seller' | 'admin';
+}
+
+export interface AdminShop {
+  id: number;
+  name: string;
+  description: string;
+  phone: string;
+  city: string;
+  address: string;
+  is_verified: boolean;
+  is_active: boolean;
+  rating: string;
+  total_reviews: number;
+  owner: number;
+  owner_username: string;
+  owner_email: string;
+  owner_name: string;
+  product_count: number;
+  created_at: string;
+}
+
+export interface AdminShopListParams {
+  is_verified?: boolean;
+  is_active?: boolean;
+  city?: string;
+  search?: string;
+}
+
+export interface AdminShopVerifyPayload {
+  is_verified?: boolean;
+  is_active?: boolean;
+}
+
+export interface AdminTopShop {
+  shop_id: number;
+  shop_name: string;
+  city: string;
+  delivered_orders: number;
+  delivered_revenue: string;
+}
+
+export interface AdminSummaryResponse {
+  users: {
+    total: number;
+    customers: number;
+    sellers: number;
+    admins: number;
+    active: number;
+  };
+  shops: {
+    total: number;
+    verified: number;
+    pending_verification: number;
+    inactive: number;
+  };
+  festivals: {
+    total: number;
+    upcoming: number;
+  };
+  products: {
+    total: number;
+    available: number;
+    out_of_stock: number;
+  };
+  orders: {
+    total: number;
+    by_status: Record<OrderStatus, number>;
+    delivered_revenue: string;
+    estimated_commission_5pct: string;
+    estimated_commission_10pct: string;
+  };
+  top_shops: AdminTopShop[];
+}

@@ -159,6 +159,9 @@ python manage.py test --settings=config.settings_test
 | GET | `/api/orders/{id}/` | Retrieve full order detail with snapshotted `items` | Scoped owner / Admin |
 | POST | `/api/orders/{id}/update_status/` | Strict forward status transition (`confirmed` → `packed` → `out_for_delivery` → `delivered`, or `cancelled`) | Shop owner |
 | POST | `/api/orders/{id}/cancel/` | Cancel own `placed` order and restore product stock | Customer owner |
+| GET | `/api/marketplace/shops/admin-list/` | Admin moderation queue for all shops (`?is_verified=`, `?is_active=`, `?city=`, `?search=`) | Admin |
+| GET | `/api/orders/admin-summary/` | Platform aggregates (users, shops, festivals, products, COD revenue/commission, `top_shops`) | Admin |
+| GET | `/api/health/` | Service health check (`{"status": "ok", "service": "chaad-baad-api"}`) | Public |
 
 Note on language toggle: festival endpoints return both English (`_en`) and Nepali (`_ne`) fields (plus `date_bs.en` / `date_bs.ne`) in every response so the client handles language switching without a backend `?lang=` query parameter.
 
