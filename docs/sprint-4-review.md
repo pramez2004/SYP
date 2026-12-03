@@ -1,4 +1,6 @@
-# Sprint 4 Review — Cart, Cash-on-Delivery Checkout & Orders
+# Sprint 4 Review — Cart, Cash-on-Delivery Checkout & Orders (Backend & Mobile)
+
+## Deliverables Implemented (Phases A, B & C)
 
 ## Deliverables Implemented (Phase A & Phase B)
 
@@ -24,7 +26,15 @@
 
 - **Django Admin & Feature Testing**:
   - `Order` (with `OrderItemInline`) and `CartItem` registered in `backend/apps/orders/admin.py`.
-  - Comprehensive DRF `APITestCase` coverage in `backend/apps/orders/tests.py`.
+  - Comprehensive DRF `APITestCase` coverage in `backend/apps/orders/tests.py` (`45` total backend tests passing).
+
+- **Mobile Cart, Checkout & Orders (Phase C)**:
+  - API types & service (`mobile/src/constants/config.ts`, `mobile/src/types/api.ts`, `mobile/src/services/orderService.ts`).
+  - Add-to-Cart controls (`ProductDetailScreen.tsx` quantity stepper + inline feedback + header Cart icon; `FestivalDetailScreen.tsx` checklist quick-add alongside product link & local `AsyncStorage` ticks; `MarketplaceScreen.tsx` header Cart button with live item count badge).
+  - Customer `CartScreen.tsx`: quantity steppers, item removal, Clear Cart confirm, and `KeyboardAvoidingView` COD checkout card (city chips, address/phone/note inputs, `Place COD Order`).
+  - Customer `OrdersScreen.tsx` and Seller `SellerOrdersScreen.tsx`: status filter chips, order item summaries, visual 5-step progress tracker, customer cancel (`placed` only with confirm), seller state-machine progression (`placed` -> `confirmed` -> `packed` -> `out_for_delivery` -> `delivered`), and role-aware `OrdersTab` + **Profile -> Seller Portal -> Incoming Orders** entry.
+  - Synchronized EN/NE translations (`mobile/src/i18n/en.ts`, `mobile/src/i18n/ne.ts`) and manual phone QA checklist (`docs/sprint-4-mobile-test.md`).
+  - Mobile checks: `npx tsc --noEmit` (0 errors) and `npx expo export --platform android` clean bundle.
 
 ---
 
@@ -149,6 +159,6 @@ curl -s "$BASE_URL/api/marketplace/products/$PROD_ID/" | python3 -c "import sys,
 ---
 
 ## Known Limitations
-1. **Mobile Cart, Checkout & Orders screens pending (Phase C):** Mobile UI for Cart, Checkout, Customer Orders, Order Detail, Seller Orders, and *Add to Cart* actions on `ProductDetail` / `FestivalDetail` will be added in Sprint 4 Phase C.
-2. **Digital payments (eSewa / Khalti) deferred:** Orders support Cash on Delivery (`payment_method='cod'`) only in Sprint 4; digital payment gateways and SMS alerts remain outside Sprint 4 MVP scope.
-3. **Single-city checkout restriction:** All shops in a single checkout must match the selected `delivery_city` (case-insensitive); cross-city baskets return `400` with the conflicting shop/city name.
+1. **Digital payments (eSewa / Khalti) & SMS alerts deferred:** Orders support Cash on Delivery (`payment_method='cod'`) only in the Sprint 4 MVP; digital payment gateways and SMS alerts remain future/Sprint 5 integrations.
+2. **Single-city checkout restriction:** All shops in a single checkout must match the selected `delivery_city` (case-insensitive); cross-city baskets return `400` with the conflicting shop/city name.
+3. **Physical-device mobile test checklist pending sign-off:** Automated TypeScript compilation and Expo Android bundle export passed cleanly; the manual phone walkthrough is recorded with open `Result` cells in `docs/sprint-4-mobile-test.md`.
