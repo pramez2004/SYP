@@ -2,7 +2,7 @@
 
 **Project:** Chaad Baad (चाडबाड) — Bilingual Nepali Festival Calendar, Puja Guide & Local Marketplace  
 **Program:** B.Sc. (Hons) Computing / BIT — Second Year Project (SYP)  
-**Repository Branch Scope:** Written against `sprint-4` (full Sprint 1–4 MVP implemented across backend and mobile: Auth, Festivals, Marketplace, and Cart & COD Orders), with Sprint 5 / future external payment & SMS gateways noted separately.
+**Repository Branch Scope:** Written against `sprint-5` (**Sprints 1–5 Complete Final System** implemented across backend and mobile: Auth, Festivals, Marketplace, Cart & COD Orders, and Admin Portal/Reporting), with external eSewa/Khalti and Sparrow SMS gateways noted as post-SYP future integrations.
 
 ---
 
@@ -12,8 +12,8 @@ To keep this document strictly aligned with the codebase on GitHub:
 
 | Label | Meaning |
 |---|---|
-| **Currently Implemented (Sprints 1–4)** | Present and runnable on `sprint-4` (`apps.authentication`, `apps.festivals`, `apps.marketplace`, `apps.orders`, `PujaItem.product` link, and the complete mobile app covering Auth, Home, Calendar, Festival Detail, Marketplace, Shop/Product Detail, Cart & COD Checkout, Customer & Seller Orders, Profile, and Seller Portal). |
-| **Planned (Sprint 5 / Post-MVP)** | External **eSewa / Khalti** payment gateways and **Sparrow SMS** / production SMTP notifications. |
+| **Currently Implemented (Sprints 1–5 — Complete Final System)** | Present and runnable across `authentication`, `festivals`, `marketplace`, `orders`, health/admin APIs (`/api/health/`, `/api/marketplace/shops/admin-list/`, `/api/orders/admin-summary/`), and the complete mobile app (Auth, Home, Calendar, Festival Detail, Marketplace, Shop/Product Detail, Cart & COD Checkout, Customer & Seller Orders, Profile, Seller Portal, and Admin Portal). |
+| **Future External Integrations (Post-MVP)** | External **eSewa / Khalti** digital payment gateways and **Sparrow SMS** / production SMTP notifications. |
 | **Future Scope (Post-SYP)** | Post-graduation roadmap ideas beyond the SYP scope (Pandit booking, multi-tradition calendars, automated push notifications). |
 
 ---
@@ -24,38 +24,38 @@ Chaad Baad (चाडबाड) helps Nepali families track upcoming festivals i
 
 The system follows a **three-tier client–API–database architecture**:
 
-1. **Client Tier (Currently Implemented — Sprints 1–4):** An **Expo React Native + TypeScript** mobile application communicating over HTTPS/JSON via Axios, storing JWT tokens, language preferences, and checklist ticks locally in `AsyncStorage`.
-2. **Application / API Tier (Currently Implemented — Sprints 1–4):** A stateless **Django 5 + Django REST Framework** backend exposing version-independent `/api/...` REST endpoints, secured with **SimpleJWT** bearer tokens, role-based permissions, and scoped rate throttling. Interactive OpenAPI documentation is generated via **drf-spectacular** (`/api/docs/`, `/api/redoc/`).
+1. **Client Tier (Currently Implemented — Sprints 1–5):** An **Expo React Native + TypeScript** mobile application communicating over HTTPS/JSON via Axios, storing JWT tokens, language preferences, and checklist ticks locally in `AsyncStorage`.
+2. **Application / API Tier (Currently Implemented — Sprints 1–5):** A stateless **Django 5 + Django REST Framework** backend exposing version-independent `/api/...` REST endpoints, secured with **SimpleJWT** bearer tokens, role-based permissions, health probe (`/api/health/`), and scoped rate throttling. Interactive OpenAPI documentation is generated via **drf-spectacular** (`/api/docs/`, `/api/redoc/`).
 3. **Data & External Services Tier:**
    - **Currently Implemented:** **PostgreSQL 16** (`postgres:16-alpine` via Docker Compose) for development/production persistence, and **SQLite in-memory** (`config/settings_test.py`) for automated tests.
-   - **Planned / Future External Integrations:** **eSewa / Khalti** payment gateways (Sprint 5), **Sparrow SMS** notifications (Sprint 5), and **SMTP email service** replacing Django's console email backend for production password resets.
+   - **Future External Integrations:** **eSewa / Khalti** payment gateways, **Sparrow SMS** notifications, and **SMTP email service** replacing Django's console email backend for production password resets.
 
 ```mermaid
 flowchart TB
-    subgraph Client["Presentation Tier (Mobile App - Implemented Sprints 1-4)"]
-        RN["Expo React Native + TypeScript\n(Auth, Home, Calendar, Marketplace, Cart, Orders, Profile, Seller)"]
+    subgraph Client["Presentation Tier (Mobile App - Implemented Sprints 1-5)"]
+        RN["Expo React Native + TypeScript\n(Auth, Home, Calendar, Marketplace, Cart, Orders, Seller, Admin)"]
         AS["AsyncStorage (v2.2.0)\nJWT Tokens, Language, Checklist Ticks"]
         RN <--> AS
     end
 
     subgraph API["Application Tier (Django 5 + DRF)"]
-        Auth["apps.authentication\nJWT Login, Register, RBAC, Password Reset\n[Implemented Sprints 1-4]"]
-        Fest["apps.festivals\nFestival Calendar, Rituals, Puja Checklist\n[Implemented Sprints 1-4]"]
-        Mkt["apps.marketplace\nShops, Categories, Products, Verify\n[Implemented Sprints 3-4]"]
-        Ord["apps.orders\nCart, Atomic COD Checkout, Orders\n[Implemented Sprint 4]"]
-        Docs["drf-spectacular\nOpenAPI Schema / Swagger / Redoc"]
+        Auth["apps.authentication\nJWT Login, Register, RBAC, Admin Users\n[Implemented Sprints 1-5]"]
+        Fest["apps.festivals\nFestival Calendar, Rituals, Puja Checklist\n[Implemented Sprints 1-5]"]
+        Mkt["apps.marketplace\nShops, Categories, Products, Admin Queue\n[Implemented Sprints 3-5]"]
+        Ord["apps.orders\nCart, Atomic COD Checkout, Orders, Admin Summary\n[Implemented Sprints 4-5]"]
+        Docs["drf-spectacular + /api/health/\nOpenAPI Docs & Service Probe"]
     end
 
     subgraph Data["Data & External Tier"]
         PG["PostgreSQL 16 (Docker)\nPrimary Relational Database"]
-        Email["Email Backend\nConsole (Dev) / SMTP (Planned)"]
-        Pay["eSewa & Khalti Gateways\n[Planned Sprint 5]"]
-        SMS["Sparrow SMS Gateway\n[Planned Sprint 5]"]
+        Email["Email Backend\nConsole (Dev) / SMTP (Future)"]
+        Pay["eSewa & Khalti Gateways\n[Post-MVP Future]"]
+        SMS["Sparrow SMS Gateway\n[Post-MVP Future]"]
     end
 
     RN -->|"REST JSON + Bearer JWT"| Auth
     RN -->|"REST JSON (Public Read)"| Fest
-    RN -->|"REST JSON + Bearer JWT (Sellers)"| Mkt
+    RN -->|"REST JSON + Bearer JWT (Sellers/Admins)"| Mkt
     RN -->|"REST JSON + Bearer JWT"| Ord
 
     Auth --> PG
@@ -345,9 +345,10 @@ All festival read endpoints return **both** `*_en` and `*_ne` strings (plus `dat
 
 - **Marketplace (`/api/marketplace/`):** Public category listing (`AllowAny`, admin CUD), verified active shop listing (`?city=`, `?search=`) and shop detail, seller shop creation (`is_verified=False`), `GET /api/marketplace/shops/my-shop/` (`my-shops/`), admin verification (`PATCH /api/marketplace/shops/{id}/verify/`), public product listing/detail (`?city=`, `?category=`, `?shop=`, `?in_stock=`, `?search=`, `?ordering=`), verified-seller product CRUD (`IsVerifiedShopSeller` + `IsShopOwner`), and `GET /api/marketplace/products/my-products/`.
 
-### Currently Implemented Cart & Orders Endpoints (Sprint 4)
+### Currently Implemented Cart, Orders & Admin Reporting Endpoints (Sprints 4–5)
 
-- **Cart & Orders (`/api/orders/`):** Scoped Cart CRUD (`/api/orders/cart/`, `PATCH/DELETE /api/orders/cart/{id}/`, `DELETE /api/orders/cart/clear/`), atomic COD checkout (`POST /api/orders/cart/checkout/`) using `select_for_update()` row locking ordered by `id` to validate stock and split items into per-shop COD orders, customer order history/cancellation (`placed` only with stock restoration), seller order listing (`GET /api/orders/seller-orders/`), and strict forward status state-machine transitions (`placed` → `confirmed` → `packed` → `out_for_delivery` → `delivered`, or `cancelled` from `placed`/`confirmed` with stock restoration).
+- **Cart & Orders (`/api/orders/`):** Scoped Cart CRUD (`/api/orders/cart/`, `PATCH/DELETE /api/orders/cart/{id}/`, `DELETE /api/orders/cart/clear/`), atomic COD checkout (`POST /api/orders/cart/checkout/`) using `select_for_update()` row locking ordered by `id` to validate stock and split items into per-shop COD orders, customer order history/cancellation (`placed` only with stock restoration), seller order listing (`GET /api/orders/seller-orders/`), strict forward status state-machine transitions, and Admin Summary (`GET /api/orders/admin-summary/`).
+- **Admin Shop Moderation & Health (`/api/marketplace/shops/admin-list/`, `/api/health/`):** Pending-first moderation queue with `?is_verified=`, `?is_active=`, `?city=`, `?search=` filters (`IsAdminUser`), plus unthrottled public `GET /api/health/` service probe.
 
 ---
 
@@ -386,6 +387,9 @@ flowchart LR
         SelOrd["SellerOrdersScreen\n(Seller Portal Stack)"]
         MyShopS["MyShopScreen\n(Seller Only)"]
         MyProdS["MyProductsScreen\n(Seller Only)"]
+        AdmDash["AdminDashboardScreen\n(Admin Only)"]
+        AdmShops["AdminShopsScreen\n(Admin Only)"]
+        AdmUsers["AdminUsersScreen\n(Admin Only)"]
         Home --> Detail
         Cal --> Detail
         Detail --> ProdD
@@ -400,6 +404,10 @@ flowchart LR
         Prof --> MyShopS
         Prof --> MyProdS
         Prof --> SelOrd
+        Prof --> AdmDash
+        Prof --> AdmShops
+        Prof --> AdmUsers
+        AdmDash --> AdmShops
     end
 ```
 

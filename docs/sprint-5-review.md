@@ -1,6 +1,6 @@
-# Sprint 5 Review — Admin Moderation, Platform Reporting & System Hardening
+# Sprint 5 Review — Admin Moderation, Platform Reporting & Final System Hardening
 
-## Deliverables Implemented (Phase A & Phase B)
+## Deliverables Implemented (Phases A, B & C — Complete Final System Sprints 1–5)
 
 - **Admin Shop Moderation Queue (`ShopViewSet.admin_list`)**:
   - Added `GET /api/marketplace/shops/admin-list/` (`ShopAdminSerializer`), strictly protected by `IsAdminUser` (`401` anonymous, `403` customer/seller).
@@ -16,8 +16,13 @@
   - Updated `SPECTACULAR_SETTINGS` description in `backend/config/settings.py` to cover all 5 sprints.
   - Audited `admin.py` across all 4 apps (`authentication`, `festivals`, `marketplace`, `orders`) and added `slug` + `search_fields` to `CategoryAdmin` and `list_filter`/`search_fields` to `CartItemAdmin`.
 
-- **Feature Testing**:
-  - Added `APITestCase` coverage in `backend/apps/marketplace/tests.py` and `backend/apps/orders/tests.py` covering `/api/health/`, `/api/marketplace/shops/admin-list/`, and `/api/orders/admin-summary/` (`48` total tests passing).
+- **Feature Testing & Mobile Admin Portal (Phase C)**:
+  - Backend: Added `APITestCase` coverage in `backend/apps/marketplace/tests.py` and `backend/apps/orders/tests.py` covering `/api/health/`, `/api/marketplace/shops/admin-list/`, and `/api/orders/admin-summary/` (`48` total tests passing).
+  - Mobile Admin UI (`role === 'admin'` only):
+    - Admin API layer & types (`mobile/src/constants/config.ts`, `mobile/src/types/api.ts`, `mobile/src/services/adminService.ts`).
+    - Admin Portal card in `ProfileScreen.tsx`, `AdminDashboardScreen.tsx` (2-column responsive KPI grid, orders breakdown, COD revenue, `5%–10%` commission range, ranked top shops), `AdminShopsScreen.tsx` (instant `All`/`Pending`/`Verified`/`Inactive` filters, search bar, approve/revoke/activate/deactivate actions), and `AdminUsersScreen.tsx` (user roles, active badges, `You` self-protection, deactivate/activate confirm dialogs).
+    - Stack routes (`AdminDashboard`, `AdminShops`, `AdminUsers`) registered cleanly in `AppNavigator.tsx`, synchronized EN/NE translations, and manual QA checklist in `docs/sprint-5-mobile-test.md`.
+    - Mobile checks: `npx tsc --noEmit` (0 errors) and `npx expo export --platform android` clean bundle.
 
 ---
 
@@ -111,5 +116,6 @@ curl -i -H "Authorization: Bearer $ADMIN_TOKEN" "$BASE_URL/api/orders/admin-summ
 ---
 
 ## Known Limitations
-1. **Mobile admin dashboard screens pending (Phase C):** Admin shop moderation UI and platform analytics view in the mobile app (`role === 'admin'`) will be added in Sprint 5 Phase C.
-2. **Commission figures are reporting estimates:** `estimated_commission_5pct` and `estimated_commission_10pct` are computed read-only analytics on delivered COD order totals.
+1. **Commission figures are reporting estimates:** `estimated_commission_5pct` and `estimated_commission_10pct` are computed read-only analytics on delivered COD order totals.
+2. **External payment & SMS gateways remain Post-MVP:** eSewa/Khalti and Sparrow SMS remain outside the Sprints 1–5 SYP release (Cash on Delivery is implemented end-to-end).
+3. **Physical-device mobile test checklist pending sign-off:** Automated TypeScript compilation and Expo Android bundle export passed cleanly; the manual phone walkthrough is recorded with open `Result` cells in `docs/sprint-5-mobile-test.md`.
