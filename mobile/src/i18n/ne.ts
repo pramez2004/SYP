@@ -104,6 +104,10 @@ export const ne = {
     selectedDayEmpty: 'यस मितिमा कुनै मुख्य चाडपर्व राखिएको छैन।',
     festivalsThisMonth: 'यस महिनाका चाडपर्व',
     noBsMonthFestivals: 'यस नेपाली महिनामा कुनै चाडपर्व राखिएको छैन।',
+    todayHeroTitle: '{name} (आज)',
+    nextUpcoming: 'आउँदै गरेको चाडपर्व',
+    viewDetailsCta: 'विवरण हेर्नुहोस्',
+    exploreCalendar: 'पात्रो हेर्नुहोस्',
     months: [
       'जनवरी',
       'फेब्रुअरी',

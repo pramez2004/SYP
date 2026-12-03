@@ -104,6 +104,10 @@ export const en = {
     selectedDayEmpty: 'No major festival on this date.',
     festivalsThisMonth: 'Festivals This Month',
     noBsMonthFestivals: 'No festivals seeded for this Nepali month.',
+    todayHeroTitle: '{name} Today',
+    nextUpcoming: 'Next Upcoming',
+    viewDetailsCta: 'View Details',
+    exploreCalendar: 'Open BS Calendar',
     months: [
       'January',
       'February',

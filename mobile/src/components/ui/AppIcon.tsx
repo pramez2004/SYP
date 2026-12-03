@@ -12,10 +12,16 @@ export type AppIconName =
   | 'arrow-left'
   | 'alert'
   | 'info'
+  | 'home'
+  | 'home-filled'
   | 'calendar'
+  | 'calendar-filled'
   | 'flame'
   | 'user'
+  | 'user-filled'
   | 'storefront'
+  | 'shopping'
+  | 'shopping-filled'
   | 'shield'
   | 'lock'
   | 'lock-reset'
@@ -39,6 +45,8 @@ export type AppIconName =
   | 'clock'
   | 'cart'
   | 'receipt'
+  | 'orders'
+  | 'orders-filled'
   | 'minus'
   | 'truck'
   | 'dashboard'
@@ -62,10 +70,16 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
   'arrow-left': 'arrow-left',
   alert: 'alert-circle-outline',
   info: 'information-outline',
+  home: 'home-outline',
+  'home-filled': 'home',
   calendar: 'calendar-month-outline',
+  'calendar-filled': 'calendar-month',
   flame: 'candle',
   user: 'account-outline',
+  'user-filled': 'account',
   storefront: 'storefront-outline',
+  shopping: 'shopping-outline',
+  'shopping-filled': 'shopping',
   shield: 'shield-account-outline',
   lock: 'lock-outline',
   'lock-reset': 'lock-reset',
@@ -89,6 +103,8 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
   clock: 'clock-outline',
   cart: 'cart-outline',
   receipt: 'receipt-text-outline',
+  orders: 'clipboard-list-outline',
+  'orders-filled': 'clipboard-list',
   minus: 'minus',
   truck: 'truck-delivery-outline',
   dashboard: 'view-dashboard-outline',

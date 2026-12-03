@@ -15,6 +15,13 @@ export const PALETTE = {
   mandir50: '#F8EBEB',
   brass800: '#784212',
   brass100: '#F3E8D2',
+  medallionBg: '#F4E4C1',
+  medallionRing: '#C8A055',
+  medallionInnerRing: '#D9B978',
+  heroGoldOrnament: 'rgba(236, 215, 163, 0.22)',
+  antiqueGoldBg: '#ECD7A3',
+  antiqueTomorrowBg: '#F2DFA8',
+  antiqueGoldText: '#5C320D',
   gold700: '#9A5B0A',
   gold800: '#78350F',
   gold100: '#F5E6C4',
@@ -52,6 +59,12 @@ export const COLORS = {
   accent: PALETTE.gold700,
   accentLight: PALETTE.gold100,
 
+  // Medallion & Hero Ornamental Gold Tokens
+  medallionBg: PALETTE.medallionBg,
+  medallionRing: PALETTE.medallionRing,
+  medallionInnerRing: PALETTE.medallionInnerRing,
+  heroGoldOrnament: PALETTE.heroGoldOrnament,
+
   // Surfaces — Warm Ivory & Warm Parchment
   background: PALETTE.ivory50,
   surface: PALETTE.white,
@@ -82,10 +95,10 @@ export const COLORS = {
   // Festival status pills
   statusTodayBg: PALETTE.mandir700,
   statusTodayText: PALETTE.white,
-  statusTomorrowBg: PALETTE.gold100,
-  statusTomorrowText: PALETTE.gold800,
-  statusUpcomingBg: PALETTE.brass100,
-  statusUpcomingText: PALETTE.brass800,
+  statusTomorrowBg: PALETTE.antiqueTomorrowBg,
+  statusTomorrowText: PALETTE.antiqueGoldText,
+  statusUpcomingBg: PALETTE.antiqueGoldBg,
+  statusUpcomingText: PALETTE.antiqueGoldText,
   statusEndedBg: PALETTE.stone100,
   statusEndedText: PALETTE.stone600,
 } as const;
@@ -250,6 +263,7 @@ export const COMPONENT_SIZES = {
   statusPillPaddingX: 10,
   statusPillPaddingY: 4,
   badgeContainerSize: 56,
+  medallionSize: 56,
   authBadgeSize: 48,
   authCardMaxWidth: 480,
   dayBadgeSize: 48,
