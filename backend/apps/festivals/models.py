@@ -33,6 +33,21 @@ TRADITION_LABELS = {
 
 TRADITION_CHOICES = [(slug, en) for slug, (en, _ne) in TRADITION_LABELS.items()]
 
+LIFE_RITUAL_CATEGORY_LABELS = {
+    'sanskar': ('Life Cycle Sanskar', 'जीवन संस्कार'),
+    'newar_buddhist': ('Newar & Buddhist Rites', 'नेवार तथा बौद्ध संस्कार'),
+    'daily_sagun': ('Daily Puja & Sagun', 'दैनिक पूजा र सगुन'),
+    'home_business': ('Home & Vehicle Puja', 'गृह र सवारी पूजा'),
+    'deity': ('Deity Puja & Katha', 'देवपूजा र कथा'),
+    'ancestor': ('Ancestor & Shraddha', 'पितृ र श्राद्ध'),
+    'planetary': ('Planetary & Shanti', 'ग्रह र शान्ति पूजा'),
+    'havan_yagya': ('Havan & Yagya', 'हवन र यज्ञ'),
+}
+
+LIFE_RITUAL_CATEGORY_CHOICES = [
+    (slug, en) for slug, (en, _ne) in LIFE_RITUAL_CATEGORY_LABELS.items()
+]
+
 _NEPALI_DIGITS = str.maketrans('0123456789', '०१२३४५६७८९')
 
 
@@ -195,3 +210,94 @@ class PujaItem(models.Model):
 
     def __str__(self):
         return f'{self.name_en} for {self.festival.name_en}'
+
+
+class LifeRitual(models.Model):
+    """
+    An occasion-based Nepali life ritual / puja without a fixed annual calendar date
+    (e.g., Nwaran, Pasni, Bratabandha, Bel Bibaha, Janku, Griha Pravesh).
+    """
+
+    slug = models.SlugField(unique=True)
+    name_en = models.CharField(max_length=200)
+    name_ne = models.CharField(max_length=200)
+    category = models.CharField(
+        max_length=24,
+        choices=LIFE_RITUAL_CATEGORY_CHOICES,
+        db_index=True,
+    )
+    tradition = models.CharField(
+        max_length=20,
+        choices=TRADITION_CHOICES,
+        default='hinduism',
+    )
+
+    timing_note_en = models.CharField(max_length=200, blank=True)
+    timing_note_ne = models.CharField(max_length=200, blank=True)
+
+    description_en = models.TextField(blank=True)
+    description_ne = models.TextField(blank=True)
+    significance_en = models.TextField(blank=True)
+    significance_ne = models.TextField(blank=True)
+
+    needs_pandit = models.BooleanField(default=True)
+    is_featured = models.BooleanField(default=False)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-is_featured', 'name_en']
+
+    def __str__(self):
+        return f'{self.name_en} / {self.name_ne}'
+
+
+class LifeRitualStep(models.Model):
+    """Ordered ritual step for a LifeRitual."""
+
+    ritual = models.ForeignKey(
+        LifeRitual, on_delete=models.CASCADE, related_name='steps'
+    )
+    order = models.PositiveIntegerField()
+    title_en = models.CharField(max_length=200)
+    title_ne = models.CharField(max_length=200)
+    description_en = models.TextField(blank=True)
+    description_ne = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ['ritual', 'order']
+        unique_together = ('ritual', 'order')
+
+    def __str__(self):
+        return f'{self.ritual.name_en} — Step {self.order}: {self.title_en}'
+
+
+class LifeRitualItem(models.Model):
+    """Samagri checklist item for a LifeRitual, optionally linked to a marketplace Product."""
+
+    ritual = models.ForeignKey(
+        LifeRitual, on_delete=models.CASCADE, related_name='items'
+    )
+    name_en = models.CharField(max_length=200)
+    name_ne = models.CharField(max_length=200)
+    quantity = models.CharField(max_length=50)
+    is_essential = models.BooleanField(default=True)
+    product = models.ForeignKey(
+        'marketplace.Product',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='life_ritual_items',
+    )
+
+    class Meta:
+        ordering = ['-is_essential', 'name_en']
+
+    def clean(self):
+        super().clean()
+        if not self.quantity or not self.quantity.strip():
+            raise ValidationError({'quantity': 'Quantity cannot be empty.'})
+
+    def __str__(self):
+        return f'{self.name_en} for {self.ritual.name_en}'

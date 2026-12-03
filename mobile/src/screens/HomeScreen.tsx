@@ -327,6 +327,34 @@ export default function HomeScreen({ navigation }: any) {
       ) : null}
 
       {!loading && !errorMessage ? (
+        <Pressable
+          onPress={() => navigation.navigate('Rituals')}
+          accessibilityRole="button"
+          accessibilityLabel={`${t.rituals.homeBannerTitle}. ${t.rituals.homeBannerSubtitle}`}
+          style={({ pressed }) => [
+            styles.saathiBanner,
+            pressed && styles.saathiBannerPressed,
+          ]}
+        >
+          <View style={styles.saathiMedallion}>
+            <AppIcon name="flame" size={ICON_SIZES.md} color={COLORS.secondary} />
+          </View>
+          <View style={styles.saathiTextWrap}>
+            <Text numberOfLines={1} style={styles.saathiEyebrow}>
+              {t.rituals.homeBannerEyebrow}
+            </Text>
+            <Text numberOfLines={2} style={styles.saathiTitle}>
+              {t.rituals.homeBannerTitle}
+            </Text>
+            <Text numberOfLines={2} style={styles.saathiSubtitle}>
+              {t.rituals.homeBannerSubtitle}
+            </Text>
+          </View>
+          <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.secondary} />
+        </Pressable>
+      ) : null}
+
+      {!loading && !errorMessage ? (
         <View>
           <TraditionFilterBar
             selected={selectedTradition}

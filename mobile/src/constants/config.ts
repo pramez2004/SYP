@@ -30,6 +30,11 @@ export const API_ENDPOINTS = {
   festivalRituals: (slug: string) => `/api/festivals/${slug}/rituals/`,
   festivalChecklist: (slug: string) => `/api/festivals/${slug}/checklist/`,
 
+  // Traditional Life Rituals (Occasion-Based)
+  RITUALS: '/api/rituals/',
+  ritualDetail: (slug: string) => `/api/rituals/${slug}/`,
+  ritualChecklist: (slug: string) => `/api/rituals/${slug}/checklist/`,
+
   // Marketplace (Sprint 3)
   MARKETPLACE_CATEGORIES: '/api/marketplace/categories/',
   MARKETPLACE_SHOPS: '/api/marketplace/shops/',

@@ -8,12 +8,13 @@ from decimal import Decimal
 import difflib
 import json
 import re
+import unicodedata
 
 from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.festivals.models import Festival, PujaItem
+from apps.festivals.models import Festival, LifeRitual, PujaItem
 from apps.festivals.serializers import FestivalListSerializer
 from apps.marketplace.models import Category, Product, Shop
 from apps.marketplace.serializers import ProductSerializer
@@ -116,9 +117,22 @@ def is_greeting_message(message):
     return has_greet_word and all(w in _GREETING_TOKENS for w in raw_words)
 
 
+def _fold_latin_accents(text):
+    """Strip combining accents on Latin characters (e.g. 'Ridván' -> 'Ridvan') while preserving Devanagari."""
+    out = []
+    for ch in (text or ''):
+        if ord(ch) < 0x0250 and unicodedata.category(ch).startswith('L'):
+            decomposed = unicodedata.normalize('NFKD', ch)
+            out.append(''.join(c for c in decomposed if unicodedata.category(c) != 'Mn'))
+        else:
+            out.append(ch)
+    return ''.join(out)
+
+
 def normalize_tokens(text):
-    """Lowercase, strip punctuation, and normalize common Nepali spelling variants."""
-    raw_words = re.findall(r'[a-z0-9\u0900-\u097f]+', (text or '').lower())
+    """Lowercase, fold Latin diacritics, strip punctuation, and normalize spelling variants."""
+    folded = _fold_latin_accents(text).lower()
+    raw_words = re.findall(r'[a-z0-9\u0900-\u097f]+', folded)
     return [SPELLING_NORMALIZATION.get(w, w) for w in raw_words]
 
 
@@ -152,7 +166,7 @@ def fuzzy_score(query_text, *candidate_texts):
             if qt == ct:
                 best_tok = 1.0
                 break
-            if len(qt) >= 3 and (qt in ct or ct in qt):
+            if len(qt) >= 3 and len(ct) >= 3 and (qt in ct or ct in qt):
                 best_tok = max(best_tok, 0.88)
             else:
                 best_tok = max(best_tok, difflib.SequenceMatcher(None, qt, ct).ratio())
@@ -211,13 +225,73 @@ def find_best_matching_products(
     return [entry[2] for entry in scored[:limit]]
 
 
-def _match_festivals_for_chat(message, festival_slug=''):
+def _rank_named_records(all_records, message):
+    """
+    Shared Tier-1 (exact phrase / identity token) + Tier-2 (fuzzy) matcher for
+    both Festival and LifeRitual records without duplicating matching logic.
+    """
+    raw_tokens = normalize_tokens(message)
+    sig_tokens = [tok for tok in raw_tokens if tok not in _STOP_WORDS]
+    if not sig_tokens:
+        return []
+
+    msg_norm = normalize_text(message)
+    sig_joined = ' '.join(sig_tokens)
+
+    exact_matches = []
+    for rec in all_records:
+        slug_norm = normalize_text(rec.slug.replace('-', ' '))
+        en_norm = normalize_text(rec.name_en)
+        ne_norm = normalize_text(rec.name_ne)
+
+        phrase_score = 0.0
+        for phrase in (slug_norm, en_norm, ne_norm):
+            if phrase and (
+                re.search(rf'(?:^|\s){re.escape(phrase)}(?:\s|$)', msg_norm)
+                or re.search(rf'(?:^|\s){re.escape(phrase)}(?:\s|$)', sig_joined)
+            ):
+                phrase_score = max(phrase_score, 3.0 + min(len(phrase), 40) * 0.01)
+
+        if phrase_score > 0:
+            exact_matches.append((phrase_score, rec))
+            continue
+
+        rec_all_tokens = set(
+            normalize_tokens(f'{rec.name_en} {rec.name_ne} {slug_norm}')
+        )
+        primary_tokens = {
+            t for t in rec_all_tokens if t not in _GENERIC_FESTIVAL_WORDS and len(t) >= 3
+        }
+        token_score = 0.0
+        for qt in sig_tokens:
+            if qt in primary_tokens:
+                token_score += 2.5
+            elif len(qt) >= 3 and qt in rec_all_tokens and qt not in _STOP_WORDS:
+                token_score += 1.2
+
+        if token_score > 0:
+            exact_matches.append((token_score, rec))
+
+    if exact_matches:
+        exact_matches.sort(key=lambda x: (-x[0], x[1].id))
+        return [entry[1] for entry in exact_matches[:3]]
+
+    scored = []
+    for rec in all_records:
+        slug_words = rec.slug.replace('-', ' ')
+        score = fuzzy_score(sig_joined, rec.name_en, rec.name_ne, slug_words)
+        if score >= 0.72:
+            scored.append((score, rec))
+    scored.sort(key=lambda x: (-x[0], x[1].id))
+    return [entry[1] for entry in scored[:3]]
+
+
+def _match_festivals_for_chat(message, festival_slug='', *, allow_upcoming_fallback=True):
     """
     Match festivals across ALL DB rows (past and upcoming):
     1) Explicit festival_slug parameter.
-    2) Exact phrase / identity-token match on slug, name_en, name_ne (ignoring stopwords).
-    3) High-confidence fuzzy match over non-stopword tokens when no exact match hits.
-    4) Upcoming festivals only when the user asks generally about upcoming/calendar dates.
+    2) Exact phrase / identity-token match + high-confidence fuzzy match via _rank_named_records.
+    3) Upcoming festivals only when requested and allow_upcoming_fallback is True.
     """
     qs = Festival.objects.prefetch_related(
         'ritual_steps',
@@ -229,89 +303,66 @@ def _match_festivals_for_chat(message, festival_slug=''):
         if exact:
             return exact
 
-    raw_tokens = normalize_tokens(message)
-    sig_tokens = [tok for tok in raw_tokens if tok not in _STOP_WORDS]
-    if not sig_tokens:
-        return []
+    matched = _rank_named_records(list(qs.all()), message)
+    if matched:
+        return matched
 
-    msg_norm = normalize_text(message)
-    sig_joined = ' '.join(sig_tokens)
-    all_festivals = list(qs.all())
-
-    exact_matches = []
-    for fest in all_festivals:
-        slug_norm = normalize_text(fest.slug.replace('-', ' '))
-        en_norm = normalize_text(fest.name_en)
-        ne_norm = normalize_text(fest.name_ne)
-
-        phrase_score = 0.0
-        for phrase in (slug_norm, en_norm, ne_norm):
-            if phrase and (
-                re.search(rf'(?:^|\s){re.escape(phrase)}(?:\s|$)', msg_norm)
-                or re.search(rf'(?:^|\s){re.escape(phrase)}(?:\s|$)', sig_joined)
-            ):
-                phrase_score = max(phrase_score, 3.0 + min(len(phrase), 40) * 0.01)
-
-        if phrase_score > 0:
-            exact_matches.append((phrase_score, fest))
-            continue
-
-        fest_all_tokens = set(
-            normalize_tokens(f'{fest.name_en} {fest.name_ne} {slug_norm}')
-        )
-        primary_fest_tokens = {
-            t for t in fest_all_tokens if t not in _GENERIC_FESTIVAL_WORDS and len(t) >= 3
-        }
-        token_score = 0.0
-        for qt in sig_tokens:
-            if qt in primary_fest_tokens:
-                token_score += 2.5
-            elif len(qt) >= 3 and qt in fest_all_tokens and qt not in _STOP_WORDS:
-                token_score += 1.2
-
-        if token_score > 0:
-            exact_matches.append((token_score, fest))
-
-    if exact_matches:
-        exact_matches.sort(key=lambda x: (-x[0], x[1].id))
-        return [entry[1] for entry in exact_matches[:3]]
-
-    scored = []
-    for fest in all_festivals:
-        slug_words = fest.slug.replace('-', ' ')
-        score = fuzzy_score(sig_joined, fest.name_en, fest.name_ne, slug_words)
-        if score >= 0.72:
-            scored.append((score, fest))
-    scored.sort(key=lambda x: (-x[0], x[1].id))
-
-    if scored:
-        return [entry[1] for entry in scored[:3]]
-
-    if any(tok in _UPCOMING_INTENT_TOKENS for tok in raw_tokens):
-        today = timezone.localdate()
-        return list(qs.filter(date_start__gte=today)[:3])
+    if allow_upcoming_fallback:
+        raw_tokens = normalize_tokens(message)
+        if any(tok in _UPCOMING_INTENT_TOKENS for tok in raw_tokens):
+            today = timezone.localdate()
+            return list(qs.filter(date_start__gte=today)[:3])
 
     return []
 
 
-def _retrieve_chat_products(message, festivals, city='', budget=None, limit=6):
-    """Collect verified products from matched festival checklists and fuzzy query."""
+def _match_life_rituals_for_chat(message, ritual_slug=''):
+    """Match occasion-based Traditional Nepali Life Rituals for RAG chat."""
+    qs = LifeRitual.objects.prefetch_related(
+        'steps',
+        'items__product',
+        'items__product__shop',
+    )
+    if ritual_slug:
+        exact = list(qs.filter(slug=ritual_slug.strip()))
+        if exact:
+            return exact
+    return _rank_named_records(list(qs.all()), message)
+
+
+def _collect_linked_products(item_iterable, candidates_by_id, budget=None):
+    for item in item_iterable:
+        prod = item.product
+        if (
+            prod
+            and prod.is_available
+            and prod.stock > 0
+            and prod.shop.is_active
+            and prod.shop.is_verified
+        ):
+            if budget is not None and prod.effective_price > budget:
+                continue
+            candidates_by_id[prod.id] = prod
+
+
+def _retrieve_chat_products(
+    message,
+    festivals,
+    *,
+    life_rituals=None,
+    city='',
+    budget=None,
+    limit=6,
+):
+    """Collect verified products from matched festival/ritual checklists and fuzzy query."""
     candidates_by_id = {}
     clean_city = (city or '').strip().lower()
+    life_rituals = life_rituals or []
 
     for fest in festivals:
-        for item in fest.puja_items.all():
-            prod = item.product
-            if (
-                prod
-                and prod.is_available
-                and prod.stock > 0
-                and prod.shop.is_active
-                and prod.shop.is_verified
-            ):
-                if budget is not None and prod.effective_price > budget:
-                    continue
-                candidates_by_id[prod.id] = prod
+        _collect_linked_products(fest.puja_items.all(), candidates_by_id, budget=budget)
+    for ritual in life_rituals:
+        _collect_linked_products(ritual.items.all(), candidates_by_id, budget=budget)
 
     fuzzy_matches = find_best_matching_products(
         message,
@@ -323,7 +374,7 @@ def _retrieve_chat_products(message, festivals, city='', budget=None, limit=6):
     for prod in fuzzy_matches:
         candidates_by_id[prod.id] = prod
 
-    if not candidates_by_id and festivals:
+    if not candidates_by_id and (festivals or life_rituals):
         fallback_qs = verified_public_products_qs(city=city or None, max_budget=budget)[:limit]
         for prod in fallback_qs:
             candidates_by_id[prod.id] = prod
@@ -346,9 +397,20 @@ def _serialize_products(products, request):
     return ProductSerializer(products, many=True, context={'request': request}).data
 
 
-def _build_local_chat_reply(festivals, products, language, budget, city, *, is_greeting=False):
+def _build_local_chat_reply(
+    festivals,
+    products,
+    language,
+    budget,
+    city,
+    *,
+    life_rituals=None,
+    is_greeting=False,
+):
     if is_greeting:
         return FRIENDLY_GREETING_NE if language == 'ne' else FRIENDLY_GREETING_EN
+
+    life_rituals = life_rituals or []
 
     if language == 'ne':
         parts = []
@@ -359,6 +421,14 @@ def _build_local_chat_reply(festivals, products, language, budget, city, *, is_g
                 f"{lead.name_ne} ({date_ne}) का लागि मुख्य पूजा विधि र सामग्री यहाँ छन्।"
             )
             step_titles = [s.title_ne for s in lead.ritual_steps.all()[:3] if s.title_ne]
+            if step_titles:
+                parts.append('मुख्य विधि: ' + ', '.join(step_titles) + '।')
+        elif life_rituals:
+            lead = life_rituals[0]
+            timing_ne = lead.timing_note_ne or lead.timing_note_en
+            suffix = f' ({timing_ne})' if timing_ne else ''
+            parts.append(f'{lead.name_ne}{suffix} का लागि मुख्य विधि र आवश्यक सामग्री यहाँ छन्।')
+            step_titles = [s.title_ne for s in lead.steps.all()[:3] if s.title_ne]
             if step_titles:
                 parts.append('मुख्य विधि: ' + ', '.join(step_titles) + '।')
         if products:
@@ -379,6 +449,14 @@ def _build_local_chat_reply(festivals, products, language, budget, city, *, is_g
         step_titles = [s.title_en for s in lead.ritual_steps.all()[:3] if s.title_en]
         if step_titles:
             parts.append('Key rituals: ' + ', '.join(step_titles) + '.')
+    elif life_rituals:
+        lead = life_rituals[0]
+        timing_en = lead.timing_note_en or lead.timing_note_ne
+        suffix = f' ({timing_en})' if timing_en else ''
+        parts.append(f"Here is a grounded guide for {lead.name_en}{suffix}.")
+        step_titles = [s.title_en for s in lead.steps.all()[:3] if s.title_en]
+        if step_titles:
+            parts.append('Key steps: ' + ', '.join(step_titles) + '.')
     if products:
         summary_items = [
             f"{p.name_en} (Rs. {p.effective_price} at {p.shop.name}, {p.shop.city})"
@@ -405,16 +483,26 @@ def answer_festival_chat(
     language='en',
     request=None,
 ):
-    """Retrieve matching DB festivals/products and generate a grounded response."""
+    """Retrieve matching DB festivals/life rituals/products and generate a grounded response."""
     greeting = not festival_slug and is_greeting_message(message)
+    life_rituals = [] if greeting else _match_life_rituals_for_chat(
+        message, ritual_slug=festival_slug
+    )
     festivals = [] if greeting else _match_festivals_for_chat(
-        message, festival_slug=festival_slug
+        message,
+        festival_slug=festival_slug,
+        allow_upcoming_fallback=not bool(life_rituals),
     )
     products = (
         []
         if greeting
         else _retrieve_chat_products(
-            message, festivals, city=city, budget=budget, limit=6
+            message,
+            festivals,
+            life_rituals=life_rituals,
+            city=city,
+            budget=budget,
+            limit=6,
         )
     )
     products_by_id = {p.id: p for p in products}
@@ -444,6 +532,33 @@ def answer_festival_chat(
         }
         for f in festivals
     ]
+    life_rituals_context = [
+        {
+            'slug': r.slug,
+            'name_en': r.name_en,
+            'name_ne': r.name_ne,
+            'category': r.category,
+            'tradition': r.tradition,
+            'timing_note_en': r.timing_note_en,
+            'timing_note_ne': r.timing_note_ne,
+            'needs_pandit': r.needs_pandit,
+            'steps': [
+                {'order': s.order, 'title_en': s.title_en, 'title_ne': s.title_ne}
+                for s in r.steps.all()[:5]
+            ],
+            'checklist_items': [
+                {
+                    'name_en': i.name_en,
+                    'name_ne': i.name_ne,
+                    'quantity': i.quantity,
+                    'is_essential': i.is_essential,
+                    'linked_product_id': i.product_id,
+                }
+                for i in r.items.all()[:8]
+            ],
+        }
+        for r in life_rituals
+    ]
     products_context = [
         {
             'id': p.id,
@@ -465,14 +580,16 @@ def answer_festival_chat(
     )
 
     system_prompt = (
-        'You are Chaad Baad AI Saathi, a warm and respectful assistant for Nepali festivals, pujas, '
+        'You are Chaad Baad AI Saathi, a warm and respectful assistant for Nepali festivals, '
+        'traditional life rituals (sanskar, Nwaran, Pasni, Bratabandha, Bel Bibaha, Janku, Daily Puja), '
         'and local puja samagri shopping. '
         'If the user sends a casual greeting (such as "hello", "hi", "hey", "namaste", or "नमस्ते"), '
         'reply with a short, friendly greeting ("Namaste! I\'m Chaad Baad Saathi—how can I help you '
         'with Nepali festivals, rituals, or puja items today?" in English, or natural Nepali if language is Nepali) '
         'and set "product_ids": []. '
         f'{lang_instruction} '
-        'Otherwise stay strictly grounded ONLY in the retrieved database JSON below. Never invent prices, '
+        'Otherwise stay strictly grounded ONLY in the retrieved database JSON below '
+        '(retrieved_festivals, retrieved_life_rituals, retrieved_products). Never invent prices, '
         'products, discounts, or shop names that are not present in retrieved_products. '
         'Respond ONLY with JSON matching {"reply": "<string>", "product_ids": [<int>, ...]}.'
     )
@@ -482,6 +599,7 @@ def answer_festival_chat(
             'preferred_city': city or None,
             'max_budget_npr': str(budget) if budget is not None else None,
             'retrieved_festivals': festivals_context,
+            'retrieved_life_rituals': life_rituals_context,
             'retrieved_products': products_context,
         },
         ensure_ascii=False,
@@ -521,7 +639,13 @@ def answer_festival_chat(
         }
 
     fallback_reply = _build_local_chat_reply(
-        festivals, products, language, budget, city, is_greeting=greeting
+        festivals,
+        products,
+        language,
+        budget,
+        city,
+        life_rituals=life_rituals,
+        is_greeting=greeting,
     )
     return {
         'reply': fallback_reply,

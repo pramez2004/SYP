@@ -501,3 +501,20 @@ The **Chaad Baad AI Suite** augments festival planning, product discovery, and s
 2. **Frequently Bought Together (`FrequentlyBoughtTogetherStrip`):** Horizontal complementary product strip rendered on both `ProductDetailScreen` and `CartScreen`.
 3. **Smart Fuzzy Search Fallback (`MarketplaceScreen`):** Automatically invokes `GET /api/ai/search/` when standard product search returns `0` matches and displays a localized smart-matches banner.
 4. **Seller Restock & Auto-Fill (`MyProductsScreen`):** Displays the 45-day **Festival Restock & Demand Alerts** card and embeds an **Auto-Fill with AI** trigger inside the Add/Edit Product form.
+
+---
+
+## 9. Traditional Nepali Life Rituals (`LifeRitual`, `/api/rituals/`, & `seed_rituals`)
+
+Occasion-based ceremonies without a fixed annual Patro date (life-cycle Sanskar milestones, Newar/Buddhist rites, daily worship, house/vehicle blessings, ancestor, planetary, and havan rituals) are modeled independently alongside fixed festivals.
+
+### Database Tables (`apps.festivals`)
+1. **`LifeRitual`:** `slug` (unique), `name_en`/`name_ne`, indexed `category` (`sanskar`, `newar_buddhist`, `daily_sagun`, `home_business`, `deity`, `ancestor`, `planetary`, `havan_yagya`), `tradition`, `timing_note_en`/`timing_note_ne`, `description_en`/`ne`, `significance_en`/`ne`, `needs_pandit`, `is_featured`.
+2. **`LifeRitualStep`:** FK to `LifeRitual` (`related_name='steps'`), `order`, `title_en`/`ne`, `description_en`/`ne`, `unique_together = ('ritual', 'order')`.
+3. **`LifeRitualItem`:** FK to `LifeRitual` (`related_name='items'`), `name_en`/`ne`, `quantity`, `is_essential`, nullable FK to `marketplace.Product` (`SET_NULL`, masked publicly via `PublicLinkedProductMixin` unless available and belonging to an active, verified shop).
+
+### API, Seed & AI RAG Integration
+- **REST Endpoints:** Public read + Admin-only CRUD on `/api/rituals/` (supporting `?category=`, `?tradition=`, `?needs_pandit=`, `?search=` with `400` validation on invalid filters), `/api/rituals/{slug}/`, `/api/rituals/{slug}/checklist/` (`{"essential": [...], "optional": [...]}`), `/api/ritual-steps/`, and `/api/ritual-items/`.
+- **Idempotent Seeding:** `python manage.py seed_rituals` seeds 14 bilingual ceremonies (*Nwaran*, *Pasni*, *Bratabandha*, *Bel Bibaha / Ihi*, *Janku*, *Daily Puja & Sagun*, *Vivah*, *Griha Pravesh*, *Vehicle Puja*, *Satyanarayan Puja*, *Shraddha*, *Graha Shanti*, *Havan & Yagya*, *Gufa / Bahra*) and auto-links matching items to verified marketplace products.
+- **RAG Retrieval:** `apps.ai_assistant.rag.answer_festival_chat()` indexes `LifeRitual` steps, timing notes, and verified products in both Groq and offline fallback paths.
+- **Mobile UI (`mobile/src/`):** Accessible via a **Traditional Nepali Rituals** card on `HomeScreen` opening `RitualsScreen` (search + horizontal category filter chips + `Pandit Recommended` tags) and `RitualDetailScreen` (`RitualStepCard` guide + persisted `ChecklistRow` ticks under `ritual_checklist_ticks_<slug>` + one-tap **"Order Ritual Items"** cart flow + **Ask Saathi** header button).

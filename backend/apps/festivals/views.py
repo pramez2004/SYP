@@ -7,10 +7,23 @@ from rest_framework.response import Response
 
 from apps.authentication.permissions import IsAdminUser
 
-from .models import TRADITION_LABELS, Festival, PujaItem, RitualStep
+from .models import (
+    LIFE_RITUAL_CATEGORY_LABELS,
+    TRADITION_LABELS,
+    Festival,
+    LifeRitual,
+    LifeRitualItem,
+    LifeRitualStep,
+    PujaItem,
+    RitualStep,
+)
 from .serializers import (
     FestivalDetailSerializer,
     FestivalListSerializer,
+    LifeRitualDetailSerializer,
+    LifeRitualItemSerializer,
+    LifeRitualListSerializer,
+    LifeRitualStepSerializer,
     PujaItemSerializer,
     RitualStepSerializer,
 )
@@ -178,6 +191,127 @@ class RitualStepViewSet(viewsets.ModelViewSet):
         return qs
 
 
+class LifeRitualViewSet(viewsets.ModelViewSet):
+    """
+    Public read + Admin-only CRUD for occasion-based Traditional Nepali Life Rituals.
+
+    GET  /api/rituals/                     — Filterable list (?category=, ?tradition=, ?needs_pandit=, ?search=)
+    POST /api/rituals/                     — Create life ritual (admin)
+    GET  /api/rituals/{slug}/              — Full bilingual detail with steps & masked product items
+    PUT/PATCH/DELETE /api/rituals/{slug}/  — Update/delete life ritual (admin)
+    GET  /api/rituals/{slug}/checklist/    — Checklist split into essential & optional items
+    """
+
+    queryset = LifeRitual.objects.all()
+    lookup_field = 'slug'
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['name_en', 'name_ne', 'timing_note_en', 'timing_note_ne']
+    ordering_fields = ['is_featured', 'name_en', 'created_at']
+
+    def get_permissions(self):
+        if self.action in ['create', 'update', 'partial_update', 'destroy']:
+            return [IsAdminUser()]
+        return [permissions.AllowAny()]
+
+    def get_serializer_class(self):
+        if self.action in ['retrieve', 'create', 'update', 'partial_update']:
+            return LifeRitualDetailSerializer
+        return LifeRitualListSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.action == 'retrieve':
+            qs = qs.prefetch_related('steps', 'items__product__shop')
+
+        if self.action == 'list':
+            raw_category = self.request.query_params.get('category')
+            if raw_category is not None and raw_category.strip() != '':
+                cat = raw_category.strip().lower()
+                if cat not in LIFE_RITUAL_CATEGORY_LABELS:
+                    valid = ', '.join(LIFE_RITUAL_CATEGORY_LABELS.keys())
+                    raise ValidationError(
+                        {'detail': f"Invalid category '{raw_category}'. Valid choices: {valid}."}
+                    )
+                qs = qs.filter(category=cat)
+
+            raw_tradition = self.request.query_params.get('tradition')
+            if raw_tradition is not None and raw_tradition.strip() != '':
+                trad = raw_tradition.strip().lower()
+                if trad not in TRADITION_LABELS:
+                    valid = ', '.join(TRADITION_LABELS.keys())
+                    raise ValidationError(
+                        {'detail': f"Invalid tradition '{raw_tradition}'. Valid choices: {valid}."}
+                    )
+                qs = qs.filter(tradition=trad)
+
+            for bool_param in ('needs_pandit', 'is_featured'):
+                raw_val = self.request.query_params.get(bool_param)
+                if raw_val is not None and raw_val.strip() != '':
+                    val = raw_val.strip().lower()
+                    if val in ('true', '1', 'yes'):
+                        qs = qs.filter(**{bool_param: True})
+                    elif val in ('false', '0', 'no'):
+                        qs = qs.filter(**{bool_param: False})
+        return qs
+
+    @action(detail=True, methods=['get'], permission_classes=[permissions.AllowAny])
+    def checklist(self, request, slug=None):
+        """Return life-ritual checklist split into essential and optional items."""
+        ritual = self.get_object()
+        items = ritual.items.select_related('product', 'product__shop').all()
+        essential = LifeRitualItemSerializer(
+            items.filter(is_essential=True), many=True, context={'request': request}
+        ).data
+        optional = LifeRitualItemSerializer(
+            items.filter(is_essential=False), many=True, context={'request': request}
+        ).data
+        return Response({'essential': essential, 'optional': optional})
+
+
+class LifeRitualStepViewSet(viewsets.ModelViewSet):
+    """CRUD for life-ritual steps (public read, admin write)."""
+
+    queryset = LifeRitualStep.objects.select_related('ritual').all()
+    serializer_class = LifeRitualStepSerializer
+
+    def get_permissions(self):
+        if self.action in ['create', 'update', 'partial_update', 'destroy']:
+            return [IsAdminUser()]
+        return [permissions.AllowAny()]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        ritual = self.request.query_params.get('ritual')
+        if ritual:
+            if ritual.isdigit():
+                qs = qs.filter(ritual_id=int(ritual))
+            else:
+                qs = qs.filter(ritual__slug=ritual)
+        return qs
+
+
+class LifeRitualItemViewSet(viewsets.ModelViewSet):
+    """CRUD for life-ritual checklist items (public read, admin write)."""
+
+    queryset = LifeRitualItem.objects.select_related('ritual', 'product', 'product__shop').all()
+    serializer_class = LifeRitualItemSerializer
+
+    def get_permissions(self):
+        if self.action in ['create', 'update', 'partial_update', 'destroy']:
+            return [IsAdminUser()]
+        return [permissions.AllowAny()]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        ritual = self.request.query_params.get('ritual')
+        if ritual:
+            if ritual.isdigit():
+                qs = qs.filter(ritual_id=int(ritual))
+            else:
+                qs = qs.filter(ritual__slug=ritual)
+        return qs
+
+
 class PujaItemViewSet(viewsets.ModelViewSet):
     """CRUD for puja checklist items (public read, admin write)."""
 
@@ -197,4 +331,125 @@ class PujaItemViewSet(viewsets.ModelViewSet):
                 qs = qs.filter(festival_id=int(festival))
             else:
                 qs = qs.filter(festival__slug=festival)
+        return qs
+
+
+class LifeRitualViewSet(viewsets.ModelViewSet):
+    """
+    Public read + Admin-only CRUD for occasion-based Traditional Nepali Life Rituals.
+
+    GET  /api/rituals/                     — Filterable list (?category=, ?tradition=, ?needs_pandit=, ?search=)
+    POST /api/rituals/                     — Create life ritual (admin)
+    GET  /api/rituals/{slug}/              — Full bilingual detail with steps & masked product items
+    PUT/PATCH/DELETE /api/rituals/{slug}/  — Update/delete life ritual (admin)
+    GET  /api/rituals/{slug}/checklist/    — Checklist split into essential & optional items
+    """
+
+    queryset = LifeRitual.objects.all()
+    lookup_field = 'slug'
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['name_en', 'name_ne', 'timing_note_en', 'timing_note_ne']
+    ordering_fields = ['is_featured', 'name_en', 'created_at']
+
+    def get_permissions(self):
+        if self.action in ['create', 'update', 'partial_update', 'destroy']:
+            return [IsAdminUser()]
+        return [permissions.AllowAny()]
+
+    def get_serializer_class(self):
+        if self.action in ['retrieve', 'create', 'update', 'partial_update']:
+            return LifeRitualDetailSerializer
+        return LifeRitualListSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.action == 'retrieve':
+            qs = qs.prefetch_related('steps', 'items__product__shop')
+
+        if self.action == 'list':
+            raw_category = self.request.query_params.get('category')
+            if raw_category is not None and raw_category.strip() != '':
+                cat = raw_category.strip().lower()
+                if cat not in LIFE_RITUAL_CATEGORY_LABELS:
+                    valid = ', '.join(LIFE_RITUAL_CATEGORY_LABELS.keys())
+                    raise ValidationError(
+                        {'detail': f"Invalid category '{raw_category}'. Valid choices: {valid}."}
+                    )
+                qs = qs.filter(category=cat)
+
+            raw_tradition = self.request.query_params.get('tradition')
+            if raw_tradition is not None and raw_tradition.strip() != '':
+                trad = raw_tradition.strip().lower()
+                if trad not in TRADITION_LABELS:
+                    valid = ', '.join(TRADITION_LABELS.keys())
+                    raise ValidationError(
+                        {'detail': f"Invalid tradition '{raw_tradition}'. Valid choices: {valid}."}
+                    )
+                qs = qs.filter(tradition=trad)
+
+            for bool_param in ('needs_pandit', 'is_featured'):
+                raw_val = self.request.query_params.get(bool_param)
+                if raw_val is not None and raw_val.strip() != '':
+                    val = raw_val.strip().lower()
+                    if val in ('true', '1', 'yes'):
+                        qs = qs.filter(**{bool_param: True})
+                    elif val in ('false', '0', 'no'):
+                        qs = qs.filter(**{bool_param: False})
+        return qs
+
+    @action(detail=True, methods=['get'], permission_classes=[permissions.AllowAny])
+    def checklist(self, request, slug=None):
+        """Return life-ritual checklist split into essential and optional items."""
+        ritual = self.get_object()
+        items = ritual.items.select_related('product', 'product__shop').all()
+        essential = LifeRitualItemSerializer(
+            items.filter(is_essential=True), many=True, context={'request': request}
+        ).data
+        optional = LifeRitualItemSerializer(
+            items.filter(is_essential=False), many=True, context={'request': request}
+        ).data
+        return Response({'essential': essential, 'optional': optional})
+
+
+class LifeRitualStepViewSet(viewsets.ModelViewSet):
+    """CRUD for life-ritual steps (public read, admin write)."""
+
+    queryset = LifeRitualStep.objects.select_related('ritual').all()
+    serializer_class = LifeRitualStepSerializer
+
+    def get_permissions(self):
+        if self.action in ['create', 'update', 'partial_update', 'destroy']:
+            return [IsAdminUser()]
+        return [permissions.AllowAny()]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        ritual = self.request.query_params.get('ritual')
+        if ritual:
+            if ritual.isdigit():
+                qs = qs.filter(ritual_id=int(ritual))
+            else:
+                qs = qs.filter(ritual__slug=ritual)
+        return qs
+
+
+class LifeRitualItemViewSet(viewsets.ModelViewSet):
+    """CRUD for life-ritual checklist items (public read, admin write)."""
+
+    queryset = LifeRitualItem.objects.select_related('ritual', 'product', 'product__shop').all()
+    serializer_class = LifeRitualItemSerializer
+
+    def get_permissions(self):
+        if self.action in ['create', 'update', 'partial_update', 'destroy']:
+            return [IsAdminUser()]
+        return [permissions.AllowAny()]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        ritual = self.request.query_params.get('ritual')
+        if ritual:
+            if ritual.isdigit():
+                qs = qs.filter(ritual_id=int(ritual))
+            else:
+                qs = qs.filter(ritual__slug=ritual)
         return qs

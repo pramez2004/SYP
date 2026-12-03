@@ -495,3 +495,77 @@ export interface AIScanListResponse {
   source: AISource;
   notice?: string;
 }
+
+export type LifeRitualCategory =
+  | 'sanskar'
+  | 'newar_buddhist'
+  | 'daily_sagun'
+  | 'home_business'
+  | 'deity'
+  | 'ancestor'
+  | 'planetary'
+  | 'havan_yagya';
+
+export interface LifeRitualSummary {
+  id: number;
+  slug: string;
+  name_en: string;
+  name_ne: string;
+  category: LifeRitualCategory;
+  category_label_en: string;
+  category_label_ne: string;
+  tradition: FestivalTradition;
+  tradition_label_en: string;
+  tradition_label_ne: string;
+  timing_note_en: string;
+  timing_note_ne: string;
+  needs_pandit: boolean;
+  is_featured: boolean;
+}
+
+export interface LifeRitualStep {
+  id: number;
+  ritual: number;
+  order: number;
+  title_en: string;
+  title_ne: string;
+  description_en: string;
+  description_ne: string;
+}
+
+export interface LifeRitualItem {
+  id: number;
+  ritual: number;
+  name_en: string;
+  name_ne: string;
+  quantity: string;
+  is_essential: boolean;
+  product: number | null;
+  product_name: string | null;
+  product_name_ne: string | null;
+  product_price: string | null;
+  shop_name: string | null;
+}
+
+export interface LifeRitualDetail extends LifeRitualSummary {
+  description_en: string;
+  description_ne: string;
+  significance_en: string;
+  significance_ne: string;
+  steps: LifeRitualStep[];
+  items: LifeRitualItem[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LifeRitualChecklistResponse {
+  essential: LifeRitualItem[];
+  optional: LifeRitualItem[];
+}
+
+export interface LifeRitualQueryParams {
+  category?: LifeRitualCategory | string;
+  tradition?: FestivalTradition | string;
+  needs_pandit?: boolean;
+  search?: string;
+}

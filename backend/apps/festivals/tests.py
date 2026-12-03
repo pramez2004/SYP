@@ -9,7 +9,16 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from apps.festivals.models import TRADITION_LABELS, Festival, PujaItem, RitualStep
+from apps.festivals.models import (
+    LIFE_RITUAL_CATEGORY_LABELS,
+    TRADITION_LABELS,
+    Festival,
+    LifeRitual,
+    LifeRitualItem,
+    LifeRitualStep,
+    PujaItem,
+    RitualStep,
+)
 
 User = get_user_model()
 
@@ -616,3 +625,240 @@ class FestivalAPITests(APITestCase):
         self.assertIsNone(item_inactive['product_name_ne'])
         self.assertIsNone(item_inactive['product_price'])
         self.assertIsNone(item_inactive['shop_name'])
+
+
+class LifeRitualAPITests(APITestCase):
+    def setUp(self):
+        self.admin_user = User.objects.create_user(
+            username='admin_ritual',
+            email='admin_ritual@test.com',
+            password='Password123!',
+            role='admin',
+        )
+        self.customer_user = User.objects.create_user(
+            username='cust_ritual',
+            email='cust_ritual@test.com',
+            password='Password123!',
+            role='customer',
+        )
+        self.seller_user = User.objects.create_user(
+            username='sell_ritual',
+            email='sell_ritual@test.com',
+            password='Password123!',
+            role='seller',
+        )
+
+        from apps.marketplace.models import Category, Product, Shop
+
+        self.mkt_category = Category.objects.create(
+            name_en='Puja Samagri',
+            name_ne='पूजा सामग्री',
+            slug='puja-ritual-test',
+        )
+        self.verified_shop = Shop.objects.create(
+            owner=self.seller_user,
+            name='Damak Rituals Store',
+            city='Damak',
+            is_verified=True,
+            is_active=True,
+        )
+        self.product_doro = Product.objects.create(
+            shop=self.verified_shop,
+            category=self.mkt_category,
+            name_en='Sacred Thread (Doro)',
+            name_ne='रक्षा डोरो',
+            price='45.00',
+            stock=20,
+            is_available=True,
+        )
+
+        self.nwaran = LifeRitual.objects.create(
+            slug='test-nwaran',
+            name_en='Nwaran (Naming)',
+            name_ne='न्वारन',
+            category='sanskar',
+            tradition='hinduism',
+            timing_note_en='9th or 11th day after birth',
+            timing_note_ne='९ औं वा ११ औं दिन',
+            description_en='Naming and purification ritual for newborn.',
+            description_ne='नवजात शिशुको नामकरण संस्कार।',
+            needs_pandit=True,
+            is_featured=True,
+        )
+        LifeRitualStep.objects.create(
+            ritual=self.nwaran,
+            order=1,
+            title_en='Purification Bath',
+            title_ne='शुद्धि स्नान',
+        )
+        self.nwaran_essential = LifeRitualItem.objects.create(
+            ritual=self.nwaran,
+            name_en='Yellow Sacred Thread',
+            name_ne='पहेँलो रक्षा डोरो',
+            quantity='2 rolls',
+            is_essential=True,
+            product=self.product_doro,
+        )
+        self.nwaran_optional = LifeRitualItem.objects.create(
+            ritual=self.nwaran,
+            name_en='Fresh Flowers',
+            name_ne='ताजा फूल',
+            quantity='1 bundle',
+            is_essential=False,
+        )
+
+        self.daily = LifeRitual.objects.create(
+            slug='test-daily-sagun',
+            name_en='Daily Puja & Sagun',
+            name_ne='दैनिक पूजा र सगुन',
+            category='daily_sagun',
+            tradition='buddhism',
+            timing_note_en='Every morning',
+            timing_note_ne='हरेक बिहान',
+            needs_pandit=False,
+            is_featured=False,
+        )
+
+    def test_public_list_filters_and_invalid_params(self):
+        url = reverse('rituals:ritual-list')
+
+        res_all = self.client.get(url)
+        self.assertEqual(res_all.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_all.data['results']), 2)
+
+        # ?category=
+        res_cat = self.client.get(f'{url}?category=sanskar')
+        self.assertEqual(res_cat.status_code, status.HTTP_200_OK)
+        self.assertEqual([r['slug'] for r in res_cat.data['results']], ['test-nwaran'])
+
+        # ?tradition=
+        res_trad = self.client.get(f'{url}?tradition=buddhism')
+        self.assertEqual(res_trad.status_code, status.HTTP_200_OK)
+        self.assertEqual([r['slug'] for r in res_trad.data['results']], ['test-daily-sagun'])
+
+        # ?needs_pandit=
+        res_pandit = self.client.get(f'{url}?needs_pandit=false')
+        self.assertEqual(res_pandit.status_code, status.HTTP_200_OK)
+        self.assertEqual([r['slug'] for r in res_pandit.data['results']], ['test-daily-sagun'])
+
+        # ?search=
+        res_search = self.client.get(f'{url}?search=Nwaran')
+        self.assertEqual(res_search.status_code, status.HTTP_200_OK)
+        self.assertEqual([r['slug'] for r in res_search.data['results']], ['test-nwaran'])
+
+        # Invalid ?category= and ?tradition= return 400
+        self.assertEqual(
+            self.client.get(f'{url}?category=bad_cat').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.get(f'{url}?tradition=bad_trad').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_detail_checklist_and_product_masking(self):
+        detail_url = reverse('rituals:ritual-detail', kwargs={'slug': self.nwaran.slug})
+        detail_res = self.client.get(detail_url)
+        self.assertEqual(detail_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail_res.data['category_label_en'], LIFE_RITUAL_CATEGORY_LABELS['sanskar'][0])
+        self.assertEqual(detail_res.data['tradition_label_ne'], 'हिन्दु')
+        self.assertEqual(len(detail_res.data['steps']), 1)
+        self.assertEqual(len(detail_res.data['items']), 2)
+
+        checklist_url = reverse('rituals:ritual-checklist', kwargs={'slug': self.nwaran.slug})
+        checklist_res = self.client.get(checklist_url)
+        self.assertEqual(checklist_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(checklist_res.data['essential']), 1)
+        self.assertEqual(len(checklist_res.data['optional']), 1)
+        self.assertEqual(checklist_res.data['essential'][0]['product'], self.product_doro.id)
+        self.assertEqual(checklist_res.data['essential'][0]['product_name'], 'Sacred Thread (Doro)')
+        self.assertEqual(checklist_res.data['essential'][0]['product_name_ne'], 'रक्षा डोरो')
+        self.assertEqual(checklist_res.data['essential'][0]['shop_name'], 'Damak Rituals Store')
+
+        # Unverify shop -> product fields masked to None
+        self.verified_shop.is_verified = False
+        self.verified_shop.save()
+        masked_res = self.client.get(checklist_url)
+        self.assertIsNone(masked_res.data['essential'][0]['product'])
+        self.assertIsNone(masked_res.data['essential'][0]['product_name'])
+        self.assertIsNone(masked_res.data['essential'][0]['product_price'])
+        self.assertIsNone(masked_res.data['essential'][0]['shop_name'])
+
+    def test_admin_crud_rbac_for_rituals_steps_and_items(self):
+        ritual_list_url = reverse('rituals:ritual-list')
+        step_list_url = reverse('ritual-step-list')
+        item_list_url = reverse('ritual-item-list')
+
+        payload = {
+            'slug': 'admin-ritual',
+            'name_en': 'Admin Ritual',
+            'name_ne': 'प्रशासक पूजा',
+            'category': 'deity',
+            'tradition': 'hinduism',
+            'needs_pandit': True,
+        }
+
+        # Anonymous -> 401
+        self.assertEqual(
+            self.client.post(ritual_list_url, payload, format='json').status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        # Customer -> 403
+        self.client.force_authenticate(user=self.customer_user)
+        self.assertEqual(
+            self.client.post(ritual_list_url, payload, format='json').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.post(
+                step_list_url,
+                {'ritual': self.nwaran.id, 'order': 2, 'title_en': 'Step 2', 'title_ne': 'चरण २'},
+                format='json',
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        # Admin -> CRUD across ritual, step, item
+        self.client.force_authenticate(user=self.admin_user)
+        create_res = self.client.post(ritual_list_url, payload, format='json')
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        ritual_id = create_res.data['id']
+
+        step_res = self.client.post(
+            step_list_url,
+            {'ritual': ritual_id, 'order': 1, 'title_en': 'Light Lamp', 'title_ne': 'बत्ती बाल्ने'},
+            format='json',
+        )
+        self.assertEqual(step_res.status_code, status.HTTP_201_CREATED)
+
+        item_res = self.client.post(
+            item_list_url,
+            {'ritual': ritual_id, 'name_en': 'Incense', 'name_ne': 'धूप', 'quantity': '1 pack', 'is_essential': True},
+            format='json',
+        )
+        self.assertEqual(item_res.status_code, status.HTTP_201_CREATED)
+
+        # Query ?ritual=slug filter
+        filtered_steps = self.client.get(f'{step_list_url}?ritual=admin-ritual')
+        self.assertEqual(filtered_steps.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(filtered_steps.data['results']), 1)
+
+        del_res = self.client.delete(reverse('rituals:ritual-detail', kwargs={'slug': 'admin-ritual'}))
+        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_seed_rituals_creates_14_rituals_and_is_idempotent(self):
+        LifeRitual.objects.all().delete()
+        call_command('seed_rituals', stdout=StringIO())
+        first_count = LifeRitual.objects.count()
+        self.assertEqual(first_count, 14)
+
+        step_count_1 = LifeRitualStep.objects.count()
+        item_count_1 = LifeRitualItem.objects.count()
+        self.assertGreaterEqual(step_count_1, 56)
+        self.assertGreaterEqual(item_count_1, 60)
+
+        call_command('seed_rituals', stdout=StringIO())
+        self.assertEqual(LifeRitual.objects.count(), 14)
+        self.assertEqual(LifeRitualStep.objects.count(), step_count_1)
+        self.assertEqual(LifeRitualItem.objects.count(), item_count_1)
