@@ -7,6 +7,7 @@ from django.db.models import Count, Q
 from .models import Category, Shop, Product
 from .serializers import (
     CategorySerializer,
+    ShopAdminSerializer,
     ShopListSerializer,
     ShopDetailSerializer,
     ShopCreateSerializer,
@@ -73,6 +74,7 @@ class ShopViewSet(viewsets.ModelViewSet):
     POST   /api/marketplace/shops/              — Create shop (seller only, is_verified=False)
     GET    /api/marketplace/shops/my-shop/      — List seller's own shops (including unverified)
     GET    /api/marketplace/shops/my-shops/     — Alias for my-shop
+    GET    /api/marketplace/shops/admin-list/   — Admin moderation queue (all shops, pending first)
     PATCH  /api/marketplace/shops/{id}/         — Update own shop (seller/owner only)
     DELETE /api/marketplace/shops/{id}/         — Delete own shop (seller/owner only)
     PATCH  /api/marketplace/shops/{id}/verify/  — Verify/activate shop (admin only)
@@ -80,13 +82,32 @@ class ShopViewSet(viewsets.ModelViewSet):
 
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['name', 'city']
-    ordering_fields = ['created_at', 'rating', 'name']
+    ordering_fields = ['created_at', 'rating', 'name', 'is_verified']
 
     def get_queryset(self):
         public_product_count = Count(
             'products',
             filter=Q(products__is_available=True),
         )
+        if self.action == 'admin_list':
+            qs = Shop.objects.select_related('owner').annotate(
+                product_count=Count('products')
+            )
+            params = self.request.query_params
+            is_verified = _parse_bool_param(params.get('is_verified'))
+            if is_verified is not None:
+                qs = qs.filter(is_verified=is_verified)
+
+            is_active = _parse_bool_param(params.get('is_active'))
+            if is_active is not None:
+                qs = qs.filter(is_active=is_active)
+
+            city = params.get('city')
+            if city:
+                qs = qs.filter(city__iexact=city.strip())
+
+            return qs.order_by('is_verified', '-created_at', '-id')
+
         if self.action in ('list', 'retrieve'):
             qs = Shop.objects.filter(
                 is_active=True,
@@ -102,6 +123,8 @@ class ShopViewSet(viewsets.ModelViewSet):
         ).order_by('-created_at', 'id')
 
     def get_serializer_class(self):
+        if self.action == 'admin_list':
+            return ShopAdminSerializer
         if self.action == 'verify':
             return ShopVerifySerializer
         if self.action in ('create', 'update', 'partial_update'):
@@ -115,7 +138,7 @@ class ShopViewSet(viewsets.ModelViewSet):
             return [permissions.AllowAny()]
         if self.action in ('create', 'my_shop', 'my_shops'):
             return [permissions.IsAuthenticated(), IsSeller()]
-        if self.action == 'verify':
+        if self.action in ('verify', 'admin_list'):
             return [permissions.IsAuthenticated(), IsAdminUser()]
         if self.action in ('update', 'partial_update', 'destroy'):
             return [permissions.IsAuthenticated(), IsSeller(), IsShopOwner()]
@@ -153,6 +176,22 @@ class ShopViewSet(viewsets.ModelViewSet):
     def my_shops(self, request):
         """Alias for my-shop/."""
         return self.my_shop(request)
+
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='admin-list',
+        permission_classes=[permissions.IsAuthenticated, IsAdminUser],
+    )
+    def admin_list(self, request):
+        """Admin moderation queue returning all shops with pending verification first."""
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = ShopAdminSerializer(page, many=True, context={'request': request})
+            return self.get_paginated_response(serializer.data)
+        serializer = ShopAdminSerializer(queryset, many=True, context={'request': request})
+        return Response(serializer.data)
 
     @action(
         detail=True,

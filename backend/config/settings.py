@@ -193,7 +193,10 @@ CORS_ALLOW_ALL_ORIGINS = DEBUG  # Allow all in development
 
 SPECTACULAR_SETTINGS = {
     'TITLE': 'Chaad Baad (चाडबाड) API',
-    'DESCRIPTION': 'API for Nepali Festival Calendar, Ritual Guides, and Puja Marketplace',
+    'DESCRIPTION': (
+        'REST API for Chaad Baad covering Authentication & RBAC, Nepali Festival Calendar & Puja Checklists, '
+        'Marketplace Moderation & Products, Cash-on-Delivery Orders, and Platform Admin Reporting.'
+    ),
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
 }

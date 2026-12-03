@@ -1,12 +1,16 @@
 from decimal import Decimal
+from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Count, Q, Sum
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from apps.authentication.permissions import IsSeller
-from apps.marketplace.models import Product
+from apps.authentication.permissions import IsAdminUser, IsSeller
+from apps.festivals.models import Festival
+from apps.marketplace.models import Product, Shop
 from .models import Order, OrderItem, CartItem
 from .serializers import (
     OrderListSerializer,
@@ -313,6 +317,104 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         if self.action == 'retrieve':
             return OrderDetailSerializer
         return OrderListSerializer
+
+    @action(
+        detail=False,
+        methods=['get'],
+        url_path='admin-summary',
+        permission_classes=[permissions.IsAuthenticated, IsAdminUser],
+    )
+    def admin_summary(self, request):
+        """GET /api/orders/admin-summary/ — Platform moderation and revenue summary."""
+        User = get_user_model()
+        today = timezone.localdate()
+
+        user_stats = User.objects.aggregate(
+            total=Count('id'),
+            customers=Count('id', filter=Q(role=User.Role.CUSTOMER)),
+            sellers=Count('id', filter=Q(role=User.Role.SELLER)),
+            admins=Count('id', filter=Q(role=User.Role.ADMIN)),
+            active=Count('id', filter=Q(is_active=True)),
+        )
+
+        shop_stats = Shop.objects.aggregate(
+            total=Count('id'),
+            verified=Count('id', filter=Q(is_verified=True)),
+            pending_verification=Count('id', filter=Q(is_verified=False)),
+            inactive=Count('id', filter=Q(is_active=False)),
+        )
+
+        festival_stats = Festival.objects.aggregate(
+            total=Count('id'),
+            upcoming=Count('id', filter=Q(date_start__gte=today)),
+        )
+
+        product_stats = Product.objects.aggregate(
+            total=Count('id'),
+            available=Count('id', filter=Q(is_available=True)),
+            out_of_stock=Count('id', filter=Q(stock=0)),
+        )
+
+        order_agg = Order.objects.aggregate(
+            total_orders=Count('id'),
+            placed=Count('id', filter=Q(status=Order.Status.PLACED)),
+            confirmed=Count('id', filter=Q(status=Order.Status.CONFIRMED)),
+            packed=Count('id', filter=Q(status=Order.Status.PACKED)),
+            out_for_delivery=Count('id', filter=Q(status=Order.Status.OUT_FOR_DELIVERY)),
+            delivered=Count('id', filter=Q(status=Order.Status.DELIVERED)),
+            cancelled=Count('id', filter=Q(status=Order.Status.CANCELLED)),
+            delivered_revenue=Coalesce(
+                Sum('total', filter=Q(status=Order.Status.DELIVERED)),
+                Decimal('0.00'),
+            ),
+        )
+
+        delivered_revenue = order_agg['delivered_revenue'] or Decimal('0.00')
+        commission_5 = (delivered_revenue * Decimal('0.05')).quantize(Decimal('0.01'))
+        commission_10 = (delivered_revenue * Decimal('0.10')).quantize(Decimal('0.01'))
+
+        top_shops_qs = (
+            Order.objects.filter(status=Order.Status.DELIVERED)
+            .values('shop_id', 'shop__name', 'shop__city')
+            .annotate(
+                delivered_orders=Count('id'),
+                delivered_revenue=Coalesce(Sum('total'), Decimal('0.00')),
+            )
+            .order_by('-delivered_revenue', '-delivered_orders', 'shop_id')[:5]
+        )
+
+        top_shops = [
+            {
+                'shop_id': row['shop_id'],
+                'shop_name': row['shop__name'],
+                'city': row['shop__city'],
+                'delivered_orders': row['delivered_orders'],
+                'delivered_revenue': f"{row['delivered_revenue']:.2f}",
+            }
+            for row in top_shops_qs
+        ]
+
+        return Response({
+            'users': user_stats,
+            'shops': shop_stats,
+            'festivals': festival_stats,
+            'products': product_stats,
+            'orders': {
+                'total': order_agg['total_orders'],
+                'by_status': {
+                    'placed': order_agg['placed'],
+                    'confirmed': order_agg['confirmed'],
+                    'packed': order_agg['packed'],
+                    'out_for_delivery': order_agg['out_for_delivery'],
+                    'delivered': order_agg['delivered'],
+                    'cancelled': order_agg['cancelled'],
+                },
+                'delivered_revenue': f'{delivered_revenue:.2f}',
+                'estimated_commission_5pct': f'{commission_5:.2f}',
+                'estimated_commission_10pct': f'{commission_10:.2f}',
+            },
+            'top_shops': top_shops,
+        })
 
     @action(
         detail=False,

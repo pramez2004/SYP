@@ -4,7 +4,8 @@ from .models import Category, Shop, Product
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-    list_display = ('name_en', 'name_ne', 'order')
+    list_display = ('name_en', 'name_ne', 'slug', 'order')
+    search_fields = ('name_en', 'name_ne', 'slug')
     prepopulated_fields = {'slug': ('name_en',)}
 
 
