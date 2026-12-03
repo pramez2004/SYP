@@ -1,13 +1,14 @@
-# Chaad Baad (चाडबाड) - Backend & Mobile App (Sprints 1–3)
+# Chaad Baad (चाडबाड) - Backend & Mobile App (Sprints 1–4)
 
-Second Year Project (SYP), Sprint 3. This branch contains the **authentication and authorization** module (Sprint 1), the **festival calendar, ritual guide, and puja checklist** backend + redesigned **Expo React Native mobile app** (Sprint 2 / `ui-redesign`), and the **marketplace backend** (Sprint 3 Phase A–B):
+Second Year Project (SYP), Sprint 4. This branch contains the full MVP backend (**Auth, Festivals, Marketplace, and Cart & COD Orders**) plus the redesigned **Expo React Native mobile app** through Sprint 3 (`ui-redesign` + Marketplace/Seller screens):
 
 - User registration, login/logout, password management, and role-based access (`customer`, `seller`, `admin`)
 - Nepali festival calendar with structured BS/AD dates, ritual steps, puja checklists (linked to verified marketplace products), and admin CRUD
 - Marketplace API: categories, seller shops (with admin verification workflow), puja products, manual query filters, and seller dashboard endpoints
-- Mobile app screens (Sprints 1–2): Login, Register, Forgot Password, Home, Calendar (month/year selector), Festival Detail (rituals + persistent puja checklist), and Profile (persisted Nepali/English language switch, change password, logout)
+- Cart & Cash-on-Delivery (COD) Orders API: scoped cart CRUD, atomic COD checkout with `select_for_update()` locking and per-shop order splitting, strict seller status progression, and cancel stock restoration
+- Mobile app screens (Sprints 1–3): Login, Register, Forgot Password, Home, Calendar, Festival Detail (rituals + persistent checklist + linked products), Marketplace (Products/Shops filters), Shop & Product Detail, Profile (EN/NE toggle, change password, logout), and Seller Portal (`MyShop`, `MyProducts`)
 
-Cart and Orders (`orders` module) remain on `full-system` for Sprint 4; mobile marketplace screens are planned for Sprint 3 Phase C.
+Mobile Cart, Checkout, and Order Tracking screens are planned for Sprint 4 Phase C; digital payment gateways (eSewa/Khalti) and SMS notifications remain future/Sprint 5 work.
 
 ## Tech stack
 Django 5, Django REST Framework, SimpleJWT (JSON Web Tokens), PostgreSQL,
@@ -20,21 +21,25 @@ backend/
   apps/authentication/     User model, serializers, views, permissions, tests
   apps/festivals/          Festival, RitualStep, PujaItem (with optional product FK), views, seed_data, tests
   apps/marketplace/        Category, Shop, Product models, views, admin verification, seed_marketplace, tests
+  apps/orders/             CartItem, Order, OrderItem models, atomic COD checkout, status state machine, tests
 mobile/
   src/constants/           API config (EXPO_PUBLIC_API_URL) and theme
   src/context/             AuthContext (JWT + shared 401 refresh) and LanguageContext (persisted en/ne)
   src/i18n/                English (en.ts) and Nepali (ne.ts) dictionaries
   src/navigation/          Auth stack and bottom-tab AppNavigator
-  src/screens/             Login, Register, ForgotPassword, Home, Calendar, FestivalDetail, Profile
-  src/services/            apiClient (axios) and festivalService
+  src/screens/             Login, Register, ForgotPassword, Home, Calendar, Marketplace, ShopDetail, ProductDetail, FestivalDetail, Profile, MyShop, MyProducts
+  src/services/            apiClient, festivalService, marketplaceService
   src/types/               TypeScript API contracts
-  src/utils/               Date formatting and readable error helpers
+  src/utils/               Date formatting, currency/product localization, and readable error helpers
 docs/
   sprint-2-review.md       Sprint 2 deliverables, curl demo script, and limitations
   sprint-2-retrospective.md
   sprint-2-mobile-test.md  Manual mobile QA checklist
   sprint-3-review.md       Sprint 3 deliverables, verified curl demo script, and limitations
   sprint-3-retrospective.md
+  sprint-3-mobile-test.md  Manual mobile QA checklist (Marketplace & Seller)
+  sprint-4-review.md       Sprint 4 deliverables, verified curl demo script, and limitations
+  sprint-4-retrospective.md
   system-design.md         Architecture, ERD, API & security design notes
 docker-compose.yml         PostgreSQL for development
 ```
@@ -143,6 +148,17 @@ python manage.py test --settings=config.settings_test
 | POST | `/api/marketplace/products/` | Create product in verified active own shop | Verified Seller |
 | GET | `/api/marketplace/products/my-products/` | List seller's own products including unavailable/inactive (`?is_available=`, `?shop=`, `?category=`) | Seller |
 | PATCH/DELETE | `/api/marketplace/products/{id}/` | Update / delete own product | Shop owner |
+| GET | `/api/orders/cart/` | View own cart items, item subtotals, and cart total | Logged in |
+| POST | `/api/orders/cart/` | Add or update cart item quantity (checks stock & shop verification) | Logged in |
+| PATCH/PUT | `/api/orders/cart/{id}/` | Update quantity of own cart item | Cart owner |
+| DELETE | `/api/orders/cart/{id}/` | Remove single item from cart | Cart owner |
+| DELETE | `/api/orders/cart/clear/` | Empty entire cart | Logged in |
+| POST | `/api/orders/cart/checkout/` | Atomic Cash-on-Delivery checkout (groups by shop, deducts stock, clears cart) | Logged in |
+| GET | `/api/orders/` | List scoped orders (`customer=user` / `shop__owner=user` / admin all; `?status=`, `?shop=`) | Logged in |
+| GET | `/api/orders/seller-orders/` | List orders belonging to seller's own shop(s) (`?status=`, `?shop=`) | Seller |
+| GET | `/api/orders/{id}/` | Retrieve full order detail with snapshotted `items` | Scoped owner / Admin |
+| POST | `/api/orders/{id}/update_status/` | Strict forward status transition (`confirmed` → `packed` → `out_for_delivery` → `delivered`, or `cancelled`) | Shop owner |
+| POST | `/api/orders/{id}/cancel/` | Cancel own `placed` order and restore product stock | Customer owner |
 
 Note on language toggle: festival endpoints return both English (`_en`) and Nepali (`_ne`) fields (plus `date_bs.en` / `date_bs.ne`) in every response so the client handles language switching without a backend `?lang=` query parameter.
 
