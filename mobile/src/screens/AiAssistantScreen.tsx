@@ -1,4 +1,4 @@
-import React, { ComponentRef, useCallback, useMemo, useRef, useState } from 'react';
+import React, { ComponentRef, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -31,8 +31,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import {
-  askFestivalSaathi,
   scanHandwrittenPujaList,
+  sendAiChat,
 } from '../services/aiService';
 import { addToCart } from '../services/orderService';
 import {
@@ -133,6 +133,52 @@ export default function AiAssistantScreen({ route, navigation }: any) {
     }, 60);
   }, []);
 
+  const handleNewChat = useCallback(() => {
+    if (sendingChat) {
+      return;
+    }
+    setMessages([]);
+    setInputText('');
+    setChatError('');
+    setChatNotice('');
+    setAddingProductId(null);
+    setAddingKitMsgId(null);
+  }, [sendingChat]);
+
+  useLayoutEffect(() => {
+    navigation.setOptions({
+      headerRight:
+        activeTab === 'chat' && messages.length > 0
+          ? () => (
+              <Pressable
+                onPress={handleNewChat}
+                disabled={sendingChat}
+                accessibilityRole="button"
+                accessibilityLabel={t.ai.newChatLabel}
+                style={({ pressed }) => [
+                  styles.headerNewChatBtn,
+                  sendingChat && styles.sendButtonDisabled,
+                  pressed && !sendingChat && styles.pressedFade,
+                ]}
+              >
+                <AppIcon
+                  name="chat-plus"
+                  size={ICON_SIZES.md}
+                  color={COLORS.primary}
+                />
+              </Pressable>
+            )
+          : undefined,
+    });
+  }, [
+    activeTab,
+    handleNewChat,
+    messages.length,
+    navigation,
+    sendingChat,
+    t.ai.newChatLabel,
+  ]);
+
   const handleSendChat = useCallback(
     async (overridePrompt?: string) => {
       const cleanMessage = (overridePrompt ?? inputText).trim();
@@ -145,6 +191,11 @@ export default function AiAssistantScreen({ route, navigation }: any) {
       if (!overridePrompt) {
         setInputText('');
       }
+
+      const historyPayload = messages.slice(-20).map((m) => ({
+        role: m.role,
+        content: m.text,
+      }));
 
       const userMsg: ChatMessageItem = {
         id: `u-${Date.now()}`,
@@ -162,12 +213,13 @@ export default function AiAssistantScreen({ route, navigation }: any) {
 
       setSendingChat(true);
       try {
-        const res = await askFestivalSaathi({
+        const res = await sendAiChat({
           message: cleanMessage,
           city: selectedCity || undefined,
           festival_slug: festivalSlugParam || undefined,
           budget: budgetPayload,
           language,
+          history: historyPayload,
         });
         const aiMsg: ChatMessageItem = {
           id: `a-${Date.now()}`,
@@ -191,6 +243,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
       festivalSlugParam,
       inputText,
       language,
+      messages,
       scrollToBottom,
       selectedCity,
       sendingChat,
@@ -1516,5 +1569,11 @@ const styles = StyleSheet.create({
   },
   pressedFade: {
     opacity: OPACITY.pressed,
+  },
+  headerNewChatBtn: {
+    minWidth: TOUCH_TARGET.min,
+    minHeight: TOUCH_TARGET.min,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

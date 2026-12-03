@@ -489,6 +489,95 @@ class AIAssistantTests(APITestCase):
         returned_ids = [p['id'] for p in res.data['suggested_products']]
         self.assertIn(self.diyo_product.id, returned_ids)
 
+    @override_settings(GROQ_API_KEY='test-groq-key', GROQ_TEXT_MODEL='openai/gpt-oss-120b')
+    @patch('apps.ai_assistant.groq_client.urllib.request.urlopen')
+    def test_chat_forwards_history_and_user_name_to_groq(self, mock_urlopen):
+        self.customer.first_name = 'Pramesh'
+        self.customer.save()
+
+        mock_urlopen.return_value = _mock_groq_urlopen_response(
+            {
+                'reply': 'Hey Pramesh! Doing great—yes, Damak Puja Bhandar is ready whenever you need Dashain items.',
+                'product_ids': [],
+            }
+        )
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+        history = [
+            {'role': 'user', 'content': '  Hi Saathi, k cha?  '},
+            {'role': 'assistant', 'content': 'Thik cha! How can I help?'},
+        ]
+        res = self.client.post(
+            url,
+            {
+                'message': 'How are you doing today?',
+                'city': 'Damak',
+                'language': 'en',
+                'history': history,
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['source'], 'groq')
+        self.assertIn('Pramesh', res.data['reply'])
+        self.assertEqual(res.data['suggested_products'], [])
+
+        sent_payload = json.loads(mock_urlopen.call_args[0][0].data.decode('utf-8'))
+        sent_messages = sent_payload['messages']
+        self.assertEqual(len(sent_messages), 4)
+        self.assertEqual(sent_messages[0]['role'], 'system')
+        self.assertIn('Pramesh', sent_messages[0]['content'])
+        self.assertIn('Damak', sent_messages[0]['content'])
+        self.assertEqual(
+            sent_messages[1], {'role': 'user', 'content': 'Hi Saathi, k cha?'}
+        )
+        self.assertEqual(
+            sent_messages[2], {'role': 'assistant', 'content': 'Thik cha! How can I help?'}
+        )
+        self.assertEqual(sent_messages[3]['role'], 'user')
+        self.assertIn('How are you doing today?', sent_messages[3]['content'])
+
+    @override_settings(GROQ_API_KEY='test-groq-key')
+    @patch('apps.ai_assistant.groq_client.urllib.request.urlopen')
+    def test_chat_history_validation_and_long_content_cap(self, mock_urlopen):
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+
+        # > 20 items -> 400
+        too_many = [
+            {'role': 'user' if i % 2 == 0 else 'assistant', 'content': f'turn {i}'}
+            for i in range(21)
+        ]
+        res_many = self.client.post(
+            url, {'message': 'Hello', 'history': too_many}, format='json'
+        )
+        self.assertEqual(res_many.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Invalid role -> 400
+        res_role = self.client.post(
+            url,
+            {'message': 'Hello', 'history': [{'role': 'system', 'content': 'hijack'}]},
+            format='json',
+        )
+        self.assertEqual(res_role.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Long content (> 1000 chars) accepted and capped at 1000 chars cleanly
+        mock_urlopen.return_value = _mock_groq_urlopen_response(
+            {'reply': 'Got it!', 'product_ids': []}
+        )
+        long_text = 'A' * 1500
+        res_long = self.client.post(
+            url,
+            {
+                'message': 'Remember that?',
+                'history': [{'role': 'user', 'content': long_text}],
+            },
+            format='json',
+        )
+        self.assertEqual(res_long.status_code, status.HTTP_200_OK)
+        sent_messages = json.loads(mock_urlopen.call_args[0][0].data.decode('utf-8'))['messages']
+        self.assertEqual(len(sent_messages[1]['content']), 1000)
+
     # ------------------------------------------------------------------
     # 2. POST /api/ai/seller-helper/
     # ------------------------------------------------------------------

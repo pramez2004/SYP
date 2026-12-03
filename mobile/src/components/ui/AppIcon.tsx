@@ -58,7 +58,8 @@ export type AppIconName =
   | 'image'
   | 'send'
   | 'trending-up'
-  | 'auto-fix';
+  | 'auto-fix'
+  | 'chat-plus';
 
 export interface AppIconProps {
   name: AppIconName;
@@ -125,6 +126,7 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
   send: 'send',
   'trending-up': 'trending-up',
   'auto-fix': 'auto-fix',
+  'chat-plus': 'chat-plus-outline',
 };
 
 /**

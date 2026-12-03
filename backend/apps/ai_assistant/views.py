@@ -30,12 +30,15 @@ class AIChatView(APIView):
     def post(self, request):
         serializer = AIChatInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        user_name = (request.user.first_name or request.user.username or '').strip()
         result = answer_festival_chat(
             message=serializer.validated_data['message'],
             city=serializer.validated_data.get('city', ''),
             festival_slug=serializer.validated_data.get('festival_slug', ''),
             budget=serializer.validated_data.get('budget'),
             language=serializer.validated_data.get('language', 'en'),
+            user_name=user_name,
+            history=serializer.validated_data.get('history', []),
             request=request,
         )
         return Response(result, status=status.HTTP_200_OK)

@@ -65,13 +65,15 @@ SPELLING_NORMALIZATION = {
 
 _STOP_WORDS = {
     'a', 'about', 'an', 'and', 'any', 'are', 'buy', 'can', 'celebrate',
-    'celebrated', 'could', 'do', 'does', 'explain', 'festival', 'festivals',
-    'for', 'from', 'get', 'give', 'guide', 'have', 'help', 'how', 'i', 'in',
-    'is', 'item', 'items', 'kit', 'like', 'list', 'me', 'my', 'need',
+    'celebrated', 'cha', 'could', 'do', 'does', 'doing', 'explain',
+    'festival', 'festivals', 'for', 'from', 'get', 'give', 'guide', 'have',
+    'hello', 'help', 'hey', 'hi', 'how', 'i', 'in', 'is', 'item', 'items',
+    'kit', 'like', 'list', 'me', 'my', 'namaste', 'namaskar', 'need',
     'needed', 'needs', 'npr', 'of', 'on', 'or', 'parva', 'please', 'prepare',
     'puja', 'recommended', 'recommend', 'rs', 'rupees', 'samagri', 'should',
-    'show', 'some', 'stuff', 'tell', 'the', 'things', 'to', 'under', 'used',
-    'want', 'what', 'which', 'with', 'within', 'would', 'you',
+    'show', 'some', 'stuff', 'sup', 'tell', 'the', 'thik', 'things', 'to',
+    'under', 'used', 'want', 'wassup', 'what', 'which', 'with', 'within',
+    'would', 'you',
 }
 
 _GREETING_TOKENS = {
@@ -474,6 +476,21 @@ def _build_local_chat_reply(
     return ' '.join(parts)
 
 
+def _sanitize_chat_history(history):
+    """Sanitize up to the last 20 prior user/assistant turns for Groq chat completions."""
+    if not isinstance(history, list):
+        return []
+    cleaned = []
+    for entry in history[-20:]:
+        if not isinstance(entry, dict):
+            continue
+        role = entry.get('role')
+        content = str(entry.get('content') or '').strip()[:1000]
+        if role in ('user', 'assistant') and content:
+            cleaned.append({'role': role, 'content': content})
+    return cleaned
+
+
 def answer_festival_chat(
     *,
     message,
@@ -481,6 +498,8 @@ def answer_festival_chat(
     festival_slug='',
     budget=None,
     language='en',
+    user_name='',
+    history=None,
     request=None,
 ):
     """Retrieve matching DB festivals/life rituals/products and generate a grounded response."""
@@ -493,10 +512,11 @@ def answer_festival_chat(
         festival_slug=festival_slug,
         allow_upcoming_fallback=not bool(life_rituals),
     )
+
+    sig_tokens = [tok for tok in normalize_tokens(message) if tok not in _STOP_WORDS]
+    should_retrieve_products = bool(festivals or life_rituals or sig_tokens)
     products = (
-        []
-        if greeting
-        else _retrieve_chat_products(
+        _retrieve_chat_products(
             message,
             festivals,
             life_rituals=life_rituals,
@@ -504,6 +524,8 @@ def answer_festival_chat(
             budget=budget,
             limit=6,
         )
+        if should_retrieve_products and not greeting
+        else []
     )
     products_by_id = {p.id: p for p in products}
 
@@ -573,30 +595,43 @@ def answer_festival_chat(
         for p in products
     ]
 
+    clean_user_name = (user_name or '').strip()
+    clean_city = (city or '').strip()
+    if clean_user_name and clean_city:
+        user_context_line = f'You are chatting with {clean_user_name} from {clean_city}. '
+    elif clean_user_name:
+        user_context_line = f'You are chatting with {clean_user_name}. '
+    elif clean_city:
+        user_context_line = f"The user's city is {clean_city}. "
+    else:
+        user_context_line = ''
+
     lang_instruction = (
-        'Reply in natural Nepali (Devanagari script), unless the user clearly wrote in Romanized Nepali.'
+        'Reply in natural Nepali (Devanagari script), unless the user clearly wrote in English or Romanized Nepali.'
         if language == 'ne'
-        else 'Reply in clear English (or match Romanized Nepali if the user wrote in Romanized Nepali).'
+        else 'Match the user\'s language and style naturally: reply in clear English, Devanagari Nepali, or Romanized Nepali (e.g. "K cha?") when the user uses it.'
     )
 
     system_prompt = (
-        'You are Chaad Baad AI Saathi, a warm and respectful assistant for Nepali festivals, '
+        'You are Chaad Baad Saathi, a warm, personal, conversational companion for Nepali festivals, '
         'traditional life rituals (sanskar, Nwaran, Pasni, Bratabandha, Bel Bibaha, Janku, Daily Puja), '
         'and local puja samagri shopping. '
-        'If the user sends a casual greeting (such as "hello", "hi", "hey", "namaste", or "नमस्ते"), '
-        'reply with a short, friendly greeting ("Namaste! I\'m Chaad Baad Saathi—how can I help you '
-        'with Nepali festivals, rituals, or puja items today?" in English, or natural Nepali if language is Nepali) '
-        'and set "product_ids": []. '
+        f'{user_context_line}'
+        'Use the user\'s name naturally when greeting or chatting (without overusing it on every sentence). '
+        'Respond naturally and conversationally to casual small talk or greetings (like "How are you?", '
+        '"Hey wassup", "Hello", or "K cha?") like a real friendly assistant—do not repeat any rigid canned script, '
+        'and return "product_ids": [] whenever no shopping, festival, or ritual items were asked for. '
         f'{lang_instruction} '
-        'Otherwise stay strictly grounded ONLY in the retrieved database JSON below '
-        '(retrieved_festivals, retrieved_life_rituals, retrieved_products). Never invent prices, '
-        'products, discounts, or shop names that are not present in retrieved_products. '
+        'Whenever festivals, rituals, costs, or puja items are discussed, stay strictly grounded ONLY in the '
+        'retrieved database JSON below (retrieved_festivals, retrieved_life_rituals, retrieved_products). Never '
+        'invent prices, discounts, products, or shop names not present in retrieved_products. '
         'Respond ONLY with JSON matching {"reply": "<string>", "product_ids": [<int>, ...]}.'
     )
     user_payload = json.dumps(
         {
             'question': message,
-            'preferred_city': city or None,
+            'user_name': clean_user_name or None,
+            'preferred_city': clean_city or None,
             'max_budget_npr': str(budget) if budget is not None else None,
             'retrieved_festivals': festivals_context,
             'retrieved_life_rituals': life_rituals_context,
@@ -605,23 +640,21 @@ def answer_festival_chat(
         ensure_ascii=False,
     )
 
+    prior_messages = _sanitize_chat_history(history)
+    groq_messages = [
+        {'role': 'system', 'content': system_prompt},
+        *prior_messages,
+        {'role': 'user', 'content': user_payload},
+    ]
+
     groq_result = call_groq_chat(
-        [
-            {'role': 'system', 'content': system_prompt},
-            {'role': 'user', 'content': user_payload},
-        ],
+        groq_messages,
         model=settings.GROQ_TEXT_MODEL,
         expect_json=True,
         allow_text_fallback=True,
     )
 
     if groq_result and isinstance(groq_result.get('reply'), str) and groq_result['reply'].strip():
-        if greeting:
-            return {
-                'reply': groq_result['reply'].strip(),
-                'suggested_products': [],
-                'source': 'groq',
-            }
         raw_ids = groq_result.get('product_ids')
         valid_products = []
         seen = set()

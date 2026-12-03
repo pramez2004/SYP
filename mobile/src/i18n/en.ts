@@ -447,6 +447,7 @@ export const en = {
     budgetPlaceholder: 'e.g. 1000',
     inputPlaceholder: 'Ask about rituals, items, or budget...',
     sendLabel: 'Send question',
+    newChatLabel: 'New Chat',
     thinking: 'Finding verified puja guide & items...',
     sourceGroq: 'Groq AI',
     sourceOffline: 'Offline Mode',

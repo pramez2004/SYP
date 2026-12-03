@@ -447,6 +447,7 @@ export const ne = {
     budgetPlaceholder: 'जस्तै १०००',
     inputPlaceholder: 'पूजा विधि, सामग्री वा बजेटबारे सोध्नुहोस्...',
     sendLabel: 'प्रश्न पठाउनुहोस्',
+    newChatLabel: 'नयाँ कुराकानी',
     thinking: 'प्रमाणित पूजा जानकारी र सामग्री खोज्दैछ...',
     sourceGroq: 'Groq AI',
     sourceOffline: 'अफलाइन मोड',

@@ -3,6 +3,19 @@ import binascii
 from rest_framework import serializers
 
 MAX_SCAN_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
+MAX_CHAT_HISTORY_ITEMS = 20
+MAX_CHAT_HISTORY_CONTENT_CHARS = 1000
+
+
+class AIChatHistoryItemSerializer(serializers.Serializer):
+    role = serializers.ChoiceField(choices=[('user', 'user'), ('assistant', 'assistant')])
+    content = serializers.CharField(allow_blank=False, trim_whitespace=True)
+
+    def validate_content(self, value):
+        cleaned = (value or '').strip()
+        if not cleaned:
+            raise serializers.ValidationError('History content cannot be empty.')
+        return cleaned[:MAX_CHAT_HISTORY_CONTENT_CHARS]
 
 
 class AIChatInputSerializer(serializers.Serializer):
@@ -22,12 +35,21 @@ class AIChatInputSerializer(serializers.Serializer):
         required=False,
         default='en',
     )
+    history = serializers.ListField(
+        child=AIChatHistoryItemSerializer(),
+        max_length=MAX_CHAT_HISTORY_ITEMS,
+        required=False,
+        default=list,
+    )
 
     def validate_message(self, value):
         cleaned = value.strip()
         if not cleaned:
             raise serializers.ValidationError('Message cannot be empty.')
         return cleaned
+
+
+AIChatRequestSerializer = AIChatInputSerializer
 
 
 class AISellerHelperInputSerializer(serializers.Serializer):
