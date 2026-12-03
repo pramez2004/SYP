@@ -371,6 +371,99 @@ class OrdersAPITests(APITestCase):
         self.assertEqual(Order.objects.count(), 0)
         self.assertEqual(CartItem.objects.filter(user=self.customer1).count(), 2)
 
+    def test_checkout_nepal_phone_validation_and_structured_delivery_fields(self):
+        """
+        Rejects non-Nepal / invalid length phones & too-short delivery_address (400),
+        normalizes +977/spaces/hyphens to 10 digits, persists structured delivery fields,
+        and allows pickup fulfillment without city-mismatch rejection.
+        """
+        self.client.force_authenticate(user=self.customer1)
+        self.client.post(self.cart_url, {'product': self.prod1.id, 'quantity': 1})
+
+        # 1. Invalid phone formats (8 digits, wrong prefix, letters) -> 400
+        for bad_phone in ('98111125', '1234567890', '98412abc67', '+97798111125'):
+            res_bad = self.client.post(
+                self.checkout_url,
+                {
+                    'recipient_name': 'Sita Rai',
+                    'delivery_city': 'Damak',
+                    'delivery_address': 'Ward 5, Main Chowk',
+                    'delivery_phone': bad_phone,
+                },
+            )
+            self.assertEqual(res_bad.status_code, status.HTTP_400_BAD_REQUEST, bad_phone)
+            self.assertIn('delivery_phone', res_bad.data)
+            self.assertIn(
+                'Enter a valid 10-digit Nepali mobile number starting with 98, 97, or 96.',
+                str(res_bad.data['delivery_phone']),
+            )
+
+        # 2. Address shorter than 5 non-whitespace chars -> 400
+        res_short_addr = self.client.post(
+            self.checkout_url,
+            {
+                'recipient_name': 'Sita Rai',
+                'delivery_city': 'Damak',
+                'delivery_address': 'a b  ',
+                'delivery_phone': '9841234567',
+            },
+        )
+        self.assertEqual(res_short_addr.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('delivery_address', res_short_addr.data)
+
+        # 3. Prefixed +977 with spaces/hyphens normalizes to 9841234567 & persists structured fields -> 201
+        res_norm = self.client.post(
+            self.checkout_url,
+            {
+                'recipient_name': 'Sita Rai',
+                'delivery_province': 'Koshi Province',
+                'delivery_city': 'Damak',
+                'delivery_area': 'Ward 5, Main Chowk',
+                'delivery_landmark': 'House #12, Near Beldangi Road',
+                'delivery_address': 'Ward 5, Main Chowk, House #12, Near Beldangi Road',
+                'delivery_phone': '+977 984-123-4567',
+                'address_label': 'office',
+                'fulfillment_type': 'delivery',
+            },
+        )
+        self.assertEqual(res_norm.status_code, status.HTTP_201_CREATED)
+        order = Order.objects.get(id=res_norm.data['orders'][0]['id'])
+        self.assertEqual(order.delivery_phone, '9841234567')
+        self.assertEqual(order.recipient_name, 'Sita Rai')
+        self.assertEqual(order.delivery_province, 'Koshi Province')
+        self.assertEqual(order.delivery_area, 'Ward 5, Main Chowk')
+        self.assertEqual(order.delivery_landmark, 'House #12, Near Beldangi Road')
+        self.assertEqual(order.address_label, Order.AddressLabel.OFFICE)
+        self.assertEqual(order.fulfillment_type, Order.FulfillmentType.DELIVERY)
+
+        # 4. Pickup requires recipient_name & skips city-mismatch rejection -> 201
+        self.client.post(self.cart_url, {'product': self.prod1.id, 'quantity': 1})
+        res_pickup_no_name = self.client.post(
+            self.checkout_url,
+            {
+                'recipient_name': '  ',
+                'delivery_city': 'Itahari',
+                'delivery_phone': '9741234567',
+                'fulfillment_type': 'pickup',
+            },
+        )
+        self.assertEqual(res_pickup_no_name.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('recipient_name', res_pickup_no_name.data)
+
+        res_pickup_ok = self.client.post(
+            self.checkout_url,
+            {
+                'recipient_name': 'Sita Rai',
+                'delivery_city': 'Itahari',
+                'delivery_phone': '9741234567',
+                'fulfillment_type': 'pickup',
+            },
+        )
+        self.assertEqual(res_pickup_ok.status_code, status.HTTP_201_CREATED)
+        pickup_order = Order.objects.get(id=res_pickup_ok.data['orders'][0]['id'])
+        self.assertEqual(pickup_order.fulfillment_type, Order.FulfillmentType.PICKUP)
+        self.assertEqual(pickup_order.delivery_phone, '9741234567')
+
     # --- Role-Scoped Visibility & Filters ---
 
     def test_customer_seller_admin_order_visibility_and_filters(self):

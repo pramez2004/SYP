@@ -151,6 +151,9 @@ class CartViewSet(viewsets.GenericViewSet):
         serializer = CheckoutSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         delivery_city = serializer.validated_data['delivery_city']
+        fulfillment_type = serializer.validated_data.get(
+            'fulfillment_type', Order.FulfillmentType.DELIVERY
+        )
 
         with transaction.atomic():
             cart_items = list(
@@ -186,7 +189,10 @@ class CartViewSet(viewsets.GenericViewSet):
                         {'detail': f'Shop "{shop.name}" is currently inactive or not verified.'},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-                if delivery_city.lower() != shop.city.strip().lower():
+                if (
+                    fulfillment_type == Order.FulfillmentType.DELIVERY
+                    and delivery_city.lower() != shop.city.strip().lower()
+                ):
                     return Response(
                         {
                             'detail': (
@@ -237,9 +243,19 @@ class CartViewSet(viewsets.GenericViewSet):
                     customer=request.user,
                     shop=shop,
                     status=Order.Status.PLACED,
+                    recipient_name=serializer.validated_data.get('recipient_name', ''),
+                    delivery_province=serializer.validated_data.get(
+                        'delivery_province', 'Koshi Province'
+                    ),
                     delivery_city=delivery_city,
+                    delivery_area=serializer.validated_data.get('delivery_area', ''),
+                    delivery_landmark=serializer.validated_data.get('delivery_landmark', ''),
                     delivery_address=serializer.validated_data['delivery_address'],
                     delivery_phone=serializer.validated_data['delivery_phone'],
+                    address_label=serializer.validated_data.get(
+                        'address_label', Order.AddressLabel.HOME
+                    ),
+                    fulfillment_type=fulfillment_type,
                     customer_note=serializer.validated_data.get('customer_note', ''),
                     subtotal=subtotal,
                     delivery_fee=delivery_fee,

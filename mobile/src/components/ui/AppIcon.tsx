@@ -50,7 +50,9 @@ export type AppIconName =
   | 'minus'
   | 'truck'
   | 'dashboard'
-  | 'users';
+  | 'users'
+  | 'briefcase'
+  | 'check-circle';
 
 export interface AppIconProps {
   name: AppIconName;
@@ -109,6 +111,8 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
   truck: 'truck-delivery-outline',
   dashboard: 'view-dashboard-outline',
   users: 'account-group-outline',
+  briefcase: 'briefcase-outline',
+  'check-circle': 'check-circle',
 };
 
 /**

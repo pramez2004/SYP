@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import {
   ALL_ORDER_STATUS_FILTERS,
+  OrderDeliveryDetailsBox,
   OrderItemsSummary,
   OrderProgressTracker,
   OrderStatusBadge,
@@ -267,6 +268,18 @@ export default function OrdersScreen({ navigation, route }: any) {
                   label={t.orders.statuses[item.status]}
                 />
               </View>
+
+              <OrderDeliveryDetailsBox
+                order={item}
+                recipientLabel={t.orders.recipientLabel}
+                deliverToLabel={t.orders.deliveryTo}
+                pickupLabel={t.orders.pickupAt}
+                fulfillmentDeliveryLabel={t.orders.fulfillmentDelivery}
+                fulfillmentPickupLabel={t.orders.fulfillmentPickup}
+                homeLabel={t.orders.addressLabelHome}
+                officeLabel={t.orders.addressLabelOffice}
+                noteLabel={t.orders.noteLabel}
+              />
 
               <OrderItemsSummary
                 items={item.items}

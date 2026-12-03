@@ -11,7 +11,7 @@ import {
   SPACING,
   TYPOGRAPHY,
 } from '../../constants/theme';
-import { OrderItem, OrderStatus } from '../../types/api';
+import { OrderDetail, OrderItem, OrderStatus } from '../../types/api';
 import { formatCurrencyNPR } from '../../utils/marketplaceUtils';
 
 export const ORDER_PROGRESS_STEPS: OrderStatus[] = [
@@ -251,4 +251,158 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     flexShrink: 0,
   },
+  deliveryBox: {
+    gap: SPACING.xs,
+    marginTop: SPACING.sm,
+    padding: SPACING.sm,
+    borderRadius: BORDER_RADIUS.md,
+    backgroundColor: COLORS.surfaceElevated,
+  },
+  deliveryBadgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.xs,
+    marginBottom: SPACING.xxs,
+  },
+  fulfillmentChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    backgroundColor: COLORS.primaryLight,
+    borderRadius: BORDER_RADIUS.full,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xxs,
+  },
+  fulfillmentChipText: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.primaryDark,
+  },
+  addrLabelChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    backgroundColor: COLORS.medallionBg,
+    borderRadius: BORDER_RADIUS.full,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xxs,
+  },
+  addrLabelChipText: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.statusUpcomingText,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: SPACING.xs,
+  },
+  metaText: {
+    flex: 1,
+    minWidth: 0,
+    ...TYPOGRAPHY.body,
+    color: COLORS.textSecondary,
+  },
 });
+
+export interface OrderDeliveryDetailsBoxProps {
+  order: OrderDetail;
+  recipientLabel: string;
+  deliverToLabel: string;
+  pickupLabel: string;
+  fulfillmentDeliveryLabel: string;
+  fulfillmentPickupLabel: string;
+  homeLabel: string;
+  officeLabel: string;
+  noteLabel: string;
+}
+
+export function OrderDeliveryDetailsBox({
+  order,
+  recipientLabel,
+  deliverToLabel,
+  pickupLabel,
+  fulfillmentDeliveryLabel,
+  fulfillmentPickupLabel,
+  homeLabel,
+  officeLabel,
+  noteLabel,
+}: OrderDeliveryDetailsBoxProps) {
+  const isPickup = order.fulfillment_type === 'pickup';
+  const recipient = (order.recipient_name || order.customer_name || '').trim();
+  const structuredAddress = [order.delivery_area, order.delivery_landmark]
+    .map((part) => (part || '').trim())
+    .filter(Boolean)
+    .join(', ');
+  const streetLine = structuredAddress || (order.delivery_address || '').trim();
+  const regionLine = [order.delivery_city, order.delivery_province]
+    .map((part) => (part || '').trim())
+    .filter(Boolean)
+    .join(', ');
+  const fullAddress = [streetLine, regionLine].filter(Boolean).join(', ');
+  const addressTypeText = order.address_label === 'office' ? officeLabel : homeLabel;
+
+  return (
+    <View style={styles.deliveryBox}>
+      <View style={styles.deliveryBadgeRow}>
+        <View style={styles.fulfillmentChip}>
+          <AppIcon
+            name={isPickup ? 'storefront' : 'truck'}
+            size={ICON_SIZES.xs}
+            color={COLORS.primaryDark}
+          />
+          <Text style={styles.fulfillmentChipText}>
+            {isPickup ? fulfillmentPickupLabel : fulfillmentDeliveryLabel}
+          </Text>
+        </View>
+
+        {!isPickup ? (
+          <View style={styles.addrLabelChip}>
+            <AppIcon
+              name={order.address_label === 'office' ? 'briefcase' : 'home'}
+              size={ICON_SIZES.xs}
+              color={COLORS.statusUpcomingText}
+            />
+            <Text style={styles.addrLabelChipText}>{addressTypeText}</Text>
+          </View>
+        ) : null}
+      </View>
+
+      {recipient ? (
+        <View style={styles.metaRow}>
+          <AppIcon name="user" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
+          <Text style={styles.metaText}>
+            {recipientLabel}: {recipient}
+          </Text>
+        </View>
+      ) : null}
+
+      <View style={styles.metaRow}>
+        <AppIcon
+          name={isPickup ? 'storefront' : 'pin'}
+          size={ICON_SIZES.xs}
+          color={COLORS.textSecondary}
+        />
+        <Text style={styles.metaText}>
+          {isPickup
+            ? `${pickupLabel}: ${order.shop_name} (${order.delivery_city})`
+            : `${deliverToLabel}: ${fullAddress}`}
+        </Text>
+      </View>
+
+      <View style={styles.metaRow}>
+        <AppIcon name="phone" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
+        <Text style={styles.metaText}>+977 {order.delivery_phone}</Text>
+      </View>
+
+      {order.customer_note?.trim() ? (
+        <View style={styles.metaRow}>
+          <AppIcon name="info" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
+          <Text style={styles.metaText}>
+            {noteLabel}: {order.customer_note.trim()}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}

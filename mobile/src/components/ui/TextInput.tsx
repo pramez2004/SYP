@@ -28,6 +28,7 @@ export interface TextInputProps extends Omit<RNTextInputProps, 'style'> {
   helperText?: string;
   required?: boolean;
   disabled?: boolean;
+  leftAccessory?: React.ReactNode;
   rightAccessory?: React.ReactNode;
   containerStyle?: StyleProp<ViewStyle>;
   inputStyle?: StyleProp<TextStyle>;
@@ -41,6 +42,7 @@ export const TextInput = forwardRef<ComponentRef<typeof RNTextInput>, TextInputP
     helperText,
     required = false,
     disabled = false,
+    leftAccessory,
     rightAccessory,
     containerStyle,
     inputStyle,
@@ -79,6 +81,9 @@ export const TextInput = forwardRef<ComponentRef<typeof RNTextInput>, TextInputP
           isDisabled && styles.inputBoxDisabled,
         ]}
       >
+        {leftAccessory ? (
+          <View style={styles.leftAccessory}>{leftAccessory}</View>
+        ) : null}
         <RNTextInput
           ref={ref}
           style={[styles.input, inputStyle]}
@@ -163,6 +168,11 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     paddingVertical: SPACING.sm,
     minHeight: COMPONENT_SIZES.inputMinHeight - BORDER_WIDTH.focus * 2,
+  },
+  leftAccessory: {
+    marginRight: SPACING.sm,
+    flexShrink: 0,
+    justifyContent: 'center',
   },
   rightAccessory: {
     marginLeft: SPACING.sm,

@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import {
   ALL_ORDER_STATUS_FILTERS,
+  OrderDeliveryDetailsBox,
   OrderItemsSummary,
   OrderStatusBadge,
 } from '../components/orders/OrderCards';
@@ -239,35 +240,17 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                 />
               </View>
 
-              <View style={styles.customerInfoBox}>
-                <View style={styles.metaRow}>
-                  <AppIcon name="user" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
-                  <Text style={styles.metaText}>
-                    {t.orders.customerLabel}: {item.customer_name}
-                  </Text>
-                </View>
-
-                <View style={styles.metaRow}>
-                  <AppIcon name="pin" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
-                  <Text style={styles.metaText}>
-                    {t.orders.deliveryTo}: {item.delivery_address}, {item.delivery_city}
-                  </Text>
-                </View>
-
-                <View style={styles.metaRow}>
-                  <AppIcon name="phone" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
-                  <Text style={styles.metaText}>{item.delivery_phone}</Text>
-                </View>
-
-                {item.customer_note?.trim() ? (
-                  <View style={styles.metaRow}>
-                    <AppIcon name="info" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
-                    <Text style={styles.metaText}>
-                      {t.orders.noteLabel}: {item.customer_note.trim()}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
+              <OrderDeliveryDetailsBox
+                order={item}
+                recipientLabel={t.orders.recipientLabel}
+                deliverToLabel={t.orders.deliveryTo}
+                pickupLabel={t.orders.pickupAt}
+                fulfillmentDeliveryLabel={t.orders.fulfillmentDelivery}
+                fulfillmentPickupLabel={t.orders.fulfillmentPickup}
+                homeLabel={t.orders.addressLabelHome}
+                officeLabel={t.orders.addressLabelOffice}
+                noteLabel={t.orders.noteLabel}
+              />
 
               <OrderItemsSummary
                 items={item.items}
