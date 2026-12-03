@@ -57,6 +57,7 @@ INSTALLED_APPS = [
     'apps.authentication',
     'apps.festivals',
     'apps.marketplace',
+    'apps.orders',
 ]
 
 MIDDLEWARE = [

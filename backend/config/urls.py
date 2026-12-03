@@ -34,6 +34,7 @@ urlpatterns = [
     path('api/auth/', include('apps.authentication.urls')),
     path('api/festivals/', include('apps.festivals.urls')),
     path('api/marketplace/', include('apps.marketplace.urls')),
+    path('api/orders/', include('apps.orders.urls')),
     path('api/', include(festivals_extra_router.urls)),
 
     # API Documentation
