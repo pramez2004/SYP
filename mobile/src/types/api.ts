@@ -59,7 +59,7 @@ export interface PujaItem {
   is_essential: boolean;
   product: number | null;
   product_name: string | null;
-  product_name_ne: string | null;
+  product_name_ne?: string | null;
   product_price: string | null;
   shop_name: string | null;
 }
