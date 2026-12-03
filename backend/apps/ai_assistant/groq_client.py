@@ -13,6 +13,7 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 GROQ_CHAT_COMPLETIONS_URL = 'https://api.groq.com/openai/v1/chat/completions'
+DEFAULT_USER_AGENT = 'ChaadBaad/1.0'
 
 
 def _strip_markdown_fences(raw_text):
@@ -23,11 +24,60 @@ def _strip_markdown_fences(raw_text):
     return cleaned.strip()
 
 
-def call_groq_chat(messages, *, model=None, expect_json=True, timeout=15):
+def _extract_json_dict(raw_text):
+    """Attempt to parse a JSON object cleanly, tolerating markdown fences or surrounding text."""
+    cleaned = _strip_markdown_fences(raw_text)
+    if not cleaned:
+        return None
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except (TypeError, json.JSONDecodeError):
+        pass
+
+    start = cleaned.find('{')
+    end = cleaned.rfind('}')
+    if start != -1 and end > start:
+        try:
+            parsed = json.loads(cleaned[start : end + 1])
+            if isinstance(parsed, dict):
+                return parsed
+        except (TypeError, json.JSONDecodeError):
+            pass
+    return None
+
+
+def _post_groq_request(payload, api_key, timeout):
+    req = urllib.request.Request(
+        GROQ_CHAT_COMPLETIONS_URL,
+        data=json.dumps(payload).encode('utf-8'),
+        headers={
+            'Authorization': f'Bearer {api_key}',
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'User-Agent': DEFAULT_USER_AGENT,
+        },
+        method='POST',
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode('utf-8'))
+
+
+def call_groq_chat(
+    messages,
+    *,
+    model=None,
+    expect_json=True,
+    allow_text_fallback=False,
+    timeout=25,
+):
     """
     Send a chat/multimodal request to Groq REST API.
-    Returns parsed JSON dict when expect_json=True, or None when key is missing
-    or any network/parsing failure occurs so callers fall back safely.
+    Returns parsed JSON dict when expect_json=True (or {'reply': text} when
+    allow_text_fallback=True and model returned plain text), or None when key is
+    missing or any network failure occurs so callers fall back safely.
+    Never logs GROQ_API_KEY.
     """
     api_key = getattr(settings, 'GROQ_API_KEY', '') or ''
     api_key = api_key.strip()
@@ -43,35 +93,65 @@ def call_groq_chat(messages, *, model=None, expect_json=True, timeout=15):
     if expect_json:
         payload['response_format'] = {'type': 'json_object'}
 
-    req = urllib.request.Request(
-        GROQ_CHAT_COMPLETIONS_URL,
-        data=json.dumps(payload).encode('utf-8'),
-        headers={
-            'Authorization': f'Bearer {api_key}',
-            'Content-Type': 'application/json',
-            'User-Agent': 'ChaadBaad-API/1.0',
-        },
-        method='POST',
-    )
-
+    body = None
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            body = json.loads(resp.read().decode('utf-8'))
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError, ValueError) as exc:
+        body = _post_groq_request(payload, api_key, timeout)
+    except urllib.error.HTTPError as exc:
+        err_body = ''
+        try:
+            err_body = exc.read().decode('utf-8', errors='replace')[:500]
+        except Exception:
+            err_body = '<unreadable error body>'
+        logger.warning(
+            'Groq API HTTP error status=%s model=%s body=%s',
+            exc.code,
+            target_model,
+            err_body,
+        )
+        # Retry once without response_format if the model rejects json_object with HTTP 400
+        if exc.code == 400 and expect_json and 'response_format' in payload:
+            retry_payload = dict(payload)
+            retry_payload.pop('response_format', None)
+            try:
+                body = _post_groq_request(retry_payload, api_key, timeout)
+            except urllib.error.HTTPError as retry_exc:
+                retry_body = ''
+                try:
+                    retry_body = retry_exc.read().decode('utf-8', errors='replace')[:500]
+                except Exception:
+                    retry_body = '<unreadable error body>'
+                logger.warning(
+                    'Groq API retry HTTP error status=%s model=%s body=%s',
+                    retry_exc.code,
+                    target_model,
+                    retry_body,
+                )
+                return None
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as retry_exc:
+                logger.warning('Groq API retry failed (%s); falling back locally.', retry_exc)
+                return None
+        else:
+            return None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         logger.warning('Groq API call failed (%s); falling back locally.', exc)
         return None
 
     try:
         content = body['choices'][0]['message']['content']
     except (KeyError, IndexError, TypeError):
+        logger.warning('Groq API returned unexpected choice payload shape.')
         return None
 
     if not expect_json:
         return content
 
-    try:
-        parsed = json.loads(_strip_markdown_fences(content))
-    except (TypeError, json.JSONDecodeError):
-        return None
+    parsed = _extract_json_dict(content)
+    if parsed is not None:
+        return parsed
 
-    return parsed if isinstance(parsed, dict) else None
+    cleaned_plain = _strip_markdown_fences(content)
+    if allow_text_fallback and cleaned_plain:
+        return {'reply': cleaned_plain, 'product_ids': []}
+
+    logger.warning('Groq API returned non-JSON content for model=%s', target_model)
+    return None

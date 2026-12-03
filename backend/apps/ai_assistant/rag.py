@@ -63,14 +63,57 @@ SPELLING_NORMALIZATION = {
 }
 
 _STOP_WORDS = {
-    'a', 'an', 'and', 'are', 'for', 'from', 'have', 'help', 'how', 'i', 'in',
-    'is', 'items', 'list', 'me', 'my', 'need', 'of', 'on', 'or', 'please',
-    'puja', 'prepare', 'show', 'some', 'tell', 'the', 'to', 'what', 'which',
-    'with', 'under', 'within', 'rs', 'npr', 'rupees',
+    'a', 'about', 'an', 'and', 'any', 'are', 'buy', 'can', 'celebrate',
+    'celebrated', 'could', 'do', 'does', 'explain', 'festival', 'festivals',
+    'for', 'from', 'get', 'give', 'guide', 'have', 'help', 'how', 'i', 'in',
+    'is', 'item', 'items', 'kit', 'like', 'list', 'me', 'my', 'need',
+    'needed', 'needs', 'npr', 'of', 'on', 'or', 'parva', 'please', 'prepare',
+    'puja', 'recommended', 'recommend', 'rs', 'rupees', 'samagri', 'should',
+    'show', 'some', 'stuff', 'tell', 'the', 'things', 'to', 'under', 'used',
+    'want', 'what', 'which', 'with', 'within', 'would', 'you',
 }
+
+_GREETING_TOKENS = {
+    'hi', 'hello', 'hey', 'namaste', 'namaskar', 'greetings',
+    'morning', 'afternoon', 'evening', 'good', 'saathi', 'ai',
+    'नमस्ते', 'नमस्कार', 'हेलो',
+}
+
+_GENERIC_FESTIVAL_WORDS = {
+    'puja', 'parva', 'jayanti', 'jatra', 'day', 'new', 'year',
+    'festival', 'sambat', 'purnima', 'lhosar', 'mahavir', 'guru',
+    'shree', 'eid', 'sunday', 'friday', 'महा', 'पूजा', 'पर्व',
+    'जयन्ती', 'दिवस', 'नयाँ', 'वर्ष',
+} | _STOP_WORDS
+
+_UPCOMING_INTENT_TOKENS = {
+    'upcoming', 'next', 'soon', 'calendar', 'month', 'today', 'week',
+    'festivals', 'आगामी', 'कहिले', 'चाड', 'चाडपर्व',
+}
+
+FRIENDLY_GREETING_EN = (
+    "Namaste! I'm Chaad Baad Saathi—how can I help you with Nepali festivals, "
+    "rituals, or puja items today?"
+)
+FRIENDLY_GREETING_NE = (
+    "नमस्ते! म चाडबाड साथी हुँ—नेपाली चाडपर्व, पूजा विधि वा "
+    "पूजा सामग्रीबारे म कसरी सहयोग गर्न सक्छु?"
+)
 
 DEFAULT_LOW_STOCK_THRESHOLD = 10
 UPCOMING_DEMAND_WINDOW_DAYS = 45
+
+
+def is_greeting_message(message):
+    """Return True for short casual greetings so we reply warmly without random products."""
+    raw_words = re.findall(r'[a-z0-9\u0900-\u097f]+', (message or '').lower())
+    if not raw_words or len(raw_words) > 4:
+        return False
+    has_greet_word = any(
+        w in {'hi', 'hello', 'hey', 'namaste', 'namaskar', 'greetings', 'नमस्ते', 'नमस्कार', 'हेलो'}
+        for w in raw_words
+    )
+    return has_greet_word and all(w in _GREETING_TOKENS for w in raw_words)
 
 
 def normalize_tokens(text):
@@ -169,6 +212,13 @@ def find_best_matching_products(
 
 
 def _match_festivals_for_chat(message, festival_slug=''):
+    """
+    Match festivals across ALL DB rows (past and upcoming):
+    1) Explicit festival_slug parameter.
+    2) Exact phrase / identity-token match on slug, name_en, name_ne (ignoring stopwords).
+    3) High-confidence fuzzy match over non-stopword tokens when no exact match hits.
+    4) Upcoming festivals only when the user asks generally about upcoming/calendar dates.
+    """
     qs = Festival.objects.prefetch_related(
         'ritual_steps',
         'puja_items__product',
@@ -179,19 +229,69 @@ def _match_festivals_for_chat(message, festival_slug=''):
         if exact:
             return exact
 
+    raw_tokens = normalize_tokens(message)
+    sig_tokens = [tok for tok in raw_tokens if tok not in _STOP_WORDS]
+    if not sig_tokens:
+        return []
+
+    msg_norm = normalize_text(message)
+    sig_joined = ' '.join(sig_tokens)
     all_festivals = list(qs.all())
+
+    exact_matches = []
+    for fest in all_festivals:
+        slug_norm = normalize_text(fest.slug.replace('-', ' '))
+        en_norm = normalize_text(fest.name_en)
+        ne_norm = normalize_text(fest.name_ne)
+
+        phrase_score = 0.0
+        for phrase in (slug_norm, en_norm, ne_norm):
+            if phrase and (
+                re.search(rf'(?:^|\s){re.escape(phrase)}(?:\s|$)', msg_norm)
+                or re.search(rf'(?:^|\s){re.escape(phrase)}(?:\s|$)', sig_joined)
+            ):
+                phrase_score = max(phrase_score, 3.0 + min(len(phrase), 40) * 0.01)
+
+        if phrase_score > 0:
+            exact_matches.append((phrase_score, fest))
+            continue
+
+        fest_all_tokens = set(
+            normalize_tokens(f'{fest.name_en} {fest.name_ne} {slug_norm}')
+        )
+        primary_fest_tokens = {
+            t for t in fest_all_tokens if t not in _GENERIC_FESTIVAL_WORDS and len(t) >= 3
+        }
+        token_score = 0.0
+        for qt in sig_tokens:
+            if qt in primary_fest_tokens:
+                token_score += 2.5
+            elif len(qt) >= 3 and qt in fest_all_tokens and qt not in _STOP_WORDS:
+                token_score += 1.2
+
+        if token_score > 0:
+            exact_matches.append((token_score, fest))
+
+    if exact_matches:
+        exact_matches.sort(key=lambda x: (-x[0], x[1].id))
+        return [entry[1] for entry in exact_matches[:3]]
+
     scored = []
     for fest in all_festivals:
-        score = fuzzy_score(message, fest.name_en, fest.name_ne, fest.slug, fest.tradition)
-        if score >= 0.68:
+        slug_words = fest.slug.replace('-', ' ')
+        score = fuzzy_score(sig_joined, fest.name_en, fest.name_ne, slug_words)
+        if score >= 0.72:
             scored.append((score, fest))
-    scored.sort(key=lambda x: -x[0])
+    scored.sort(key=lambda x: (-x[0], x[1].id))
 
     if scored:
         return [entry[1] for entry in scored[:3]]
 
-    today = timezone.localdate()
-    return list(qs.filter(date_start__gte=today)[:3])
+    if any(tok in _UPCOMING_INTENT_TOKENS for tok in raw_tokens):
+        today = timezone.localdate()
+        return list(qs.filter(date_start__gte=today)[:3])
+
+    return []
 
 
 def _retrieve_chat_products(message, festivals, city='', budget=None, limit=6):
@@ -218,12 +318,12 @@ def _retrieve_chat_products(message, festivals, city='', budget=None, limit=6):
         city=city,
         max_budget=budget,
         limit=limit,
-        min_score=0.5,
+        min_score=0.58,
     )
     for prod in fuzzy_matches:
         candidates_by_id[prod.id] = prod
 
-    if not candidates_by_id:
+    if not candidates_by_id and festivals:
         fallback_qs = verified_public_products_qs(city=city or None, max_budget=budget)[:limit]
         for prod in fallback_qs:
             candidates_by_id[prod.id] = prod
@@ -246,7 +346,10 @@ def _serialize_products(products, request):
     return ProductSerializer(products, many=True, context={'request': request}).data
 
 
-def _build_local_chat_reply(festivals, products, language, budget, city):
+def _build_local_chat_reply(festivals, products, language, budget, city, *, is_greeting=False):
+    if is_greeting:
+        return FRIENDLY_GREETING_NE if language == 'ne' else FRIENDLY_GREETING_EN
+
     if language == 'ne':
         parts = []
         if festivals:
@@ -303,9 +406,16 @@ def answer_festival_chat(
     request=None,
 ):
     """Retrieve matching DB festivals/products and generate a grounded response."""
-    festivals = _match_festivals_for_chat(message, festival_slug=festival_slug)
-    products = _retrieve_chat_products(
-        message, festivals, city=city, budget=budget, limit=6
+    greeting = not festival_slug and is_greeting_message(message)
+    festivals = [] if greeting else _match_festivals_for_chat(
+        message, festival_slug=festival_slug
+    )
+    products = (
+        []
+        if greeting
+        else _retrieve_chat_products(
+            message, festivals, city=city, budget=budget, limit=6
+        )
     )
     products_by_id = {p.id: p for p in products}
 
@@ -355,10 +465,14 @@ def answer_festival_chat(
     )
 
     system_prompt = (
-        'You are Chaad Baad AI Saathi, a respectful assistant for Nepali festivals, pujas, '
+        'You are Chaad Baad AI Saathi, a warm and respectful assistant for Nepali festivals, pujas, '
         'and local puja samagri shopping. '
+        'If the user sends a casual greeting (such as "hello", "hi", "hey", "namaste", or "नमस्ते"), '
+        'reply with a short, friendly greeting ("Namaste! I\'m Chaad Baad Saathi—how can I help you '
+        'with Nepali festivals, rituals, or puja items today?" in English, or natural Nepali if language is Nepali) '
+        'and set "product_ids": []. '
         f'{lang_instruction} '
-        'Stay strictly grounded ONLY in the retrieved database JSON below. Never invent prices, '
+        'Otherwise stay strictly grounded ONLY in the retrieved database JSON below. Never invent prices, '
         'products, discounts, or shop names that are not present in retrieved_products. '
         'Respond ONLY with JSON matching {"reply": "<string>", "product_ids": [<int>, ...]}.'
     )
@@ -380,10 +494,17 @@ def answer_festival_chat(
         ],
         model=settings.GROQ_TEXT_MODEL,
         expect_json=True,
+        allow_text_fallback=True,
     )
 
     if groq_result and isinstance(groq_result.get('reply'), str) and groq_result['reply'].strip():
-        raw_ids = groq_result.get('product_ids') or []
+        if greeting:
+            return {
+                'reply': groq_result['reply'].strip(),
+                'suggested_products': [],
+                'source': 'groq',
+            }
+        raw_ids = groq_result.get('product_ids')
         valid_products = []
         seen = set()
         if isinstance(raw_ids, list):
@@ -391,7 +512,7 @@ def answer_festival_chat(
                 if isinstance(pid, int) and pid in products_by_id and pid not in seen:
                     seen.add(pid)
                     valid_products.append(products_by_id[pid])
-        if not valid_products and products:
+        if raw_ids is None and not valid_products and products:
             valid_products = products[:3]
         return {
             'reply': groq_result['reply'].strip(),
@@ -399,10 +520,12 @@ def answer_festival_chat(
             'source': 'groq',
         }
 
-    fallback_reply = _build_local_chat_reply(festivals, products, language, budget, city)
+    fallback_reply = _build_local_chat_reply(
+        festivals, products, language, budget, city, is_greeting=greeting
+    )
     return {
         'reply': fallback_reply,
-        'suggested_products': _serialize_products(products[:4], request),
+        'suggested_products': [] if greeting else _serialize_products(products[:4], request),
         'source': 'local_fallback',
     }
 

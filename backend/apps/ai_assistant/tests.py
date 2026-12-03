@@ -2,8 +2,9 @@ import base64
 import json
 from datetime import timedelta
 from decimal import Decimal
+import io
 from unittest.mock import MagicMock, patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 from django.contrib.auth import get_user_model
 from django.test import override_settings
@@ -259,6 +260,41 @@ class AIAssistantTests(APITestCase):
             bs_month=6,
             bs_day=10,
         )
+        # Past Dashain + unrelated Festival of Ridván to ensure exact matching beats stopwords
+        self.dashain_festival = Festival.objects.create(
+            name_en='Dashain',
+            name_ne='दशैँ',
+            slug='dashain',
+            tradition='hinduism',
+            date_start=today - timedelta(days=30),
+            bs_year=2083,
+            bs_month=6,
+            bs_day=25,
+        )
+        RitualStep.objects.create(
+            festival=self.dashain_festival,
+            order=1,
+            title_en='Sow Jamara on Ghatasthapana',
+            title_ne='घटस्थापनामा जमरा राख्ने',
+        )
+        PujaItem.objects.create(
+            festival=self.dashain_festival,
+            name_en='Abir Tika for Dashain',
+            name_ne='दशैँ टीका',
+            quantity='1 pack',
+            is_essential=True,
+            product=self.sindoor_product,
+        )
+        self.ridvan_festival = Festival.objects.create(
+            name_en='Festival of Ridván',
+            name_ne='रिदवान पर्व',
+            slug='festival-of-ridvan',
+            tradition='bahai',
+            date_start=today + timedelta(days=35),
+            bs_year=2083,
+            bs_month=8,
+            bs_day=15,
+        )
 
     # ------------------------------------------------------------------
     # 1. POST /api/ai/chat/
@@ -333,6 +369,78 @@ class AIAssistantTests(APITestCase):
         self.assertEqual(res_ne.status_code, status.HTTP_200_OK)
         self.assertEqual(res_ne.data['source'], 'local_fallback')
         self.assertIn('लक्ष्मी पूजा', res_ne.data['reply'])
+
+    @override_settings(GROQ_API_KEY='')
+    def test_chat_hello_returns_friendly_greeting_without_products(self):
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+
+        for greeting in ('Hello', 'namaste', 'नमस्ते'):
+            res = self.client.post(
+                url,
+                {'message': greeting, 'language': 'en'},
+                format='json',
+            )
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            self.assertIn('Namaste', res.data['reply'])
+            self.assertNotIn('Laxmi Puja', res.data['reply'])
+            self.assertEqual(res.data['suggested_products'], [])
+
+    @override_settings(GROQ_API_KEY='')
+    def test_chat_what_are_needed_for_dashain_matches_dashain_not_ridvan(self):
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+
+        res = self.client.post(
+            url,
+            {'message': 'What are needed for dashain', 'city': 'Damak', 'language': 'en'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertIn('Dashain', res.data['reply'])
+        self.assertNotIn('Ridván', res.data['reply'])
+        returned_ids = [p['id'] for p in res.data['suggested_products']]
+        self.assertIn(self.sindoor_product.id, returned_ids)
+
+    @override_settings(GROQ_API_KEY='test-groq-key', GROQ_TEXT_MODEL='openai/gpt-oss-120b')
+    @patch('apps.ai_assistant.groq_client.urllib.request.urlopen')
+    def test_groq_client_headers_plain_text_and_400_retry(self, mock_urlopen):
+        plain_resp = MagicMock()
+        plain_resp.__enter__.return_value = plain_resp
+        plain_resp.__exit__.return_value = False
+        plain_resp.read.return_value = json.dumps(
+            {'choices': [{'message': {'content': 'Namaste! Dashain needs tika and jamara.'}}]}
+        ).encode('utf-8')
+
+        http_400 = HTTPError(
+            url='https://api.groq.com/openai/v1/chat/completions',
+            code=400,
+            msg='Bad Request',
+            hdrs=None,
+            fp=io.BytesIO(b'{"error":{"message":"json_object unsupported"}}'),
+        )
+        mock_urlopen.side_effect = [http_400, plain_resp]
+
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+        res = self.client.post(
+            url,
+            {'message': 'What are needed for dashain', 'language': 'en'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['source'], 'groq')
+        self.assertIn('Dashain needs tika and jamara', res.data['reply'])
+
+        self.assertEqual(mock_urlopen.call_count, 2)
+        first_req = mock_urlopen.call_args_list[0][0][0]
+        second_req = mock_urlopen.call_args_list[1][0][0]
+        user_agent = first_req.get_header('User-agent') or ''
+        self.assertNotIn('Python-urllib', user_agent)
+        self.assertEqual(user_agent, 'ChaadBaad/1.0')
+        self.assertEqual(first_req.get_header('Accept'), 'application/json')
+        self.assertIn('response_format', json.loads(first_req.data.decode('utf-8')))
+        self.assertNotIn('response_format', json.loads(second_req.data.decode('utf-8')))
 
     # ------------------------------------------------------------------
     # 2. POST /api/ai/seller-helper/
