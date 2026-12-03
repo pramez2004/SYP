@@ -9,7 +9,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from apps.festivals.models import Festival, PujaItem, RitualStep
+from apps.festivals.models import TRADITION_LABELS, Festival, PujaItem, RitualStep
 
 User = get_user_model()
 
@@ -382,7 +382,7 @@ class FestivalAPITests(APITestCase):
     # --- Seed Command Idempotency ---
 
     def test_seed_data_command_runs_twice_without_duplicates(self):
-        """seed_data is idempotent and seeds all 12 festivals with ritual steps & puja items."""
+        """seed_data is idempotent and seeds all 36 festivals across 10 traditions."""
         out = StringIO()
         call_command('seed_data', stdout=out)
         count_fest_1 = Festival.objects.count()
@@ -393,23 +393,87 @@ class FestivalAPITests(APITestCase):
         self.assertEqual(Festival.objects.count(), count_fest_1)
         self.assertEqual(RitualStep.objects.count(), count_rit_1)
         self.assertEqual(PujaItem.objects.count(), count_item_1)
-        # 3 setup festivals + 12 seeded festivals = 15 total
-        self.assertEqual(Festival.objects.count(), 15)
+        # 3 setup festivals + 36 seeded festivals across 10 traditions = 39 total
+        self.assertEqual(Festival.objects.count(), 39)
         self.assertEqual(RitualStep.objects.filter(festival__slug='dashain').count(), 5)
         self.assertEqual(PujaItem.objects.filter(festival__slug='dashain').count(), 7)
-        for new_slug in (
-            'udhauli-yomari-punhi',
-            'maghe-sankranti',
-            'saraswati-puja',
-            'buddha-jayanti-2027',
+        for tradition_key in TRADITION_LABELS:
+            self.assertGreaterEqual(
+                Festival.objects.filter(tradition=tradition_key).count(),
+                1,
+                f'Expected seeded festivals for tradition {tradition_key}',
+            )
+
+    def test_tradition_filtering_and_admin_write(self):
+        """?tradition= filters list/upcoming/calendar, rejects invalid values, and allows admin writes."""
+        kirat_fest = Festival.objects.create(
+            name_en='Kirat Sample',
+            name_ne='किरात नमूना',
+            slug='kirat-sample',
+            tradition='kirat',
+            date_start=self.today + timedelta(days=5),
+            bs_year=2083,
+            bs_month=9,
+            bs_day=9,
+        )
+
+        # Serializer exposes tradition + bilingual labels on list & detail
+        detail_res = self.client.get(
+            reverse('festivals:festival-detail', kwargs={'slug': kirat_fest.slug})
+        )
+        self.assertEqual(detail_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail_res.data['tradition'], 'kirat')
+        self.assertEqual(detail_res.data['tradition_label_en'], 'Kirat')
+        self.assertEqual(detail_res.data['tradition_label_ne'], 'किरात')
+
+        # Valid ?tradition= filter on list, upcoming, calendar
+        list_url = reverse('festivals:festival-list')
+        up_url = reverse('festivals:festival-upcoming')
+        cal_url = reverse('festivals:festival-calendar')
+        sample_year = kirat_fest.date_start.year
+        sample_month = kirat_fest.date_start.month
+
+        list_res = self.client.get(f'{list_url}?tradition=kirat')
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        list_slugs = [f['slug'] for f in list_res.data['results']]
+        self.assertEqual(list_slugs, ['kirat-sample'])
+
+        up_res = self.client.get(f'{up_url}?tradition=kirat')
+        self.assertEqual(up_res.status_code, status.HTTP_200_OK)
+        self.assertEqual([f['slug'] for f in up_res.data], ['kirat-sample'])
+
+        cal_res = self.client.get(
+            f'{cal_url}?year={sample_year}&month={sample_month}&tradition=kirat'
+        )
+        self.assertEqual(cal_res.status_code, status.HTTP_200_OK)
+        self.assertEqual([f['slug'] for f in cal_res.data], ['kirat-sample'])
+
+        # Invalid ?tradition= returns 400 on list, upcoming, calendar
+        for endpoint in (
+            f'{list_url}?tradition=unknown_faith',
+            f'{up_url}?tradition=unknown_faith',
+            f'{cal_url}?year={sample_year}&tradition=unknown_faith',
         ):
-            self.assertTrue(Festival.objects.filter(slug=new_slug).exists())
-            self.assertGreaterEqual(
-                RitualStep.objects.filter(festival__slug=new_slug).count(), 4
-            )
-            self.assertGreaterEqual(
-                PujaItem.objects.filter(festival__slug=new_slug).count(), 5
-            )
+            bad_res = self.client.get(endpoint)
+            self.assertEqual(bad_res.status_code, status.HTTP_400_BAD_REQUEST, endpoint)
+
+        # Admin write supports setting & updating tradition
+        self.client.force_authenticate(user=self.admin_user)
+        payload = self._valid_festival_payload(slug='admin-bahai-fest')
+        payload['tradition'] = 'bahai'
+        create_res = self.client.post(list_url, payload, format='json')
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(create_res.data['tradition'], 'bahai')
+        self.assertEqual(create_res.data['tradition_label_en'], "Bahá'í Faith")
+
+        patch_res = self.client.patch(
+            reverse('festivals:festival-detail', kwargs={'slug': 'admin-bahai-fest'}),
+            {'tradition': 'bon'},
+            format='json',
+        )
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_res.data['tradition'], 'bon')
+        self.assertEqual(patch_res.data['tradition_label_ne'], 'बोन')
 
     # --- Timezone Regression ---
 

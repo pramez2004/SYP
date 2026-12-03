@@ -14,15 +14,20 @@ interface PaginatedResponse<T> {
   results: T[];
 }
 
-export async function getFestivals(): Promise<FestivalSummary[]> {
+export async function getFestivals(tradition?: string): Promise<FestivalSummary[]> {
+  const params = tradition ? { tradition } : undefined;
   const { data } = await apiClient.get<PaginatedResponse<FestivalSummary> | FestivalSummary[]>(
     API_ENDPOINTS.FESTIVALS,
+    { params },
   );
   return Array.isArray(data) ? data : data.results;
 }
 
-export async function getUpcomingFestivals(): Promise<FestivalSummary[]> {
-  const { data } = await apiClient.get<FestivalSummary[]>(API_ENDPOINTS.FESTIVALS_UPCOMING);
+export async function getUpcomingFestivals(tradition?: string): Promise<FestivalSummary[]> {
+  const params = tradition ? { tradition } : undefined;
+  const { data } = await apiClient.get<FestivalSummary[]>(API_ENDPOINTS.FESTIVALS_UPCOMING, {
+    params,
+  });
   return data;
 }
 
@@ -34,10 +39,14 @@ export async function getTodayFestivals(): Promise<FestivalSummary[]> {
 export async function getCalendarFestivals(
   year: number,
   month?: number,
+  tradition?: string,
 ): Promise<FestivalSummary[]> {
-  const params: Record<string, number> = { year };
+  const params: Record<string, number | string> = { year };
   if (month !== undefined) {
     params.month = month;
+  }
+  if (tradition) {
+    params.tradition = tradition;
   }
   const { data } = await apiClient.get<FestivalSummary[]>(API_ENDPOINTS.FESTIVALS_CALENDAR, {
     params,

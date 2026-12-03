@@ -1,3 +1,15 @@
+export type FestivalTradition =
+  | 'hinduism'
+  | 'buddhism'
+  | 'islam'
+  | 'kirat'
+  | 'christianity'
+  | 'prakriti'
+  | 'bon'
+  | 'jainism'
+  | 'sikhism'
+  | 'bahai';
+
 export interface DateBS {
   en: string;
   ne: string;
@@ -8,6 +20,9 @@ export interface FestivalSummary {
   slug: string;
   name_en: string;
   name_ne: string;
+  tradition: FestivalTradition;
+  tradition_label_en: string;
+  tradition_label_ne: string;
   date_start: string;
   date_end: string | null;
   bs_year: number;

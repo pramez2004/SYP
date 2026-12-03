@@ -2,11 +2,12 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework import filters, permissions, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from apps.authentication.permissions import IsAdminUser
 
-from .models import Festival, PujaItem, RitualStep
+from .models import TRADITION_LABELS, Festival, PujaItem, RitualStep
 from .serializers import (
     FestivalDetailSerializer,
     FestivalListSerializer,
@@ -46,8 +47,22 @@ class FestivalViewSet(viewsets.ModelViewSet):
             return FestivalDetailSerializer
         return FestivalListSerializer
 
+    def _apply_tradition_filter(self, qs):
+        raw_tradition = self.request.query_params.get('tradition')
+        if raw_tradition is None or raw_tradition.strip() == '':
+            return qs
+        tradition = raw_tradition.strip().lower()
+        if tradition not in TRADITION_LABELS:
+            valid = ', '.join(TRADITION_LABELS.keys())
+            raise ValidationError(
+                {'detail': f"Invalid tradition '{raw_tradition}'. Valid choices: {valid}."}
+            )
+        return qs.filter(tradition=tradition)
+
     def get_queryset(self):
         qs = super().get_queryset()
+        if self.action == 'list':
+            qs = self._apply_tradition_filter(qs)
         for param in ('is_national_holiday', 'is_featured'):
             raw = self.request.query_params.get(param)
             if raw is not None:
@@ -62,7 +77,9 @@ class FestivalViewSet(viewsets.ModelViewSet):
     def upcoming(self, request):
         """Return festivals with date_start >= today (Asia/Kathmandu), limited to 10."""
         today = timezone.localdate()
-        festivals = Festival.objects.filter(date_start__gte=today)[:10]
+        festivals = self._apply_tradition_filter(
+            Festival.objects.filter(date_start__gte=today)
+        )[:10]
         serializer = FestivalListSerializer(festivals, many=True, context={'request': request})
         return Response(serializer.data)
 
@@ -78,7 +95,7 @@ class FestivalViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], permission_classes=[permissions.AllowAny])
     def calendar(self, request):
-        """Return festivals for calendar display (validates optional year and month)."""
+        """Return festivals for calendar display (validates optional year, month, and tradition)."""
         raw_year = request.query_params.get('year')
         if raw_year is None or raw_year == '':
             year = timezone.localdate().year
@@ -96,7 +113,7 @@ class FestivalViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-        festivals = Festival.objects.filter(date_start__year=year)
+        festivals = self._apply_tradition_filter(Festival.objects.filter(date_start__year=year))
 
         raw_month = request.query_params.get('month')
         if raw_month is not None and raw_month != '':

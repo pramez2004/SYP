@@ -289,6 +289,10 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
     language === 'ne' ? festival.significance_ne : festival.significance_en
   )?.trim();
   const bsDate = language === 'ne' ? festival.date_bs.ne : festival.date_bs.en;
+  const traditionLabel =
+    language === 'ne'
+      ? festival.tradition_label_ne
+      : festival.tradition_label_en;
   const statusLabel = formatDaysUntilLabel(festival.days_until, t.festivals);
 
   const allItems = [...checklist.essential, ...checklist.optional];
@@ -378,6 +382,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
         </View>
 
         <FestivalMetaChips
+          traditionLabel={traditionLabel}
           isNationalHoliday={festival.is_national_holiday}
           isFeatured={festival.is_featured}
           holidayLabel={t.festivals.holiday}

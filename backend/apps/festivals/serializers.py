@@ -2,7 +2,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from apps.marketplace.models import Product
-from .models import Festival, PujaItem, RitualStep
+from .models import TRADITION_LABELS, Festival, PujaItem, RitualStep
 
 
 class RitualStepSerializer(serializers.ModelSerializer):
@@ -94,6 +94,12 @@ class FestivalDateMixin:
         today = timezone.localdate()
         return (obj.date_start - today).days
 
+    def get_tradition_label_en(self, obj):
+        return TRADITION_LABELS.get(obj.tradition, (obj.tradition, obj.tradition))[0]
+
+    def get_tradition_label_ne(self, obj):
+        return TRADITION_LABELS.get(obj.tradition, (obj.tradition, obj.tradition))[1]
+
     def validate(self, attrs):
         date_start = attrs.get('date_start', getattr(self.instance, 'date_start', None))
         date_end = attrs.get('date_end', getattr(self.instance, 'date_end', None))
@@ -120,6 +126,8 @@ class FestivalListSerializer(FestivalDateMixin, serializers.ModelSerializer):
     date_ad = serializers.SerializerMethodField()
     date_bs = serializers.SerializerMethodField()
     days_until = serializers.SerializerMethodField()
+    tradition_label_en = serializers.SerializerMethodField()
+    tradition_label_ne = serializers.SerializerMethodField()
 
     class Meta:
         model = Festival
@@ -128,6 +136,9 @@ class FestivalListSerializer(FestivalDateMixin, serializers.ModelSerializer):
             'slug',
             'name_en',
             'name_ne',
+            'tradition',
+            'tradition_label_en',
+            'tradition_label_ne',
             'date_start',
             'date_end',
             'bs_year',
@@ -151,6 +162,8 @@ class FestivalDetailSerializer(FestivalDateMixin, serializers.ModelSerializer):
     date_ad = serializers.SerializerMethodField()
     date_bs = serializers.SerializerMethodField()
     days_until = serializers.SerializerMethodField()
+    tradition_label_en = serializers.SerializerMethodField()
+    tradition_label_ne = serializers.SerializerMethodField()
     ritual_steps = RitualStepSerializer(many=True, read_only=True)
     puja_items = PujaItemSerializer(many=True, read_only=True)
 
@@ -161,6 +174,9 @@ class FestivalDetailSerializer(FestivalDateMixin, serializers.ModelSerializer):
             'slug',
             'name_en',
             'name_ne',
+            'tradition',
+            'tradition_label_en',
+            'tradition_label_ne',
             'description_en',
             'description_ne',
             'significance_en',

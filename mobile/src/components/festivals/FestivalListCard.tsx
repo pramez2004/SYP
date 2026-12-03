@@ -20,6 +20,7 @@ import { AppIcon, Card, StatusPill } from '../ui';
 interface FestivalMetaChipsProps {
   isNationalHoliday: boolean;
   isFeatured: boolean;
+  traditionLabel?: string;
   holidayLabel?: string;
   featuredLabel?: string;
   style?: StyleProp<ViewStyle>;
@@ -28,19 +29,33 @@ interface FestivalMetaChipsProps {
 export function FestivalMetaChips({
   isNationalHoliday,
   isFeatured,
+  traditionLabel,
   holidayLabel,
   featuredLabel,
   style,
 }: FestivalMetaChipsProps) {
+  const safeTradition = traditionLabel?.trim();
+  const showTradition = Boolean(safeTradition);
   const showHoliday = isNationalHoliday && Boolean(holidayLabel);
   const showFeatured = isFeatured && Boolean(featuredLabel);
 
-  if (!showHoliday && !showFeatured) {
+  if (!showTradition && !showHoliday && !showFeatured) {
     return null;
   }
 
   return (
     <View style={[styles.metaRow, style]}>
+      {showTradition ? (
+        <View style={styles.traditionChip}>
+          <AppIcon
+            name="tag"
+            size={ICON_SIZES.xs}
+            color={COLORS.secondary}
+          />
+          <Text style={styles.traditionText}>{safeTradition}</Text>
+        </View>
+      ) : null}
+
       {showHoliday ? (
         <View style={styles.holidayChip}>
           <AppIcon
@@ -111,13 +126,17 @@ export function FestivalListCard({
   const safeName = name.trim() || festival.name_en.trim() || festival.slug;
   const safeBsDate = bsDate.trim();
   const safeAdDate = festival.date_ad?.trim();
+  const traditionLabel =
+    language === 'ne'
+      ? festival.tradition_label_ne
+      : festival.tradition_label_en;
 
   return (
     <Card
       variant="default"
       padding="md"
       onPress={onPress}
-      accessibilityLabel={`${safeName}, ${bsDateLabel} ${safeBsDate}, ${statusLabel}`}
+      accessibilityLabel={`${safeName}, ${traditionLabel ? `${traditionLabel}, ` : ''}${bsDateLabel} ${safeBsDate}, ${statusLabel}`}
       style={styles.card}
     >
       <View style={styles.row}>
@@ -157,14 +176,13 @@ export function FestivalListCard({
             </Text>
           ) : null}
 
-          {showMetaBadges ? (
-            <FestivalMetaChips
-              isNationalHoliday={festival.is_national_holiday}
-              isFeatured={festival.is_featured}
-              holidayLabel={holidayLabel}
-              featuredLabel={featuredLabel}
-            />
-          ) : null}
+          <FestivalMetaChips
+            traditionLabel={traditionLabel}
+            isNationalHoliday={showMetaBadges ? festival.is_national_holiday : false}
+            isFeatured={showMetaBadges ? festival.is_featured : false}
+            holidayLabel={holidayLabel}
+            featuredLabel={featuredLabel}
+          />
         </View>
       </View>
     </Card>
@@ -250,6 +268,22 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: SPACING.xs,
     marginTop: SPACING.sm,
+  },
+  traditionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.medallionInnerRing,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xxs,
+    borderRadius: BORDER_RADIUS.full,
+  },
+  traditionText: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.secondary,
   },
   holidayChip: {
     flexDirection: 'row',

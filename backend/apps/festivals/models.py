@@ -18,6 +18,21 @@ BS_MONTHS = {
     12: ('Chaitra', 'चैत'),
 }
 
+TRADITION_LABELS = {
+    'hinduism': ('Hinduism', 'हिन्दु'),
+    'buddhism': ('Buddhism', 'बौद्ध'),
+    'islam': ('Islam', 'इस्लाम'),
+    'kirat': ('Kirat', 'किरात'),
+    'christianity': ('Christianity', 'क्रिश्चियन'),
+    'prakriti': ('Prakriti', 'प्रकृति'),
+    'bon': ('Bon', 'बोन'),
+    'jainism': ('Jainism', 'जैन'),
+    'sikhism': ('Sikhism', 'सिख'),
+    'bahai': ("Bahá'í Faith", 'बहाई'),
+}
+
+TRADITION_CHOICES = [(slug, en) for slug, (en, _ne) in TRADITION_LABELS.items()]
+
 _NEPALI_DIGITS = str.maketrans('0123456789', '०१२३४५६७८९')
 
 
@@ -35,6 +50,12 @@ class Festival(models.Model):
     name_en = models.CharField(max_length=200)
     name_ne = models.CharField(max_length=200)  # Nepali name, e.g. 'दशैँ'
     slug = models.SlugField(unique=True)
+    tradition = models.CharField(
+        max_length=20,
+        choices=TRADITION_CHOICES,
+        default='hinduism',
+        db_index=True,
+    )
 
     description_en = models.TextField(blank=True)
     description_ne = models.TextField(blank=True)

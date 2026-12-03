@@ -11,6 +11,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FestivalListCard } from '../components/festivals/FestivalListCard';
 import { HomeSkeleton } from '../components/festivals/FestivalSkeletons';
 import {
+  TraditionFilterBar,
+  TraditionFilterValue,
+} from '../components/festivals/TraditionFilterBar';
+import {
   AppIcon,
   EmptyState,
   ErrorState,
@@ -45,7 +49,11 @@ export default function HomeScreen({ navigation }: any) {
   const { user } = useAuth();
   const { t, language, toggleLanguage } = useLanguage();
 
+  const [selectedTradition, setSelectedTradition] =
+    useState<TraditionFilterValue>('all');
   const [upcomingFestivals, setUpcomingFestivals] = useState<FestivalSummary[]>([]);
+  const [heroUpcomingFallback, setHeroUpcomingFallback] =
+    useState<FestivalSummary | null>(null);
   const [todayFestival, setTodayFestival] = useState<FestivalSummary | null>(null);
   const [heroDetail, setHeroDetail] = useState<FestivalDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -54,16 +62,23 @@ export default function HomeScreen({ navigation }: any) {
 
   const loadData = useCallback(async () => {
     setErrorMessage('');
+    const traditionParam =
+      selectedTradition === 'all' ? undefined : selectedTradition;
     try {
-      const [upcomingRes, todayRes] = await Promise.all([
-        getUpcomingFestivals(),
+      const [upcomingFiltered, todayRes, upcomingAll] = await Promise.all([
+        getUpcomingFestivals(traditionParam),
         getTodayFestivals(),
+        traditionParam ? getUpcomingFestivals() : Promise.resolve(null),
       ]);
-      setUpcomingFestivals(upcomingRes);
+      setUpcomingFestivals(upcomingFiltered);
       const firstToday = todayRes.length > 0 ? todayRes[0] : null;
       setTodayFestival(firstToday);
 
-      const featured = firstToday || (upcomingRes.length > 0 ? upcomingRes[0] : null);
+      const allUpcoming = upcomingAll ?? upcomingFiltered;
+      const nextHero = allUpcoming.length > 0 ? allUpcoming[0] : null;
+      setHeroUpcomingFallback(nextHero);
+
+      const featured = firstToday || nextHero;
       if (featured) {
         try {
           const detail = await getFestivalDetail(featured.slug);
@@ -82,7 +97,7 @@ export default function HomeScreen({ navigation }: any) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [t.common.loadFailed, t.common.networkError]);
+  }, [selectedTradition, t.common.loadFailed, t.common.networkError]);
 
   useEffect(() => {
     loadData();
@@ -103,7 +118,7 @@ export default function HomeScreen({ navigation }: any) {
     ? `${t.festivals.greeting}, ${displayName}`
     : t.festivals.greeting;
 
-  const heroFestival = todayFestival || (upcomingFestivals.length > 0 ? upcomingFestivals[0] : null);
+  const heroFestival = todayFestival || heroUpcomingFallback;
   const isHeroToday = Boolean(todayFestival);
   const matchingHeroDetail =
     heroFestival && heroDetail?.slug === heroFestival.slug ? heroDetail : null;
@@ -284,18 +299,24 @@ export default function HomeScreen({ navigation }: any) {
       {!loading && !errorMessage ? renderRoyalCrimsonHero() : null}
 
       {!loading && !errorMessage ? (
-        <View style={styles.sectionHeaderWrap}>
-          <SectionHeader
-            title={t.festivals.upcoming}
-            icon={
-              <AppIcon
-                name="calendar"
-                size={ICON_SIZES.md}
-                color={COLORS.secondary}
-              />
-            }
-            style={styles.sectionHeader}
+        <View>
+          <TraditionFilterBar
+            selected={selectedTradition}
+            onSelect={setSelectedTradition}
           />
+          <View style={styles.sectionHeaderWrap}>
+            <SectionHeader
+              title={t.festivals.upcoming}
+              icon={
+                <AppIcon
+                  name="calendar"
+                  size={ICON_SIZES.md}
+                  color={COLORS.secondary}
+                />
+              }
+              style={styles.sectionHeader}
+            />
+          </View>
         </View>
       ) : null}
     </View>
@@ -333,7 +354,14 @@ export default function HomeScreen({ navigation }: any) {
     }
 
     return (
-      <EmptyState iconName="calendar" message={t.festivals.noUpcoming} />
+      <EmptyState
+        iconName="calendar"
+        message={
+          selectedTradition === 'all'
+            ? t.festivals.noUpcoming
+            : t.festivals.noTraditionUpcoming
+        }
+      />
     );
   };
 
