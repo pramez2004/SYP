@@ -100,6 +100,10 @@ export const ne = {
     nextYear: 'अर्को वर्ष',
     previousMonth: 'अघिल्लो महिना',
     nextMonth: 'अर्को महिना',
+    jumpToday: 'आज',
+    selectedDayEmpty: 'यस मितिमा कुनै मुख्य चाडपर्व राखिएको छैन।',
+    festivalsThisMonth: 'यस महिनाका चाडपर्व',
+    noBsMonthFestivals: 'यस नेपाली महिनामा कुनै चाडपर्व राखिएको छैन।',
     months: [
       'जनवरी',
       'फेब्रुअरी',

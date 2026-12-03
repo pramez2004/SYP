@@ -100,6 +100,10 @@ export const en = {
     nextYear: 'Next year',
     previousMonth: 'Previous month',
     nextMonth: 'Next month',
+    jumpToday: 'Today',
+    selectedDayEmpty: 'No major festival on this date.',
+    festivalsThisMonth: 'Festivals This Month',
+    noBsMonthFestivals: 'No festivals seeded for this Nepali month.',
     months: [
       'January',
       'February',
