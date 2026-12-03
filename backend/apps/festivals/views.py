@@ -129,7 +129,7 @@ class FestivalViewSet(viewsets.ModelViewSet):
     def checklist(self, request, slug=None):
         """Return puja checklist split into essential and optional items."""
         festival = self.get_object()
-        items = festival.puja_items.all()
+        items = festival.puja_items.select_related('product', 'product__shop').all()
         essential = PujaItemSerializer(
             items.filter(is_essential=True), many=True, context={'request': request}
         ).data
@@ -164,7 +164,7 @@ class RitualStepViewSet(viewsets.ModelViewSet):
 class PujaItemViewSet(viewsets.ModelViewSet):
     """CRUD for puja checklist items (public read, admin write)."""
 
-    queryset = PujaItem.objects.select_related('festival').all()
+    queryset = PujaItem.objects.select_related('festival', 'product', 'product__shop').all()
     serializer_class = PujaItemSerializer
 
     def get_permissions(self):

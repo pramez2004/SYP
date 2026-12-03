@@ -146,6 +146,7 @@ class RitualStep(models.Model):
 class PujaItem(models.Model):
     """
     An item needed for a festival's puja checklist.
+    Optionally links to a marketplace product.
     """
 
     festival = models.ForeignKey(
@@ -155,6 +156,13 @@ class PujaItem(models.Model):
     name_ne = models.CharField(max_length=200)
     quantity = models.CharField(max_length=50)  # e.g., "1 bundle", "5 pieces"
     is_essential = models.BooleanField(default=True)
+    product = models.ForeignKey(
+        'marketplace.Product',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='puja_items',
+    )
 
     class Meta:
         ordering = ['-is_essential', 'name_en']

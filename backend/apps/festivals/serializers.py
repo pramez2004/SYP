@@ -1,6 +1,7 @@
 from django.utils import timezone
 from rest_framework import serializers
 
+from apps.marketplace.models import Product
 from .models import Festival, PujaItem, RitualStep
 
 
@@ -19,7 +20,24 @@ class RitualStepSerializer(serializers.ModelSerializer):
         ]
 
 
+def _is_public_product(product):
+    return bool(
+        product
+        and product.is_available
+        and product.shop
+        and product.shop.is_active
+        and product.shop.is_verified
+    )
+
+
 class PujaItemSerializer(serializers.ModelSerializer):
+    product = serializers.PrimaryKeyRelatedField(
+        queryset=Product.objects.all(), required=False, allow_null=True
+    )
+    product_name = serializers.SerializerMethodField()
+    product_price = serializers.SerializerMethodField()
+    shop_name = serializers.SerializerMethodField()
+
     class Meta:
         model = PujaItem
         fields = [
@@ -29,7 +47,35 @@ class PujaItemSerializer(serializers.ModelSerializer):
             'name_ne',
             'quantity',
             'is_essential',
+            'product',
+            'product_name',
+            'product_price',
+            'shop_name',
         ]
+
+    def get_product_name(self, obj):
+        if _is_public_product(obj.product):
+            return obj.product.name_en
+        return None
+
+    def get_product_price(self, obj):
+        if _is_public_product(obj.product):
+            return str(obj.product.effective_price)
+        return None
+
+    def get_shop_name(self, obj):
+        if _is_public_product(obj.product):
+            return obj.product.shop.name
+        return None
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not _is_public_product(instance.product):
+            data['product'] = None
+            data['product_name'] = None
+            data['product_price'] = None
+            data['shop_name'] = None
+        return data
 
     def validate_quantity(self, value):
         if not value or not value.strip():
