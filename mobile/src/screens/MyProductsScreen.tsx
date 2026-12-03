@@ -37,6 +37,10 @@ import {
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
 import {
+  generateSellerListingWithAI,
+  getSellerDemandAlerts,
+} from '../services/aiService';
+import {
   createProduct,
   deleteProduct,
   getCategories,
@@ -44,7 +48,14 @@ import {
   getMyShop,
   updateProduct,
 } from '../services/marketplaceService';
-import { Category, Product, ProductPayload, ShopDetail } from '../types/api';
+import {
+  AISellerDemandResponse,
+  Category,
+  Product,
+  ProductPayload,
+  ShopDetail,
+} from '../types/api';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import { getLocalizedCategoryName, getLocalizedProductName } from '../utils/marketplaceUtils';
 
@@ -76,18 +87,23 @@ export default function MyProductsScreen({ navigation }: any) {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
+  const [demandData, setDemandData] = useState<AISellerDemandResponse | null>(null);
+  const [autoFilling, setAutoFilling] = useState(false);
+  const [aiFillNotice, setAiFillNotice] = useState('');
 
   const loadAll = useCallback(async () => {
     setLoadError('');
     try {
-      const [myShops, myProds, catList] = await Promise.all([
+      const [myShops, myProds, catList, demandRes] = await Promise.all([
         getMyShop(),
         getMyProducts(),
         getCategories(),
+        getSellerDemandAlerts().catch(() => null),
       ]);
       setShops(myShops);
       setProducts(myProds);
       setCategories(catList);
+      setDemandData(demandRes);
     } catch (error) {
       setLoadError(
         extractReadableError(error, t.common.loadFailed, t.common.networkError),
@@ -129,6 +145,7 @@ export default function MyProductsScreen({ navigation }: any) {
     setStock('10');
     setIsAvailable(true);
     setFormError('');
+    setAiFillNotice('');
   };
 
   const openAddForm = () => {
@@ -150,8 +167,63 @@ export default function MyProductsScreen({ navigation }: any) {
     setStock(String(product.stock));
     setIsAvailable(product.is_available);
     setFormError('');
+    setAiFillNotice('');
     setStatusMessage('');
     setShowForm(true);
+  };
+
+  const handleAutoFillWithAI = async () => {
+    setFormError('');
+    setAiFillNotice('');
+    const trimmedName = nameEn.trim();
+    if (!trimmedName) {
+      setFormError(t.ai.autoFillNeedName);
+      return;
+    }
+
+    setAutoFilling(true);
+    try {
+      const result = await generateSellerListingWithAI({
+        name_en: trimmedName,
+        notes: descEn.trim() || undefined,
+      });
+      if (result.name_ne?.trim()) {
+        setNameNe(result.name_ne.trim());
+      }
+      if (result.description_en?.trim()) {
+        setDescEn(result.description_en.trim());
+      }
+      if (result.description_ne?.trim()) {
+        setDescNe(result.description_ne.trim());
+      }
+      if (
+        result.suggested_category_id !== null &&
+        categories.some((c) => c.id === result.suggested_category_id)
+      ) {
+        setCategoryId(result.suggested_category_id);
+      }
+      const sourceLabel =
+        result.source === 'groq' ? t.ai.sourceGroq : t.ai.sourceOffline;
+      setAiFillNotice(t.ai.autoFillSuccess.replace('{source}', sourceLabel));
+    } catch (error) {
+      setFormError(
+        extractReadableError(error, t.common.error, t.common.networkError),
+      );
+    } finally {
+      setAutoFilling(false);
+    }
+  };
+
+  const formatDaysUntilBadge = (days: number): string => {
+    if (days === 0) {
+      return t.ai.sellerDaysUntilToday;
+    }
+    if (days === 1) {
+      return t.ai.sellerDaysUntilTomorrow;
+    }
+    const displayDays =
+      language === 'ne' ? toNepaliDigits(days) : String(days);
+    return t.ai.sellerDaysUntilMany.replace('{days}', displayDays);
   };
 
   const handleSaveProduct = async () => {
@@ -325,6 +397,105 @@ export default function MyProductsScreen({ navigation }: any) {
         <FeedbackBanner message={statusMessage} variant="success" />
         {!showForm ? <FeedbackBanner message={formError} variant="error" /> : null}
 
+        {/* Restock & Demand Alerts Card */}
+        {!showForm && demandData ? (
+          <Card variant="elevated" padding="lg" style={styles.demandCard}>
+            <SectionHeader
+              title={t.ai.sellerDemandTitle}
+              subtitle={t.ai.sellerDemandSubtitle.replace(
+                '{days}',
+                language === 'ne'
+                  ? toNepaliDigits(demandData.window_days)
+                  : String(demandData.window_days),
+              )}
+              icon={
+                <AppIcon
+                  name="trending-up"
+                  size={ICON_SIZES.md}
+                  color={COLORS.secondary}
+                />
+              }
+            />
+
+            {demandData.alerts.length === 0 ? (
+              <Text style={styles.demandEmptyText}>{t.ai.sellerDemandEmpty}</Text>
+            ) : (
+              <View style={styles.demandAlertsList}>
+                {demandData.alerts.slice(0, 3).map((alert) => {
+                  const festTitle =
+                    language === 'ne'
+                      ? alert.festival_name_ne
+                      : alert.festival_name_en;
+                  return (
+                    <View key={alert.festival_id} style={styles.demandAlertItem}>
+                      <View style={styles.demandAlertHeader}>
+                        <Text numberOfLines={1} style={styles.demandFestName}>
+                          {festTitle}
+                        </Text>
+                        <View style={styles.demandDaysPill}>
+                          <Text style={styles.demandDaysText}>
+                            {formatDaysUntilBadge(alert.days_until)}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {alert.high_demand_items.length > 0 ? (
+                        <View style={styles.demandChipsWrap}>
+                          {alert.high_demand_items.slice(0, 5).map((item, idx) => (
+                            <View
+                              key={`${alert.festival_id}-${idx}`}
+                              style={[
+                                styles.demandChip,
+                                item.seller_has_match && styles.demandChipMatched,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.demandChipText,
+                                  item.seller_has_match &&
+                                    styles.demandChipTextMatched,
+                                ]}
+                              >
+                                {language === 'ne' ? item.name_ne : item.name_en}
+                              </Text>
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
+
+                      {alert.low_stock_products.length > 0 ? (
+                        <View style={styles.lowStockBox}>
+                          <AppIcon
+                            name="alert"
+                            size={ICON_SIZES.xs}
+                            color={COLORS.warning}
+                          />
+                          <Text style={styles.lowStockText}>
+                            {t.ai.sellerLowStockTitle}:{' '}
+                            {alert.low_stock_products
+                              .map((prod) => {
+                                const prodTitle =
+                                  language === 'ne' && prod.name_ne
+                                    ? prod.name_ne
+                                    : prod.name_en;
+                                const stockVal =
+                                  language === 'ne'
+                                    ? toNepaliDigits(prod.stock)
+                                    : String(prod.stock);
+                                return `${prodTitle} (${t.ai.sellerStockCount.replace('{count}', stockVal)})`;
+                              })
+                              .join(', ')}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </Card>
+        ) : null}
+
         {/* Add Product Trigger */}
         {!showForm ? (
           <View style={styles.addBtnWrap}>
@@ -354,6 +525,7 @@ export default function MyProductsScreen({ navigation }: any) {
             />
 
             <FeedbackBanner message={formError} variant="error" />
+            <FeedbackBanner message={aiFillNotice} variant="success" />
 
             <TextInput
               label={t.seller.productNameEn}
@@ -361,8 +533,26 @@ export default function MyProductsScreen({ navigation }: any) {
               value={nameEn}
               onChangeText={setNameEn}
               required
-              editable={!saving}
+              editable={!saving && !autoFilling}
             />
+
+            <View style={styles.autoFillWrap}>
+              <Button
+                title={t.ai.autoFillButton}
+                onPress={handleAutoFillWithAI}
+                variant="secondary"
+                fullWidth
+                loading={autoFilling}
+                disabled={saving || autoFilling}
+                icon={
+                  <AppIcon
+                    name="auto-fix"
+                    size={ICON_SIZES.sm}
+                    color={COLORS.secondary}
+                  />
+                }
+              />
+            </View>
 
             <TextInput
               label={t.seller.productNameNe}
@@ -708,5 +898,92 @@ const styles = StyleSheet.create({
   },
   pressedFade: {
     opacity: OPACITY.pressed,
+  },
+  demandCard: {
+    marginBottom: SPACING.md,
+    borderColor: COLORS.medallionRing,
+  },
+  demandEmptyText: {
+    ...TYPOGRAPHY.body,
+    color: COLORS.textSecondary,
+  },
+  demandAlertsList: {
+    gap: SPACING.sm,
+  },
+  demandAlertItem: {
+    borderRadius: BORDER_RADIUS.md,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    padding: SPACING.sm,
+    gap: SPACING.xs,
+  },
+  demandAlertHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  demandFestName: {
+    flex: 1,
+    minWidth: 0,
+    ...TYPOGRAPHY.bodyLarge,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.primaryDark,
+  },
+  demandDaysPill: {
+    backgroundColor: COLORS.medallionBg,
+    borderRadius: BORDER_RADIUS.full,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xxs,
+    flexShrink: 0,
+  },
+  demandDaysText: {
+    ...TYPOGRAPHY.caption,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.secondary,
+  },
+  demandChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.xs,
+  },
+  demandChip: {
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: SPACING.xxs,
+  },
+  demandChipMatched: {
+    backgroundColor: COLORS.primaryLight,
+    borderColor: COLORS.primary,
+  },
+  demandChipText: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.textSecondary,
+  },
+  demandChipTextMatched: {
+    color: COLORS.primaryDark,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  lowStockBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: SPACING.xs,
+    backgroundColor: COLORS.warningLight,
+    borderRadius: BORDER_RADIUS.sm,
+    padding: SPACING.xs,
+  },
+  lowStockText: {
+    flex: 1,
+    minWidth: 0,
+    ...TYPOGRAPHY.caption,
+    color: COLORS.warning,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  autoFillWrap: {
+    marginBottom: SPACING.md,
   },
 });

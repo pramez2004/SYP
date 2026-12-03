@@ -40,6 +40,7 @@ import {
   getProducts,
   getShops,
 } from '../services/marketplaceService';
+import { smartSearchMarketplace } from '../services/aiService';
 import { getCart } from '../services/orderService';
 import { Category, Product, ShopSummary } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
@@ -66,6 +67,7 @@ export default function MarketplaceScreen({ navigation }: any) {
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [cartCount, setCartCount] = useState(0);
+  const [smartMatchQuery, setSmartMatchQuery] = useState<string | null>(null);
 
   const loadCartCount = useCallback(async () => {
     try {
@@ -97,8 +99,22 @@ export default function MarketplaceScreen({ navigation }: any) {
           category: selectedCategoryId ?? undefined,
           search: trimmedSearch,
         });
+        if (list.length === 0 && trimmedSearch) {
+          try {
+            const smartRes = await smartSearchMarketplace(trimmedSearch, cityParam);
+            if (smartRes.products.length > 0) {
+              setProducts(smartRes.products);
+              setSmartMatchQuery(trimmedSearch);
+              return;
+            }
+          } catch {
+            // Fall back cleanly to empty state if smart search fails
+          }
+        }
+        setSmartMatchQuery(null);
         setProducts(list);
       } else {
+        setSmartMatchQuery(null);
         const list = await getShops({
           city: cityParam,
           search: trimmedSearch,
@@ -143,26 +159,40 @@ export default function MarketplaceScreen({ navigation }: any) {
   };
 
   const cartHeaderAccessory = (
-    <Pressable
-      onPress={() => navigation.navigate('Cart')}
-      accessibilityRole="button"
-      accessibilityLabel={
-        cartCount > 0 ? `${t.cart.viewCart} (${cartCount})` : t.cart.viewCart
-      }
-      style={({ pressed }) => [
-        styles.headerCartBtn,
-        pressed && styles.pressedFade,
-      ]}
-    >
-      <AppIcon name="cart" size={ICON_SIZES.md} color={COLORS.primary} />
-      {cartCount > 0 ? (
-        <View style={styles.cartBadge}>
-          <Text maxFontSizeMultiplier={1.2} style={styles.cartBadgeText}>
-            {language === 'ne' ? toNepaliDigits(cartCount) : cartCount}
-          </Text>
-        </View>
-      ) : null}
-    </Pressable>
+    <View style={styles.headerActionsRow}>
+      <Pressable
+        onPress={() => navigation.navigate('AiAssistant')}
+        accessibilityRole="button"
+        accessibilityLabel={t.ai.headerButtonLabel}
+        style={({ pressed }) => [
+          styles.headerAiBtn,
+          pressed && styles.pressedFade,
+        ]}
+      >
+        <AppIcon name="sparkle" size={ICON_SIZES.md} color={COLORS.secondary} />
+      </Pressable>
+
+      <Pressable
+        onPress={() => navigation.navigate('Cart')}
+        accessibilityRole="button"
+        accessibilityLabel={
+          cartCount > 0 ? `${t.cart.viewCart} (${cartCount})` : t.cart.viewCart
+        }
+        style={({ pressed }) => [
+          styles.headerCartBtn,
+          pressed && styles.pressedFade,
+        ]}
+      >
+        <AppIcon name="cart" size={ICON_SIZES.md} color={COLORS.primary} />
+        {cartCount > 0 ? (
+          <View style={styles.cartBadge}>
+            <Text maxFontSizeMultiplier={1.2} style={styles.cartBadgeText}>
+              {language === 'ne' ? toNepaliDigits(cartCount) : cartCount}
+            </Text>
+          </View>
+        ) : null}
+      </Pressable>
+    </View>
   );
 
   const hasActiveFilters = Boolean(
@@ -388,6 +418,20 @@ export default function MarketplaceScreen({ navigation }: any) {
             );
           })}
         </ScrollView>
+      ) : null}
+
+      {mode === 'products' && smartMatchQuery ? (
+        <View style={styles.smartMatchBanner}>
+          <View style={styles.smartMatchIcon}>
+            <AppIcon name="sparkle" size={ICON_SIZES.sm} color={COLORS.secondary} />
+          </View>
+          <View style={styles.smartMatchTextCol}>
+            <Text style={styles.smartMatchTitle}>
+              {t.ai.smartMatchesHeader.replace('{query}', smartMatchQuery)}
+            </Text>
+            <Text style={styles.smartMatchSub}>{t.ai.smartSearchBanner}</Text>
+          </View>
+        </View>
       ) : null}
     </View>
   );
@@ -649,5 +693,52 @@ const styles = StyleSheet.create({
     ...TYPOGRAPHY.caption,
     fontWeight: FONT_WEIGHTS.bold,
     color: COLORS.textOnPrimary,
+  },
+  headerActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.xs,
+  },
+  headerAiBtn: {
+    width: TOUCH_TARGET.min,
+    height: TOUCH_TARGET.min,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.medallionBg,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.medallionRing,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  smartMatchBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    backgroundColor: COLORS.medallionBg,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.medallionRing,
+    borderRadius: BORDER_RADIUS.md,
+    padding: SPACING.sm,
+  },
+  smartMatchIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: BORDER_RADIUS.full,
+    backgroundColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  smartMatchTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  smartMatchTitle: {
+    ...TYPOGRAPHY.body,
+    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.primaryDark,
+  },
+  smartMatchSub: {
+    ...TYPOGRAPHY.caption,
+    color: COLORS.secondary,
   },
 });

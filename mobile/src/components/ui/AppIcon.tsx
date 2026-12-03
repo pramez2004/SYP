@@ -52,7 +52,13 @@ export type AppIconName =
   | 'dashboard'
   | 'users'
   | 'briefcase'
-  | 'check-circle';
+  | 'check-circle'
+  | 'sparkle'
+  | 'camera'
+  | 'image'
+  | 'send'
+  | 'trending-up'
+  | 'auto-fix';
 
 export interface AppIconProps {
   name: AppIconName;
@@ -113,6 +119,12 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
   users: 'account-group-outline',
   briefcase: 'briefcase-outline',
   'check-circle': 'check-circle',
+  sparkle: 'creation',
+  camera: 'camera-outline',
+  image: 'image-outline',
+  send: 'send',
+  'trending-up': 'trending-up',
+  'auto-fix': 'auto-fix',
 };
 
 /**

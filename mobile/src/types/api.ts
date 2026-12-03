@@ -399,3 +399,99 @@ export interface AdminSummaryResponse {
   };
   top_shops: AdminTopShop[];
 }
+
+export type AISource = 'groq' | 'local_fallback';
+
+export interface AIChatPayload {
+  message: string;
+  city?: string;
+  festival_slug?: string;
+  budget?: number | string | null;
+  language?: 'en' | 'ne';
+}
+
+export interface AIChatResponse {
+  reply: string;
+  suggested_products: Product[];
+  source: AISource;
+}
+
+export interface AISellerHelperPayload {
+  name_en: string;
+  notes?: string;
+}
+
+export interface AISellerHelperResponse {
+  name_ne: string;
+  description_en: string;
+  description_ne: string;
+  suggested_category_id: number | null;
+  suggested_category_name: string | null;
+  source: AISource;
+}
+
+export interface AIRecommendationsResponse {
+  product_id: number;
+  recommendations: Product[];
+}
+
+export interface AISearchResponse {
+  query: string;
+  city: string;
+  products: Product[];
+  festivals: FestivalSummary[];
+}
+
+export interface SellerLowStockProduct {
+  id: number;
+  name_en: string;
+  name_ne: string;
+  stock: number;
+  is_available: boolean;
+  shop_name: string;
+}
+
+export interface SellerDemandItem {
+  name_en: string;
+  name_ne: string;
+  quantity: string;
+  is_essential: boolean;
+  seller_has_match: boolean;
+}
+
+export interface SellerDemandAlert {
+  festival_id: number;
+  festival_slug: string;
+  festival_name_en: string;
+  festival_name_ne: string;
+  date_start: string;
+  days_until: number;
+  high_demand_items: SellerDemandItem[];
+  low_stock_products: SellerLowStockProduct[];
+}
+
+export interface AISellerDemandResponse {
+  window_days: number;
+  has_shop: boolean;
+  low_stock_products: SellerLowStockProduct[];
+  alerts: SellerDemandAlert[];
+}
+
+export interface AIScanListPayload {
+  image_base64: string;
+  mime_type?: 'image/jpeg' | 'image/png';
+  city?: string;
+}
+
+export interface AIScanExtractedItem {
+  raw_text: string;
+  quantity: string;
+  matched_product: Product | null;
+}
+
+export interface AIScanListResponse {
+  extracted_items: AIScanExtractedItem[];
+  unmatched_count: number;
+  source: AISource;
+  notice?: string;
+}

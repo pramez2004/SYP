@@ -59,6 +59,15 @@ python manage.py runserver 0.0.0.0:8000   # listen on LAN so a phone on WiFi can
 ```
 If testing from a physical phone on WiFi, add your Mac's LAN IP (or `*`) to `ALLOWED_HOSTS` in `backend/.env` (for example `ALLOWED_HOSTS=localhost,127.0.0.1,192.168.1.100`).
 
+#### Optional AI Setup (Groq + Offline Fallback)
+The **Chaad Baad AI Suite** (`apps.ai_assistant`) uses Groq's OpenAI-compatible REST endpoint (`https://api.groq.com/openai/v1/chat/completions`) via Python stdlib `urllib.request`, with full offline database fallbacks when `GROQ_API_KEY` is blank or unreachable. Add these keys to `backend/.env` (see `backend/.env.example`):
+
+```env
+GROQ_API_KEY=gsk_your_key_here
+GROQ_TEXT_MODEL=openai/gpt-oss-120b
+GROQ_VISION_MODEL=meta-llama/llama-4-scout-17b-16e-instruct
+```
+
 #### Demo Seller Accounts (`seed_marketplace`)
 Running `python manage.py seed_marketplace` creates 3 verified demo seller accounts and shops across Koshi Province cities (all use password `SellerPass123!`):
 
@@ -161,6 +170,12 @@ python manage.py test --settings=config.settings_test
 | POST | `/api/orders/{id}/cancel/` | Cancel own `placed` order and restore product stock | Customer owner |
 | GET | `/api/marketplace/shops/admin-list/` | Admin moderation queue for all shops (`?is_verified=`, `?is_active=`, `?city=`, `?search=`) | Admin |
 | GET | `/api/orders/admin-summary/` | Platform aggregates (users, shops, festivals, products, COD revenue/commission, `top_shops`) | Admin |
+| POST | `/api/ai/chat/` | Grounded RAG festival & puja kit chat (`Groq AI` + offline fallback, throttled `'ai'`) | Logged in |
+| POST | `/api/ai/seller-helper/` | Bilingual `name_ne`, `description_en/ne`, and category suggester | Seller |
+| GET | `/api/ai/recommendations/` | Up to 5 complementary verified products (`?product_id=`) | Public |
+| GET | `/api/ai/search/` | Spelling-tolerant fuzzy bilingual search across products & festivals (`?q=&city=`) | Public |
+| GET | `/api/ai/seller-demand/` | 45-day upcoming festival high-demand & low-stock alerts for seller | Seller |
+| POST | `/api/ai/scan-list/` | Multimodal camera/gallery puja list OCR & local product matching (throttled `'ai'`) | Logged in |
 | GET | `/api/health/` | Service health check (`{"status": "ok", "service": "chaad-baad-api"}`) | Public |
 
 Note on language toggle: festival endpoints return both English (`_en`) and Nepali (`_ne`) fields (plus `date_bs.en` / `date_bs.ne`) in every response so the client handles language switching without a backend `?lang=` query parameter.

@@ -481,3 +481,23 @@ Verified directly on the current branch (`ui-redesign`):
 4. **Cross-City Cart Constraint (`full-system`, Sprint 4):** On `full-system`, `CartItem` permits adding products from shops in different cities, but `CartViewSet.checkout()` validates that every item's `shop.city` matches the single `delivery_city` submitted at checkout (returning `400 Bad Request` on mismatch).
 5. **Cash on Delivery Only (`full-system`, Sprint 4):** Online wallets (**eSewa / Khalti**) and **Sparrow SMS** notifications are deferred to Sprint 5.
 6. **Future Scope (Post-SYP):** Pandit/priest booking services, regional & multi-tradition festival calendars (e.g., Newa, Kirat, Tamang, Maithil observances), and scheduled local/push festival reminders.
+
+---
+
+## 8. Chaad Baad AI Suite (`apps.ai_assistant` & Mobile AI Flows)
+
+The **Chaad Baad AI Suite** augments festival planning, product discovery, and seller catalog management using a hybrid **Groq REST + deterministic PostgreSQL RAG / fuzzy-matching engine** mounted at `/api/ai/` without heavy ML SDK dependencies (`urllib.request` only).
+
+### Backend Capabilities (`backend/apps/ai_assistant/`)
+- **Grounded RAG Chat (`POST /api/ai/chat/`, throttled `ai: 20/minute`):** Matches user queries against `Festival`, `RitualStep`, and `PujaItem` records plus active verified in-stock `Product`s (prioritizing requested `city` and filtering by optional `budget`). Sends strict JSON context to `GROQ_TEXT_MODEL`, filters returned `product_ids` against real DB IDs to eliminate hallucinations, and falls back deterministically (`source: "local_fallback"`) in EN or NE when `GROQ_API_KEY` is absent or unavailable.
+- **Multimodal Handwritten List Scanner (`POST /api/ai/scan-list/`, throttled `ai`):** Validates base64 payloads (`image/jpeg` or `image/png`, `<= 5 MB`), sends image data URLs to `GROQ_VISION_MODEL`, and fuzzy-matches extracted line items (`raw_text`, `quantity`) against verified in-stock `Product` rows. Returns graceful fallback payloads without raising `500` on provider failure.
+- **Seller Catalog Auto-Fill (`POST /api/ai/seller-helper/`, `IsSeller`, throttled `ai`):** Generates bilingual `name_ne`, `description_en`, `description_ne`, and selects a valid `Category` (`suggested_category_id`), falling back locally via fuzzy category scoring.
+- **Frequently Bought Together (`GET /api/ai/recommendations/?product_id=`):** Offline co-occurrence & single-shop prioritizer scoring verified in-stock products by same-shop compatibility (supporting single-shop COD checkout), shared festival `PujaItem` co-occurrence, complementary categories, and matching city.
+- **Spelling-Tolerant Bilingual Search (`GET /api/ai/search/?q=&city=`):** Normalizes common Nepali/Romanized spelling variants (`diya`↔`diyo`, `lakshmi`↔`laxmi`, `teeka`↔`tika`, `pooja`↔`puja`, `kalas`↔`kalash`) and ranks verified products and festivals using `difflib.SequenceMatcher`.
+- **45-Day Seller Demand & Restock Alerts (`GET /api/ai/seller-demand/`, `IsSeller`):** Queries festivals occurring in `[today, today + 45 days]` (`Asia/Kathmandu`), surfaces `high_demand_items`, flags seller catalog matches, and highlights low-stock (`<= 5`) or unavailable seller products.
+
+### Mobile Experiences (`mobile/src/`)
+1. **`AiAssistantScreen` (`AiAssistant` stack route):** Two-tab instant switcher (`Ask Saathi` RAG chat & kit builder + `Scan Puja List` via `expo-image-picker` camera/gallery capture), one-tap add-to-cart kit actions navigating straight to `Cart`, and `Groq AI` / `Offline Mode` source badges. Accessible from `HomeScreen` banner and header sparkle buttons on `MarketplaceScreen` and `FestivalDetailScreen` (pre-contextualized with `festivalSlug`).
+2. **Frequently Bought Together (`FrequentlyBoughtTogetherStrip`):** Horizontal complementary product strip rendered on both `ProductDetailScreen` and `CartScreen`.
+3. **Smart Fuzzy Search Fallback (`MarketplaceScreen`):** Automatically invokes `GET /api/ai/search/` when standard product search returns `0` matches and displays a localized smart-matches banner.
+4. **Seller Restock & Auto-Fill (`MyProductsScreen`):** Displays the 45-day **Festival Restock & Demand Alerts** card and embeds an **Auto-Fill with AI** trigger inside the Add/Edit Product form.
