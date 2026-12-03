@@ -1,7 +1,16 @@
-import React, { ComponentRef, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  ComponentRef,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -103,6 +112,9 @@ export default function AiAssistantScreen({ route, navigation }: any) {
   const [chatNotice, setChatNotice] = useState('');
   const [addingProductId, setAddingProductId] = useState<number | null>(null);
   const [addingKitMsgId, setAddingKitMsgId] = useState<string | null>(null);
+  const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
+  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
+  const [budgetFocused, setBudgetFocused] = useState(false);
   const chatScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   // Mode 2: Vision Scan state
@@ -130,8 +142,37 @@ export default function AiAssistantScreen({ route, navigation }: any) {
   const scrollToBottom = useCallback(() => {
     setTimeout(() => {
       chatScrollRef.current?.scrollToEnd({ animated: true });
-    }, 60);
+    }, 80);
   }, []);
+
+  useEffect(() => {
+    const showEvent =
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent =
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      setIsKeyboardOpen(true);
+      if (Platform.OS === 'android') {
+        setAndroidKeyboardHeight(e.endCoordinates?.height || 0);
+      }
+      if (activeTab === 'chat') {
+        scrollToBottom();
+      }
+    });
+
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setIsKeyboardOpen(false);
+      if (Platform.OS === 'android') {
+        setAndroidKeyboardHeight(0);
+      }
+    });
+
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [activeTab, scrollToBottom]);
 
   const handleNewChat = useCallback(() => {
     if (sendingChat) {
@@ -499,6 +540,8 @@ export default function AiAssistantScreen({ route, navigation }: any) {
               placeholderTextColor={COLORS.textMuted}
               keyboardType="numeric"
               maxLength={8}
+              onFocus={() => setBudgetFocused(true)}
+              onBlur={() => setBudgetFocused(false)}
               accessibilityLabel={t.ai.budgetLabel}
               style={styles.budgetInput}
             />
@@ -511,12 +554,21 @@ export default function AiAssistantScreen({ route, navigation }: any) {
   return (
     <KeyboardAvoidingView
       style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 88 : 0}
     >
-      {/* Top 2-Tab Instant Switcher */}
-      <View style={styles.topSection}>
-        {festivalNameParam ? (
+      {/* Top 2-Tab Instant Switcher (collapses filters while keyboard is open) */}
+      <View
+        style={[
+          styles.topSection,
+          isKeyboardOpen &&
+            activeTab === 'chat' &&
+            !budgetFocused &&
+            styles.topSectionCompact,
+        ]}
+      >
+        {festivalNameParam &&
+        !(isKeyboardOpen && activeTab === 'chat' && !budgetFocused) ? (
           <View style={styles.festivalContextPill}>
             <AppIcon name="calendar" size={ICON_SIZES.xs} color={COLORS.primaryDark} />
             <Text numberOfLines={1} style={styles.festivalContextText}>
@@ -581,7 +633,9 @@ export default function AiAssistantScreen({ route, navigation }: any) {
           </Pressable>
         </View>
 
-        {renderCityFilterStrip()}
+        {!(isKeyboardOpen && activeTab === 'chat' && !budgetFocused)
+          ? renderCityFilterStrip()
+          : null}
       </View>
 
       {activeTab === 'chat' ? (
@@ -793,7 +847,11 @@ export default function AiAssistantScreen({ route, navigation }: any) {
           <View
             style={[
               styles.composerBar,
-              { paddingBottom: Math.max(insets.bottom, SPACING.sm) },
+              {
+                paddingBottom: Math.max(insets.bottom, SPACING.sm),
+                marginBottom:
+                  Platform.OS === 'android' ? androidKeyboardHeight : 0,
+              },
             ]}
           >
             <RNTextInput
@@ -1063,6 +1121,12 @@ const styles = StyleSheet.create({
     borderBottomColor: COLORS.divider,
     backgroundColor: COLORS.background,
     gap: SPACING.sm,
+  },
+  topSectionCompact: {
+    paddingHorizontal: SPACING.md,
+    paddingTop: SPACING.xs,
+    paddingBottom: SPACING.xs,
+    gap: SPACING.xs,
   },
   festivalContextPill: {
     flexDirection: 'row',
