@@ -5,15 +5,32 @@ Uses Python's standard library urllib.request to avoid heavy SDK dependencies.
 
 import json
 import logging
+import os
 import re
+import ssl
 import urllib.error
 import urllib.request
 from django.conf import settings
+
+try:
+    import certifi
+except ImportError:
+    certifi = None
 
 logger = logging.getLogger(__name__)
 
 GROQ_CHAT_COMPLETIONS_URL = 'https://api.groq.com/openai/v1/chat/completions'
 DEFAULT_USER_AGENT = 'ChaadBaad/1.0'
+MACOS_CA_BUNDLE_PATH = '/etc/ssl/cert.pem'
+
+
+def _get_ssl_context():
+    """Return an SSL context with an explicit CA bundle when available (fixes macOS Python certs)."""
+    if certifi is not None:
+        return ssl.create_default_context(cafile=certifi.where())
+    if os.path.exists(MACOS_CA_BUNDLE_PATH):
+        return ssl.create_default_context(cafile=MACOS_CA_BUNDLE_PATH)
+    return ssl.create_default_context()
 
 
 def _strip_markdown_fences(raw_text):
@@ -60,7 +77,7 @@ def _post_groq_request(payload, api_key, timeout):
         },
         method='POST',
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout, context=_get_ssl_context()) as resp:
         return json.loads(resp.read().decode('utf-8'))
 
 
