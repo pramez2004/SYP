@@ -4,7 +4,7 @@ seller demand alerts, and Groq/offline response orchestration.
 """
 
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import difflib
 import json
 import re
@@ -92,6 +92,32 @@ _GENERIC_FESTIVAL_WORDS = {
 _UPCOMING_INTENT_TOKENS = {
     'upcoming', 'next', 'soon', 'calendar', 'month', 'today', 'week',
     'festivals', 'आगामी', 'कहिले', 'चाड', 'चाडपर्व',
+}
+
+_CATALOG_QUERY_TOKENS = {
+    'all', 'list', 'items', 'item', 'products', 'product', 'catalog',
+    'catalogue', 'available', 'samagri', 'kit', 'kits', 'store', 'shop',
+    'sell', 'selling', 'materials', 'material', 'buy', 'order', 'cheap',
+    'cheaper', 'cheapest', 'budget', 'price', 'prices', 'cost',
+    'सामग्री', 'सामान', 'सबै', 'सूची', 'उपलब्ध', 'किन्ने',
+}
+
+_CATALOG_QUERY_PHRASES = (
+    'what do you have',
+    'what do u have',
+    'what items',
+    'what products',
+    'puja items',
+    'pooja items',
+    'show me',
+    'tell me what you sell',
+    'के के',
+)
+
+_CASUAL_SMALL_TALK_WORDS = _STOP_WORDS | _GREETING_TOKENS | {
+    'today', 'doing', 'much', 'up', 'man', 'bro', 'friend', 'mate',
+    'really', 'well', 'fine', 'ok', 'okay', 'thanks', 'thank', 'bye',
+    'छ', 'कस्तो', 'सञ्चै', 'धन्यवाद',
 }
 
 FRIENDLY_GREETING_EN = (
@@ -347,47 +373,128 @@ def _collect_linked_products(item_iterable, candidates_by_id, budget=None):
             candidates_by_id[prod.id] = prod
 
 
+_BUDGET_PREFIX_RE = re.compile(
+    r'(?:under|below|within|less\s+than|up\s*to|upto|max(?:imum)?(?:\s+of)?|budget(?:\s+of)?)'
+    r'\s*(?:rs\.?|npr|रू\.?|रु\.?)?\s*(\d+(?:\.\d+)?)',
+    re.IGNORECASE,
+)
+_BUDGET_SUFFIX_RE = re.compile(
+    r'(?:rs\.?|npr|रू\.?|रु\.?)\s*(\d+(?:\.\d+)?)\s*(?:or\s+less|under|below|max|भित्र|मुनि|भन्दा\s+कम)',
+    re.IGNORECASE,
+)
+
+
+def _extract_budget_from_message(message):
+    """Extract an inline NPR budget ceiling from natural text (e.g. 'under Rs. 500')."""
+    text = (message or '').strip()
+    if not text:
+        return None
+    match = _BUDGET_PREFIX_RE.search(text) or _BUDGET_SUFFIX_RE.search(text)
+    if not match:
+        return None
+    try:
+        value = Decimal(match.group(1))
+        return value if value > 0 else None
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _is_catalog_or_shopping_query(message, *, budget=None, history_text=''):
+    """Return True when the user asks for catalog/products/budget or follows up on items."""
+    if budget is not None:
+        return True
+    raw_lower = (message or '').lower()
+    if any(phrase in raw_lower for phrase in _CATALOG_QUERY_PHRASES):
+        return True
+    tokens = set(re.findall(r'[a-z0-9\u0900-\u097f]+', raw_lower))
+    if tokens & _CATALOG_QUERY_TOKENS:
+        return True
+    if history_text:
+        hist_lower = history_text.lower()
+        hist_tokens = set(re.findall(r'[a-z0-9\u0900-\u097f]+', hist_lower))
+        # Short numeric/budget follow-ups like "Just 2?", "Under 500?", "Cheaper options?"
+        has_followup_cue = bool(re.search(r'\d+', raw_lower)) or bool(
+            tokens & {'under', 'below', 'less', 'cheaper', 'only', 'just', 'another', 'more', 'other', 'else', 'ones'}
+        )
+        if has_followup_cue and (
+            (hist_tokens & _CATALOG_QUERY_TOKENS)
+            or any(phrase in hist_lower for phrase in _CATALOG_QUERY_PHRASES)
+        ):
+            return True
+    return False
+
+
+def _is_casual_small_talk(message):
+    """Return True when message is pure conversational small talk with no shopping/ritual nouns."""
+    if is_greeting_message(message):
+        return True
+    raw_words = re.findall(r'[a-z0-9\u0900-\u097f]+', _fold_latin_accents(message).lower())
+    if not raw_words or len(raw_words) > 8:
+        return False
+    norm_words = [SPELLING_NORMALIZATION.get(w, w) for w in raw_words]
+    return all(w in _CASUAL_SMALL_TALK_WORDS for w in norm_words)
+
+
 def _retrieve_chat_products(
     message,
     festivals,
     *,
     life_rituals=None,
+    history_text='',
+    catalog_mode=False,
     city='',
     budget=None,
-    limit=6,
+    limit=35,
 ):
-    """Collect verified products from matched festival/ritual checklists and fuzzy query."""
+    """
+    Collect verified active in-stock products for RAG grounding:
+    1) Linked products from matched festivals and life rituals.
+    2) Fuzzy matches on current query (and recent history context for short follow-ups).
+    3) Full verified catalog fallback (up to limit=35, prioritizing requested city)
+       when catalog_mode is True OR fewer than 8 products matched directly.
+    """
     candidates_by_id = {}
+    relevance_rank = {}
     clean_city = (city or '').strip().lower()
     life_rituals = life_rituals or []
 
-    for fest in festivals:
-        _collect_linked_products(fest.puja_items.all(), candidates_by_id, budget=budget)
-    for ritual in life_rituals:
-        _collect_linked_products(ritual.items.all(), candidates_by_id, budget=budget)
+    def _add_candidate(prod, rank):
+        if prod.id not in candidates_by_id:
+            candidates_by_id[prod.id] = prod
+            relevance_rank[prod.id] = rank
+        else:
+            relevance_rank[prod.id] = min(relevance_rank[prod.id], rank)
 
+    linked_temp = {}
+    for fest in festivals:
+        _collect_linked_products(fest.puja_items.all(), linked_temp, budget=budget)
+    for ritual in life_rituals:
+        _collect_linked_products(ritual.items.all(), linked_temp, budget=budget)
+    for prod in linked_temp.values():
+        _add_candidate(prod, 0)
+
+    fuzzy_query = f'{message} {history_text}'.strip() if len(normalize_tokens(message)) <= 4 else message
     fuzzy_matches = find_best_matching_products(
-        message,
+        fuzzy_query,
         city=city,
         max_budget=budget,
-        limit=limit,
+        limit=12,
         min_score=0.58,
     )
     for prod in fuzzy_matches:
-        candidates_by_id[prod.id] = prod
+        _add_candidate(prod, 1)
 
-    if not candidates_by_id and (festivals or life_rituals):
-        fallback_qs = verified_public_products_qs(city=city or None, max_budget=budget)[:limit]
-        for prod in fallback_qs:
-            candidates_by_id[prod.id] = prod
-        if not candidates_by_id and city:
-            for prod in verified_public_products_qs(city=None, max_budget=budget)[:limit]:
-                candidates_by_id[prod.id] = prod
+    if catalog_mode or len(candidates_by_id) < 8:
+        catalog_qs = verified_public_products_qs(city=None, max_budget=budget)
+        for prod in catalog_qs:
+            is_same_city = bool(clean_city and prod.shop.city.strip().lower() == clean_city)
+            _add_candidate(prod, 2 if is_same_city else 3)
 
     products = list(candidates_by_id.values())
     products.sort(
         key=lambda p: (
             0 if clean_city and p.shop.city.strip().lower() == clean_city else 1,
+            relevance_rank.get(p.id, 3),
             float(p.effective_price),
             p.id,
         )
@@ -503,6 +610,11 @@ def answer_festival_chat(
     request=None,
 ):
     """Retrieve matching DB festivals/life rituals/products and generate a grounded response."""
+    prior_messages = _sanitize_chat_history(history)
+    recent_history_text = ' '.join(
+        m['content'] for m in prior_messages[-4:]
+    ).strip()
+
     greeting = not festival_slug and is_greeting_message(message)
     life_rituals = [] if greeting else _match_life_rituals_for_chat(
         message, ritual_slug=festival_slug
@@ -513,19 +625,39 @@ def answer_festival_chat(
         allow_upcoming_fallback=not bool(life_rituals),
     )
 
-    sig_tokens = [tok for tok in normalize_tokens(message) if tok not in _STOP_WORDS]
-    should_retrieve_products = bool(festivals or life_rituals or sig_tokens)
+    if not greeting and not festivals and not life_rituals and recent_history_text:
+        life_rituals = _match_life_rituals_for_chat(recent_history_text)
+        festivals = _match_festivals_for_chat(
+            recent_history_text,
+            allow_upcoming_fallback=False,
+        )
+
+    effective_budget = budget if budget is not None else _extract_budget_from_message(message)
+
+    catalog_mode = _is_catalog_or_shopping_query(
+        message, budget=effective_budget, history_text=recent_history_text
+    )
+    casual_chat = (
+        not festival_slug
+        and not catalog_mode
+        and not festivals
+        and not life_rituals
+        and _is_casual_small_talk(message)
+    )
+
     products = (
-        _retrieve_chat_products(
+        []
+        if casual_chat
+        else _retrieve_chat_products(
             message,
             festivals,
             life_rituals=life_rituals,
+            history_text=recent_history_text,
+            catalog_mode=catalog_mode,
             city=city,
-            budget=budget,
-            limit=6,
+            budget=effective_budget,
+            limit=35,
         )
-        if should_retrieve_products and not greeting
-        else []
     )
     products_by_id = {p.id: p for p in products}
 
@@ -589,8 +721,8 @@ def answer_festival_chat(
             'price': str(p.effective_price),
             'unit': p.unit,
             'shop_name': p.shop.name,
-            'shop_city': p.shop.city,
-            'stock': p.stock,
+            'city': p.shop.city,
+            'category': p.category.name_en if p.category else None,
         }
         for p in products
     ]
@@ -632,7 +764,7 @@ def answer_festival_chat(
             'question': message,
             'user_name': clean_user_name or None,
             'preferred_city': clean_city or None,
-            'max_budget_npr': str(budget) if budget is not None else None,
+            'max_budget_npr': str(effective_budget) if effective_budget is not None else None,
             'retrieved_festivals': festivals_context,
             'retrieved_life_rituals': life_rituals_context,
             'retrieved_products': products_context,
@@ -640,7 +772,6 @@ def answer_festival_chat(
         ensure_ascii=False,
     )
 
-    prior_messages = _sanitize_chat_history(history)
     groq_messages = [
         {'role': 'system', 'content': system_prompt},
         *prior_messages,
@@ -675,7 +806,7 @@ def answer_festival_chat(
         festivals,
         products,
         language,
-        budget,
+        effective_budget,
         city,
         life_rituals=life_rituals,
         is_greeting=greeting,

@@ -578,6 +578,79 @@ class AIAssistantTests(APITestCase):
         sent_messages = json.loads(mock_urlopen.call_args[0][0].data.decode('utf-8'))['messages']
         self.assertEqual(len(sent_messages[1]['content']), 1000)
 
+    @override_settings(GROQ_API_KEY='test-groq-key')
+    @patch('apps.ai_assistant.groq_client.urllib.request.urlopen')
+    def test_chat_full_catalog_retrieval_and_followup_budget(self, mock_urlopen):
+        extra_products = []
+        for idx in range(1, 9):
+            extra_products.append(
+                Product.objects.create(
+                    shop=self.damak_shop,
+                    category=self.cat_lamps,
+                    name_en=f'Puja Catalog Item {idx}',
+                    name_ne=f'पूजा सामग्री {idx}',
+                    description_en=f'Authentic Nepali puja item {idx}',
+                    price=Decimal(str(80 + idx * 40)),
+                    unit='per pack',
+                    stock=5,
+                    is_available=True,
+                )
+            )
+
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+
+        mock_urlopen.return_value = _mock_groq_urlopen_response(
+            {
+                'reply': 'Here are our puja items available across verified shops.',
+                'product_ids': [self.diyo_product.id, extra_products[0].id],
+            }
+        )
+        res_list = self.client.post(
+            url,
+            {'message': 'List all the puja items that you have'},
+            format='json',
+        )
+        self.assertEqual(res_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_list.data['source'], 'groq')
+
+        sent_messages = json.loads(mock_urlopen.call_args[0][0].data.decode('utf-8'))['messages']
+        user_payload = json.loads(sent_messages[-1]['content'])
+        retrieved_ids = {item['id'] for item in user_payload['retrieved_products']}
+        self.assertGreaterEqual(len(retrieved_ids), 12)
+        for p in extra_products:
+            self.assertIn(p.id, retrieved_ids)
+        self.assertIn(self.diyo_product.id, retrieved_ids)
+        self.assertNotIn(self.unverified_product.id, retrieved_ids)
+        self.assertNotIn(self.zero_stock_product.id, retrieved_ids)
+        self.assertNotIn(self.unavailable_product.id, retrieved_ids)
+
+        # Follow-up narrowing request ("Just 2 puja items?" + budget follow-up)
+        mock_urlopen.return_value = _mock_groq_urlopen_response(
+            {
+                'reply': 'Here are 2 puja items under Rs. 200.',
+                'product_ids': [self.diyo_product.id, extra_products[0].id],
+            }
+        )
+        res_followup = self.client.post(
+            url,
+            {
+                'message': 'Just 2 puja items under Rs. 200?',
+                'history': [
+                    {'role': 'user', 'content': 'List all the puja items that you have'},
+                    {'role': 'assistant', 'content': 'We carry clay diyo sets and puja items.'},
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(res_followup.status_code, status.HTTP_200_OK)
+        followup_messages = json.loads(mock_urlopen.call_args[0][0].data.decode('utf-8'))['messages']
+        followup_payload = json.loads(followup_messages[-1]['content'])
+        followup_products = followup_payload['retrieved_products']
+        self.assertGreater(len(followup_products), 0)
+        for item in followup_products:
+            self.assertLessEqual(Decimal(item['price']), Decimal('200.00'))
+
     # ------------------------------------------------------------------
     # 2. POST /api/ai/seller-helper/
     # ------------------------------------------------------------------
