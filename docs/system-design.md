@@ -2,7 +2,7 @@
 
 **Project:** Chaad Baad (चाडबाड) — Bilingual Nepali Festival Calendar, Puja Guide & Local Marketplace  
 **Program:** B.Sc. (Hons) Computing / BIT — Second Year Project (SYP)  
-**Repository Branch Scope:** Written against `sprint-2` / `ui-redesign` (Sprints 1–2 implemented), with planned Sprint 3–5 components referenced from `full-system`.
+**Repository Branch Scope:** Written against `sprint-3` (Sprints 1–3 implemented across backend and mobile: Auth, Festivals, and Marketplace), with planned Sprint 4–5 components (`orders`, Cart, Checkout, Payments, SMS) referenced from `full-system`.
 
 ---
 
@@ -12,8 +12,8 @@ To keep this document strictly aligned with the codebase on GitHub:
 
 | Label | Meaning |
 |---|---|
-| **Currently Implemented (Sprints 1–2)** | Present and runnable on `sprint-2` and `ui-redesign` (`apps.authentication`, `apps.festivals`, and the 7-screen mobile app). |
-| **Planned / On `full-system` (Sprints 3–5)** | Backend models and endpoints already drafted on the `full-system` branch (`apps.marketplace`, `apps.orders`, `PujaItem.product` link) plus Sprint 5 payment/notification integration, not yet merged onto `sprint-2` / `ui-redesign`. |
+| **Currently Implemented (Sprints 1–3)** | Present and runnable on `sprint-3` (`apps.authentication`, `apps.festivals`, `apps.marketplace`, `PujaItem.product` link, and the 12-screen mobile app covering Auth, Home, Calendar, Festival Detail, Marketplace, Shop/Product Detail, Profile, and Seller Portal). |
+| **Planned / On `full-system` (Sprints 4–5)** | Backend cart/order endpoints (`apps.orders`) drafted on `full-system` plus mobile Cart/Checkout screens and Sprint 5 payment/notification integrations, not yet merged onto `sprint-3`. |
 | **Future Scope (Post-SYP)** | Post-graduation / future roadmap ideas beyond the SYP scope (Pandit booking, multi-tradition calendars, automated push notifications). |
 
 ---
@@ -24,25 +24,25 @@ Chaad Baad (चाडबाड) helps Nepali families track upcoming festivals i
 
 The system follows a **three-tier client–API–database architecture**:
 
-1. **Client Tier (Currently Implemented — Sprints 1–2):** An **Expo React Native + TypeScript** mobile application communicating over HTTPS/JSON via Axios, storing JWT tokens, language preferences, and checklist ticks locally in `AsyncStorage`.
-2. **Application / API Tier (Currently Implemented — Sprints 1–2; Extended on `full-system`):** A stateless **Django 5 + Django REST Framework** backend exposing version-independent `/api/...` REST endpoints, secured with **SimpleJWT** bearer tokens, role-based permissions, and scoped rate throttling. Interactive OpenAPI documentation is generated via **drf-spectacular** (`/api/docs/`, `/api/redoc/`).
+1. **Client Tier (Currently Implemented — Sprints 1–3):** An **Expo React Native + TypeScript** mobile application communicating over HTTPS/JSON via Axios, storing JWT tokens, language preferences, and checklist ticks locally in `AsyncStorage`.
+2. **Application / API Tier (Currently Implemented — Sprints 1–3; Orders on `full-system`):** A stateless **Django 5 + Django REST Framework** backend exposing version-independent `/api/...` REST endpoints, secured with **SimpleJWT** bearer tokens, role-based permissions, and scoped rate throttling. Interactive OpenAPI documentation is generated via **drf-spectacular** (`/api/docs/`, `/api/redoc/`).
 3. **Data & External Services Tier:**
    - **Currently Implemented:** **PostgreSQL 16** (`postgres:16-alpine` via Docker Compose) for development/production persistence, and **SQLite in-memory** (`config/settings_test.py`) for automated tests.
    - **Planned / Future External Integrations:** **eSewa / Khalti** payment gateways (Sprint 5), **Sparrow SMS** notifications (Sprint 5), and **SMTP email service** replacing Django's console email backend for production password resets.
 
 ```mermaid
 flowchart TB
-    subgraph Client["Presentation Tier (Mobile App - Implemented Sprints 1-2)"]
-        RN["Expo React Native + TypeScript\n(Auth, Home, Calendar, FestivalDetail, Profile)"]
+    subgraph Client["Presentation Tier (Mobile App - Implemented Sprints 1-3)"]
+        RN["Expo React Native + TypeScript\n(Auth, Home, Calendar, Marketplace, Detail, Profile, Seller)"]
         AS["AsyncStorage (v2.2.0)\nJWT Tokens, Language, Checklist Ticks"]
         RN <--> AS
     end
 
     subgraph API["Application Tier (Django 5 + DRF)"]
-        Auth["apps.authentication\nJWT Login, Register, RBAC, Password Reset\n[Implemented Sprints 1-2]"]
-        Fest["apps.festivals\nFestival Calendar, Rituals, Puja Checklist\n[Implemented Sprints 1-2]"]
-        Mkt["apps.marketplace\nShops, Categories, Products\n[Planned / On full-system]"]
-        Ord["apps.orders\nCart, Checkout, COD Orders\n[Planned / On full-system]"]
+        Auth["apps.authentication\nJWT Login, Register, RBAC, Password Reset\n[Implemented Sprints 1-3]"]
+        Fest["apps.festivals\nFestival Calendar, Rituals, Puja Checklist\n[Implemented Sprints 1-3]"]
+        Mkt["apps.marketplace\nShops, Categories, Products, Verify\n[Implemented Sprint 3]"]
+        Ord["apps.orders\nCart, Checkout, COD Orders\n[Planned Sprint 4 / On full-system]"]
         Docs["drf-spectacular\nOpenAPI Schema / Swagger / Redoc"]
     end
 
@@ -55,12 +55,12 @@ flowchart TB
 
     RN -->|"REST JSON + Bearer JWT"| Auth
     RN -->|"REST JSON (Public Read)"| Fest
-    RN -.->|"Planned Sprint 3-4"| Mkt
-    RN -.->|"Planned Sprint 3-4"| Ord
+    RN -->|"REST JSON + Bearer JWT (Sellers)"| Mkt
+    RN -.->|"Planned Sprint 4"| Ord
 
     Auth --> PG
     Fest --> PG
-    Mkt -.-> PG
+    Mkt --> PG
     Ord -.-> PG
 
     Auth --> Email
@@ -102,7 +102,7 @@ flowchart TB
 
 ## 3. Database Design
 
-### Currently Implemented Tables (Sprints 1–2)
+### Currently Implemented Tables (Sprints 1–3)
 
 1. **`User` (`authentication.User`, extends `AbstractUser`):**
    - `email` (`EmailField`, `unique=True`), `role` (`customer` | `seller` | `admin`, default `customer`), `phone_number` (`CharField(15)`), `avatar` (`ImageField`), `preferred_language` (`en` | `ne`, default `ne`), `city` (`CharField(100)`), `address` (`TextField`), `created_at`, `updated_at`.
@@ -182,14 +182,14 @@ erDiagram
     PUJA_ITEM {
         bigint id PK
         bigint festival_id FK
-        bigint product_id FK "Planned Sprint 3 (nullable)"
+        bigint product_id FK "Sprint 3 (nullable)"
         string name_en
         string name_ne
         string quantity
         boolean is_essential
     }
 
-    %% Planned / On full-system (Sprints 3-4)
+    %% Implemented Sprint 3: CATEGORY, SHOP, PRODUCT; Planned Sprint 4: CART_ITEM, ORDER, ORDER_ITEM
     CATEGORY {
         bigint id PK
         string slug UK
@@ -341,9 +341,12 @@ All festival read endpoints return **both** `*_en` and `*_ne` strings (plus `dat
 | `GET` | `/api/festival-items/` | List puja items (`?festival=slug_or_id`) | Public (`AllowAny`) | Supports numeric ID or slug filter |
 | `POST`/`PUT`/`PATCH`/`DELETE` | `/api/festival-items/{id}/` | Manage puja checklist items | `IsAdminUser` | `400` blank `quantity`; `401`/`403` non-admin |
 
-### Planned Endpoints / On `full-system` (Sprints 3–4)
+### Currently Implemented Marketplace Endpoints (Sprint 3)
 
-- **Marketplace (`/api/marketplace/`):** Category listing, shop discovery (filtered by city/verified status) and seller shop management, product browsing/search, and seller product CRUD (`IsSeller`).
+- **Marketplace (`/api/marketplace/`):** Public category listing (`AllowAny`, admin CUD), verified active shop listing (`?city=`, `?search=`) and shop detail, seller shop creation (`is_verified=False`), `GET /api/marketplace/shops/my-shop/` (`my-shops/`), admin verification (`PATCH /api/marketplace/shops/{id}/verify/`), public product listing/detail (`?city=`, `?category=`, `?shop=`, `?in_stock=`, `?search=`, `?ordering=`), verified-seller product CRUD (`IsVerifiedShopSeller` + `IsShopOwner`), and `GET /api/marketplace/products/my-products/`.
+
+### Planned Endpoints / On `full-system` (Sprint 4)
+
 - **Cart & Orders (`/api/orders/`):** Cart CRUD (`/api/orders/cart/`), atomic checkout (`POST /api/orders/cart/checkout/`) using `select_for_update()` row locking to validate stock and split items into per-shop COD orders, customer order history/cancellation, and seller order state-machine transitions (`placed` → `confirmed` → `packed` → `out_for_delivery` → `delivered`, or `cancelled` with stock restoration).
 
 ---
@@ -372,11 +375,23 @@ flowchart LR
         subgraph MainTabs["Bottom Tab Navigator"]
             Home["HomeTab\n(HomeScreen)"]
             Cal["CalendarTab\n(CalendarScreen)"]
+            MktTab["MarketplaceTab\n(MarketplaceScreen)"]
             Prof["ProfileTab\n(ProfileScreen)"]
         end
         Detail["FestivalDetailScreen\n(Stack Push: { slug })"]
+        ShopD["ShopDetailScreen\n(Stack Push: { shopId })"]
+        ProdD["ProductDetailScreen\n(Stack Push: { productId })"]
+        MyShopS["MyShopScreen\n(Seller Only)"]
+        MyProdS["MyProductsScreen\n(Seller Only)"]
         Home --> Detail
         Cal --> Detail
+        Detail --> ProdD
+        MktTab --> ProdD
+        MktTab --> ShopD
+        ShopD --> ProdD
+        ProdD --> ShopD
+        Prof --> MyShopS
+        Prof --> MyProdS
     end
 ```
 

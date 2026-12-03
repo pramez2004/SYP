@@ -1,6 +1,6 @@
-# Sprint 3 Review — Marketplace Backend (Sellers, Shops, Categories & Products)
+# Sprint 3 Review — Marketplace (Backend & Mobile)
 
-## Deliverables Implemented (Phase A & Phase B)
+## Deliverables Implemented (Phases A, B & C)
 
 - **Categories (`CategoryViewSet`, `/api/marketplace/categories/`)**:
   - Public read (`list`, `retrieve` by `slug`) with annotated `product_count` counting only public products (`is_available=True`, `shop__is_active=True`, `shop__is_verified=True`).
@@ -29,8 +29,14 @@
   - Separate idempotent management command `python manage.py seed_marketplace` (`backend/apps/marketplace/management/commands/seed_marketplace.py`) leaving `seed_data.py` untouched.
   - Seeds 6 categories, 3 demo seller accounts (`seller_damak`, `seller_birtamod`, `seller_itahari`, password `SellerPass123!`), 3 verified active shops in Damak, Birtamod, and Itahari, 10 sample puja products, and links matching `PujaItem` entries when `seed_data` festivals exist.
 
-- **Feature Testing**:
-  - Expanded DRF `APITestCase` suites in `backend/apps/marketplace/tests.py` and `backend/apps/festivals/tests.py`.
+- **Feature Testing & Mobile QA**:
+  - Backend: Expanded DRF `APITestCase` suites in `backend/apps/marketplace/tests.py` and `backend/apps/festivals/tests.py` (`38` total tests passing).
+  - Mobile (Phase C):
+    - API layer & types (`mobile/src/constants/config.ts`, `mobile/src/types/api.ts`, `mobile/src/services/marketplaceService.ts`, `mobile/src/utils/marketplaceUtils.ts`).
+    - Customer screens: `MarketplaceScreen.tsx` (Products/Shops instant toggle, search, City & Category chips, skeletons/pull-to-refresh/retry/empty states), `ShopDetailScreen.tsx`, `ProductDetailScreen.tsx`, and `FestivalDetailScreen.tsx` checklist product chip navigation to `ProductDetail`.
+    - Seller screens (`role === 'seller'` only): Seller Portal card in `ProfileScreen.tsx`, `MyShopScreen.tsx` (create/edit shop + verification banner), and `MyProductsScreen.tsx` (verification gate + list/add/edit/delete products).
+    - Bilingual EN/NE dictionaries (`mobile/src/i18n/en.ts`, `mobile/src/i18n/ne.ts`) with synchronized key sets and manual mobile test checklist in `docs/sprint-3-mobile-test.md`.
+    - Mobile checks: `npx tsc --noEmit` (0 errors) and `npx expo export --platform android` clean bundle.
 
 ---
 
@@ -162,6 +168,6 @@ curl -i -H "Authorization: Bearer $SELLER_TOKEN" "$BASE_URL/api/marketplace/prod
 ---
 
 ## Known Limitations
-1. **Mobile marketplace & seller screens pending (Phase C):** Mobile screens for browsing categories/shops/products, seller shop/product management, and tapping linked `PujaItem` entries in Festival Detail will be added in Sprint 3 Phase C.
-2. **Cart and Orders deferred to Sprint 4:** Shopping cart, checkout, order lifecycle, and payment integrations remain on `full-system` until Sprint 4.
-3. **Seeded products have no uploaded image files (`image: null`):** `seed_marketplace` creates text/price metadata only; media file uploads are tested separately or added through Admin/Seller flows.
+1. **Cart and Orders deferred to Sprint 4:** Shopping cart, *Add to Cart* actions, checkout, order lifecycle, and payment integrations remain on `full-system` until Sprint 4.
+2. **Seeded products have no uploaded image files (`image: null`):** `seed_marketplace` creates text/price metadata only; media file uploads are handled separately in Admin/future media support.
+3. **Physical-device mobile test checklist pending sign-off:** Automated TypeScript compilation and Expo Android bundle export passed; the manual Expo Go phone walkthrough is recorded with open `Result` cells in `docs/sprint-3-mobile-test.md`.
