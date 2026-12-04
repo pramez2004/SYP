@@ -1,3 +1,5 @@
+import logging
+
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -21,6 +23,7 @@ from .serializers import (
 from .permissions import IsAdminUser, IsCustomer, IsSeller, ROLE_PERMISSIONS
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 
 
 class LoginView(TokenObtainPairView):
@@ -147,21 +150,27 @@ class PasswordResetRequestView(APIView):
             uid = urlsafe_base64_encode(force_bytes(user.pk))
             token = default_token_generator.make_token(user)
             subject = 'Chaad Baad - Password Reset'
+            greeting_name = user.get_full_name() or user.username
             message = (
-                f"Namaste {user.get_full_name() or user.username},\n\n"
-                f"A request has been made to reset the password for your Chaad Baad account.\n\n"
+                f"Namaste {greeting_name},\n\n"
+                f"We received a request to reset the password for your Chaad Baad account.\n\n"
+                f"Username: {user.username}\n"
                 f"Reset UID: {uid}\n"
                 f"Reset Token: {token}\n\n"
-                f"Use this UID and Token in the app to set your new password.\n"
-                f"If you did not request this, you can safely ignore this email.\n"
+                f"Copy the Reset UID and Reset Token into the Chaad Baad app to set a new password.\n"
+                f"This reset token expires in 3 days (or immediately after your password is changed).\n\n"
+                f"If you did not request this reset, you can safely ignore this email.\n"
             )
-            send_mail(
-                subject=subject,
-                message=message,
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[user.email],
-                fail_silently=False,
-            )
+            try:
+                send_mail(
+                    subject=subject,
+                    message=message,
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[user.email],
+                    fail_silently=False,
+                )
+            except Exception:
+                logger.exception('Failed to send password reset email for user_id=%s', user.pk)
 
         return Response(
             {'message': 'If an account with that email exists, a password reset link has been sent.'},

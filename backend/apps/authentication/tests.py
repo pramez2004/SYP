@@ -237,6 +237,49 @@ class AuthenticationTests(APITestCase):
         })
         self.assertEqual(old_login.status_code, status.HTTP_401_UNAUTHORIZED)
 
+    def test_password_reset_email_content_and_smtp_failure_handling(self):
+        """
+        Verify reset email exposes Username, Reset UID, Reset Token, and 3-day expiry note,
+        SMTP failures log cleanly without crashing with 500, and SSLEmailBackend provides ssl_context.
+        """
+        import ssl
+        from unittest.mock import patch
+        from config.email_backend import SSLEmailBackend
+
+        user = User.objects.create_user(
+            username='sita_reset',
+            email='sita.reset@test.com',
+            password='OldPassword123!',
+            first_name='Sita',
+            last_name='Thapa',
+        )
+        expected_uid = urlsafe_base64_encode(force_bytes(user.pk))
+
+        res = self.client.post(self.password_reset_url, {'email': 'sita.reset@test.com'})
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 1)
+
+        body = mail.outbox[0].body
+        self.assertIn(f'Username: {user.username}', body)
+        self.assertIn(f'Reset UID: {expected_uid}', body)
+        self.assertIn('Reset Token: ', body)
+        self.assertIn('3 days', body)
+
+        token_line = next(line for line in body.splitlines() if line.startswith('Reset Token: '))
+        extracted_token = token_line.split('Reset Token: ', 1)[1].strip()
+        self.assertTrue(default_token_generator.check_token(user, extracted_token))
+
+        # SMTP outage should log an error and still return 200 OK cleanly
+        with patch('apps.authentication.views.send_mail', side_effect=OSError('SMTP connection timed out')):
+            with self.assertLogs('apps.authentication.views', level='ERROR') as cm:
+                err_res = self.client.post(self.password_reset_url, {'email': 'sita.reset@test.com'})
+        self.assertEqual(err_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(any('Failed to send password reset email' in entry for entry in cm.output))
+
+        # Custom SSL backend returns an SSLContext cleanly
+        backend = SSLEmailBackend(fail_silently=True)
+        self.assertIsInstance(backend.ssl_context, ssl.SSLContext)
+
     def test_tokens_blacklisted_on_change_password_and_reset_confirm(self):
         """
         Verify that all outstanding refresh tokens for a user are blacklisted

@@ -126,14 +126,24 @@ AUTH_PASSWORD_VALIDATORS = [
 # EMAIL SETTINGS
 # =============================================================================
 
-EMAIL_BACKEND = config(
-    'EMAIL_BACKEND',
-    default='django.core.mail.backends.console.EmailBackend',
+EMAIL_HOST = config('EMAIL_HOST', default='smtp.gmail.com').strip() or 'smtp.gmail.com'
+EMAIL_PORT = config('EMAIL_PORT', default=587, cast=int)
+EMAIL_USE_TLS = config('EMAIL_USE_TLS', default=True, cast=bool)
+EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='').strip()
+EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='').strip()
+DEFAULT_FROM_EMAIL = (
+    config('DEFAULT_FROM_EMAIL', default='').strip()
+    or EMAIL_HOST_USER
+    or 'noreply@chaadbaad.com.np'
 )
-DEFAULT_FROM_EMAIL = config(
-    'DEFAULT_FROM_EMAIL',
-    default='Chaad Baad <noreply@chaadbaad.com>',
+EMAIL_TIMEOUT = 15
+
+_DEFAULT_EMAIL_BACKEND = (
+    'config.email_backend.SSLEmailBackend'
+    if EMAIL_HOST_USER and EMAIL_HOST_PASSWORD
+    else 'django.core.mail.backends.console.EmailBackend'
 )
+EMAIL_BACKEND = config('EMAIL_BACKEND', default='').strip() or _DEFAULT_EMAIL_BACKEND
 
 
 # =============================================================================
