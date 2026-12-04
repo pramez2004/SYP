@@ -99,12 +99,18 @@ class PasswordResetRequestSerializer(serializers.Serializer):
 
 
 class PasswordResetConfirmSerializer(serializers.Serializer):
-    """Serializer for confirming a password reset using uid and token."""
+    """Serializer for confirming a password reset using email and 6-digit OTP."""
 
-    uid = serializers.CharField()
-    token = serializers.CharField()
+    email = serializers.EmailField()
+    otp = serializers.RegexField(
+        regex=r'^\d{6}$',
+        error_messages={'invalid': 'Enter a valid 6-digit verification code.'},
+    )
     new_password = serializers.CharField(write_only=True, validators=[validate_password])
     new_password2 = serializers.CharField(write_only=True, label='Confirm New Password')
+
+    def validate_email(self, value):
+        return value.strip().lower()
 
     def validate(self, attrs):
         if attrs['new_password'] != attrs['new_password2']:

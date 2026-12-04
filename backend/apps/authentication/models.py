@@ -48,3 +48,27 @@ class User(AbstractUser):
     @property
     def is_customer(self):
         return self.role == self.Role.CUSTOMER
+
+
+class PasswordResetOTP(models.Model):
+    """Stores hashed 6-digit email OTPs with 10-minute expiry and attempt tracking."""
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name='reset_otps',
+    )
+    code_hash = models.CharField(max_length=128)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    is_used = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['user', 'is_used', '-created_at']),
+        ]
+
+    def __str__(self):
+        return f"PasswordResetOTP(user_id={self.user_id}, is_used={self.is_used})"

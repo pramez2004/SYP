@@ -123,8 +123,8 @@ python manage.py test --settings=config.settings_test
 | POST | `/api/auth/logout/` | Blacklist refresh token | Logged in |
 | GET/PATCH | `/api/auth/profile/` | View / update own profile | Logged in |
 | POST | `/api/auth/change-password/` | Change own password | Logged in |
-| POST | `/api/auth/password-reset/` | Request reset email (always returns 200) | Public |
-| POST | `/api/auth/password-reset/confirm/` | Set new password with uid + token | Public |
+| POST | `/api/auth/password-reset/` | Request 6-digit reset OTP email (always returns 200) | Public |
+| POST | `/api/auth/password-reset/confirm/` | Set new password with email + 6-digit OTP | Public |
 | GET | `/api/auth/permissions/` | My role and permissions | Logged in |
 | GET | `/api/auth/users/` | List users | Admin |
 | GET/PATCH | `/api/auth/users/{id}/` | View user; change role or activate/deactivate | Admin |

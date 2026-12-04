@@ -17,7 +17,6 @@ import {
   PasswordToggle,
 } from '../components/auth/AuthChrome';
 import { AppIcon, Button, Card, TextInput } from '../components/ui';
-import { API_ENDPOINTS } from '../constants/config';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
@@ -31,7 +30,11 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
-import apiClient from '../services/apiClient';
+import {
+  confirmPasswordReset,
+  requestPasswordReset,
+} from '../services/authService';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 
 export default function ForgotPasswordScreen({ navigation }: any) {
@@ -40,18 +43,19 @@ export default function ForgotPasswordScreen({ navigation }: any) {
 
   const [step, setStep] = useState<'request' | 'confirm'>('request');
   const [email, setEmail] = useState('');
-  const [uid, setUid] = useState('');
-  const [token, setToken] = useState('');
+  const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newPassword2, setNewPassword2] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showNewPassword2, setShowNewPassword2] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
-  const handleRequestReset = async () => {
-    if (!email.trim()) {
+  const handleRequestOtp = async () => {
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
       setErrorMessage(t.common.required);
       return;
     }
@@ -60,10 +64,10 @@ export default function ForgotPasswordScreen({ navigation }: any) {
     setErrorMessage('');
     setMessage('');
     try {
-      await apiClient.post(API_ENDPOINTS.PASSWORD_RESET, {
-        email: email.trim(),
-      });
-      setMessage(t.auth.resetLinkSent);
+      await requestPasswordReset(trimmedEmail);
+      setEmail(trimmedEmail);
+      setOtp('');
+      setMessage(t.auth.verificationCodeSentTo.replace('{email}', trimmedEmail));
       setStep('confirm');
     } catch (error) {
       setErrorMessage(
@@ -74,9 +78,40 @@ export default function ForgotPasswordScreen({ navigation }: any) {
     }
   };
 
-  const handleConfirmReset = async () => {
-    if (!uid.trim() || !token.trim() || !newPassword.trim() || !newPassword2.trim()) {
+  const handleResendOtp = async () => {
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setStep('request');
       setErrorMessage(t.common.required);
+      return;
+    }
+
+    setResending(true);
+    setErrorMessage('');
+    setMessage('');
+    try {
+      await requestPasswordReset(trimmedEmail);
+      setMessage(t.auth.verificationCodeSentTo.replace('{email}', trimmedEmail));
+    } catch (error) {
+      setErrorMessage(
+        extractReadableError(error, t.common.error, t.common.networkError),
+      );
+    } finally {
+      setResending(false);
+    }
+  };
+
+  const handleConfirmReset = async () => {
+    const trimmedEmail = email.trim();
+    const cleanedOtp = otp.replace(/[^0-9]/g, '').slice(0, 6);
+
+    if (!trimmedEmail || !cleanedOtp || !newPassword.trim() || !newPassword2.trim()) {
+      setErrorMessage(t.common.required);
+      return;
+    }
+
+    if (!/^\d{6}$/.test(cleanedOtp)) {
+      setErrorMessage(t.auth.invalidOtpFormat);
       return;
     }
 
@@ -89,9 +124,9 @@ export default function ForgotPasswordScreen({ navigation }: any) {
     setErrorMessage('');
     setMessage('');
     try {
-      await apiClient.post(API_ENDPOINTS.PASSWORD_RESET_CONFIRM, {
-        uid: uid.trim(),
-        token: token.trim(),
+      await confirmPasswordReset({
+        email: trimmedEmail,
+        otp: cleanedOtp,
         new_password: newPassword,
         new_password2: newPassword2,
       });
@@ -116,10 +151,13 @@ export default function ForgotPasswordScreen({ navigation }: any) {
     setErrorMessage('');
   };
 
+  const busy = loading || resending;
   const isConfirmStep = step === 'confirm';
+  const stepCurrent = isConfirmStep ? '2' : '1';
+  const stepTotal = '2';
   const stepCounterText = t.auth.stepOf
-    .replace('{current}', isConfirmStep ? '2' : '1')
-    .replace('{total}', '2');
+    .replace('{current}', language === 'ne' ? toNepaliDigits(stepCurrent) : stepCurrent)
+    .replace('{total}', language === 'ne' ? toNepaliDigits(stepTotal) : stepTotal);
 
   const containerPaddingStyle = {
     paddingTop: getAuthTopPadding(insets.top),
@@ -169,7 +207,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                 accessibilityRole="button"
                 accessibilityLabel={t.auth.stepRequestLabel}
                 accessibilityState={{ selected: !isConfirmStep }}
-                disabled={loading}
+                disabled={busy}
                 style={({ pressed }) => [
                   styles.stepNode,
                   pressed && styles.nodePressed,
@@ -194,7 +232,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                       maxFontSizeMultiplier={1.3}
                       style={styles.stepNumberActive}
                     >
-                      1
+                      {language === 'ne' ? toNepaliDigits('1') : '1'}
                     </Text>
                   )}
                 </View>
@@ -220,7 +258,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                 accessibilityRole="button"
                 accessibilityLabel={t.auth.stepConfirmLabel}
                 accessibilityState={{ selected: isConfirmStep }}
-                disabled={loading}
+                disabled={busy}
                 style={({ pressed }) => [
                   styles.stepNode,
                   pressed && styles.nodePressed,
@@ -242,7 +280,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                         : styles.stepNumberIdle
                     }
                   >
-                    2
+                    {language === 'ne' ? toNepaliDigits('2') : '2'}
                   </Text>
                 </View>
                 <Text
@@ -279,17 +317,17 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                   autoComplete="email"
                   textContentType="emailAddress"
                   returnKeyType="done"
-                  onSubmitEditing={handleRequestReset}
-                  editable={!loading}
+                  onSubmitEditing={handleRequestOtp}
+                  editable={!busy}
                 />
 
                 <Button
-                  title={t.auth.sendResetLink}
-                  onPress={handleRequestReset}
+                  title={t.auth.sendVerificationCode}
+                  onPress={handleRequestOtp}
                   variant="primary"
                   fullWidth
                   loading={loading}
-                  disabled={loading}
+                  disabled={busy}
                 />
 
                 <View style={styles.stepToggleWrap}>
@@ -297,7 +335,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                     title={t.auth.haveResetToken}
                     onPress={() => switchStep('confirm')}
                     variant="ghost"
-                    disabled={loading}
+                    disabled={busy}
                   />
                 </View>
               </View>
@@ -307,26 +345,36 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                   {t.auth.enterResetDetails}
                 </Text>
 
-                <TextInput
-                  label={t.auth.resetUid}
-                  required
-                  placeholder={t.auth.resetUid}
-                  value={uid}
-                  onChangeText={setUid}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  editable={!loading}
-                />
+                {!email.trim() ? (
+                  <TextInput
+                    label={t.auth.email}
+                    required
+                    placeholder={t.auth.emailPlaceholder}
+                    value={email}
+                    onChangeText={setEmail}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    keyboardType="email-address"
+                    autoComplete="email"
+                    textContentType="emailAddress"
+                    editable={!busy}
+                  />
+                ) : null}
 
                 <TextInput
-                  label={t.auth.resetToken}
+                  label={t.auth.verificationCode}
                   required
-                  placeholder={t.auth.resetToken}
-                  value={token}
-                  onChangeText={setToken}
-                  autoCapitalize="none"
+                  placeholder={t.auth.verificationCodePlaceholder}
+                  value={otp}
+                  onChangeText={(value) => setOtp(value.replace(/[^0-9]/g, '').slice(0, 6))}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  textContentType="oneTimeCode"
                   autoCorrect={false}
-                  editable={!loading}
+                  autoCapitalize="none"
+                  editable={!busy}
+                  inputStyle={styles.otpInput}
                 />
 
                 <TextInput
@@ -338,7 +386,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                   secureTextEntry={!showNewPassword}
                   autoComplete="new-password"
                   textContentType="newPassword"
-                  editable={!loading}
+                  editable={!busy}
                   rightAccessory={
                     <PasswordToggle
                       visible={showNewPassword}
@@ -360,7 +408,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                   textContentType="newPassword"
                   returnKeyType="done"
                   onSubmitEditing={handleConfirmReset}
-                  editable={!loading}
+                  editable={!busy}
                   rightAccessory={
                     <PasswordToggle
                       visible={showNewPassword2}
@@ -377,15 +425,23 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                   variant="primary"
                   fullWidth
                   loading={loading}
-                  disabled={loading}
+                  disabled={busy}
                 />
 
-                <View style={styles.stepToggleWrap}>
+                <View style={styles.secondaryActions}>
+                  <Button
+                    title={t.auth.resendCode}
+                    onPress={handleResendOtp}
+                    variant="secondary"
+                    fullWidth
+                    loading={resending}
+                    disabled={busy}
+                  />
                   <Button
                     title={t.auth.requestNewToken}
                     onPress={() => switchStep('request')}
                     variant="ghost"
-                    disabled={loading}
+                    disabled={busy}
                   />
                 </View>
               </View>
@@ -397,7 +453,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
               title={t.auth.backToLogin}
               onPress={() => navigation.navigate('Login')}
               variant="ghost"
-              disabled={loading}
+              disabled={busy}
               icon={
                 <AppIcon
                   name="arrow-left"
@@ -537,8 +593,18 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     marginBottom: SPACING.md,
   },
+  otpInput: {
+    ...TYPOGRAPHY.title,
+    fontWeight: FONT_WEIGHTS.bold,
+    letterSpacing: SPACING.xs,
+  },
   stepToggleWrap: {
     marginTop: SPACING.sm,
+    alignItems: 'center',
+  },
+  secondaryActions: {
+    marginTop: SPACING.sm,
+    gap: SPACING.xs,
     alignItems: 'center',
   },
   footerAction: {
