@@ -21,6 +21,7 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  ProfileAvatarButton,
   ScreenHeader,
   SectionHeader,
 } from '../components/ui';
@@ -595,6 +596,7 @@ export default function CalendarScreen({ navigation }: any) {
                 />
                 <Text style={styles.todayBtnText}>{t.festivals.jumpToday}</Text>
               </Pressable>
+              <ProfileAvatarButton />
             </View>
           }
         />

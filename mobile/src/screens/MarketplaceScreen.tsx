@@ -18,6 +18,7 @@ import {
   AppIcon,
   EmptyState,
   ErrorState,
+  ProfileAvatarButton,
   ScreenHeader,
   SkeletonCard,
 } from '../components/ui';
@@ -201,6 +202,8 @@ export default function MarketplaceScreen({ navigation }: any) {
           </View>
         ) : null}
       </Pressable>
+
+      <ProfileAvatarButton />
     </View>
   );
 

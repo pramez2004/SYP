@@ -169,6 +169,7 @@ export const en = {
     nepali: 'नेपाली',
     editProfile: 'Edit Profile',
     updateSuccess: 'Profile updated successfully',
+    openProfileMenu: 'Open profile menu',
     manageAccount: 'Manage Account',
     manageAccountSubtitle: 'Review your account details and password security',
     usernameLabel: 'Username',

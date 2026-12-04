@@ -169,6 +169,7 @@ export const ne = {
     nepali: 'नेपाली',
     editProfile: 'प्रोफाइल सम्पादन',
     updateSuccess: 'प्रोफाइल सफलतापूर्वक अपडेट भयो',
+    openProfileMenu: 'प्रोफाइल मेनु खोल्नुहोस्',
     manageAccount: 'खाता व्यवस्थापन',
     manageAccountSubtitle: 'आफ्नो खाता विवरण र पासवर्ड सुरक्षा व्यवस्थापन गर्नुहोस्',
     usernameLabel: 'प्रयोगकर्ता नाम',

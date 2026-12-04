@@ -18,6 +18,7 @@ import {
   AppIcon,
   EmptyState,
   ErrorState,
+  ProfileAvatarButton,
   ScreenHeader,
   SectionHeader,
 } from '../components/ui';
@@ -283,19 +284,22 @@ export default function HomeScreen({ navigation }: any) {
         titleStyle={styles.homeTitle}
         subtitle={t.app.tagline}
         rightAccessory={
-          <Pressable
-            onPress={toggleLanguage}
-            accessibilityRole="button"
-            accessibilityLabel={t.profile.switchLanguage}
-            style={({ pressed }) => [
-              styles.langMedallion,
-              pressed && styles.langMedallionPressed,
-            ]}
-          >
-            <Text maxFontSizeMultiplier={1.25} style={styles.langMedallionText}>
-              {t.profile.switchShort}
-            </Text>
-          </Pressable>
+          <View style={styles.headerActions}>
+            <Pressable
+              onPress={toggleLanguage}
+              accessibilityRole="button"
+              accessibilityLabel={t.profile.switchLanguage}
+              style={({ pressed }) => [
+                styles.langMedallion,
+                pressed && styles.langMedallionPressed,
+              ]}
+            >
+              <Text maxFontSizeMultiplier={1.25} style={styles.langMedallionText}>
+                {t.profile.switchShort}
+              </Text>
+            </Pressable>
+            <ProfileAvatarButton />
+          </View>
         }
       />
 
@@ -471,6 +475,11 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       ...TYPOGRAPHY.hero,
       fontWeight: FONT_WEIGHTS.bold,
       color: colors.primary,
+    },
+    headerActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
     },
     langMedallion: {
       width: TOUCH_TARGET.min,

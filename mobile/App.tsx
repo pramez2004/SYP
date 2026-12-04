@@ -5,7 +5,7 @@ import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/
 import { LanguageProvider } from './src/context/LanguageContext';
 import { AuthProvider } from './src/context/AuthContext';
 import { ThemeProvider, useTheme } from './src/context/ThemeContext';
-import AppNavigator from './src/navigation/AppNavigator';
+import AppNavigator, { navigationRef } from './src/navigation/AppNavigator';
 
 function AppContent() {
   const { colors, isDark } = useTheme();
@@ -28,7 +28,7 @@ function AppContent() {
   }, [colors, isDark]);
 
   return (
-    <NavigationContainer theme={navTheme}>
+    <NavigationContainer ref={navigationRef} theme={navTheme}>
       <AppNavigator />
       <StatusBar style={isDark ? 'light' : 'dark'} />
     </NavigationContainer>

@@ -24,6 +24,7 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  ProfileAvatarButton,
   ScreenHeader,
   SkeletonCard,
 } from '../components/ui';
@@ -216,7 +217,10 @@ export default function OrdersScreen({ navigation, route }: any) {
   if (loading) {
     return (
       <View style={styles.container}>
-        <ScreenHeader title={t.orders.title} />
+        <ScreenHeader
+          title={t.orders.title}
+          rightAccessory={<ProfileAvatarButton />}
+        />
         <View style={styles.skeletonWrap}>
           <SkeletonCard />
           <SkeletonCard />
@@ -227,7 +231,10 @@ export default function OrdersScreen({ navigation, route }: any) {
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title={t.orders.title} />
+      <ScreenHeader
+        title={t.orders.title}
+        rightAccessory={<ProfileAvatarButton />}
+      />
 
       <FlatList
         data={errorMessage ? [] : orders}

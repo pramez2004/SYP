@@ -1,8 +1,14 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { ActivityIndicator, PixelRatio, StyleSheet, Text, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import {
+  NavigatorScreenParams,
+  createNavigationContainerRef,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ProfileNavigationTarget } from '../components/profile/ProfileContent';
+import { ProfileDrawer } from '../components/profile/ProfileDrawer';
 import { AppIcon } from '../components/ui';
 import {
   BORDER_RADIUS,
@@ -16,6 +22,7 @@ import {
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { ProfileDrawerProvider } from '../context/ProfileDrawerContext';
 import { useTheme } from '../context/ThemeContext';
 
 // Screens (Sprints 1–5)
@@ -34,7 +41,6 @@ import MyProductsScreen from '../screens/MyProductsScreen';
 import MyShopScreen from '../screens/MyShopScreen';
 import OrdersScreen from '../screens/OrdersScreen';
 import ProductDetailScreen from '../screens/ProductDetailScreen';
-import ProfileScreen from '../screens/ProfileScreen';
 import RegisterScreen from '../screens/RegisterScreen';
 import RitualDetailScreen from '../screens/RitualDetailScreen';
 import RitualsScreen from '../screens/RitualsScreen';
@@ -52,11 +58,10 @@ export type MainTabParamList = {
   CalendarTab: undefined;
   MarketplaceTab: undefined;
   OrdersTab: { justPlacedCount?: number } | undefined;
-  ProfileTab: undefined;
 };
 
 export type AppStackParamList = {
-  MainTabs: undefined;
+  MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
   FestivalDetail: { slug: string };
   Rituals: undefined;
   RitualDetail: { slug: string };
@@ -81,6 +86,8 @@ export type AppStackParamList = {
 const AuthStack = createNativeStackNavigator<AuthStackParamList>();
 const AppStack = createNativeStackNavigator<AppStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
+
+export const navigationRef = createNavigationContainerRef<AppStackParamList>();
 
 const TAB_LABEL_MAX_SCALE = 1.35;
 
@@ -207,23 +214,6 @@ function MainTabNavigator() {
           ),
         }}
       />
-      <Tab.Screen
-        name="ProfileTab"
-        component={ProfileScreen}
-        options={{
-          tabBarAccessibilityLabel: t.tabs.profile,
-          tabBarLabel: ({ color }) => (
-            <TabBarLabel label={t.tabs.profile} color={color} style={styles.tabLabel} />
-          ),
-          tabBarIcon: ({ focused, color }) => (
-            <AppIcon
-              name={focused ? 'user-filled' : 'user'}
-              size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
-              color={color}
-            />
-          ),
-        }}
-      />
     </Tab.Navigator>
   );
 }
@@ -233,6 +223,17 @@ export default function AppNavigator() {
   const { t } = useLanguage();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const handleDrawerNavigate = useCallback((target: ProfileNavigationTarget) => {
+    if (!navigationRef.isReady()) {
+      return;
+    }
+    if (target === 'OrdersTab') {
+      navigationRef.navigate('MainTabs', { screen: 'OrdersTab' });
+      return;
+    }
+    navigationRef.navigate(target);
+  }, []);
 
   if (isLoading) {
     return (
@@ -266,92 +267,96 @@ export default function AppNavigator() {
   }
 
   return (
-    <AppStack.Navigator
-      screenOptions={{
-        headerStyle: {
-          backgroundColor: colors.surface,
-        },
-        headerTintColor: colors.primary,
-        headerTitleStyle: {
-          ...TYPOGRAPHY.subtitle,
-          fontWeight: FONT_WEIGHTS.bold,
-          color: colors.textPrimary,
-        },
-        headerShadowVisible: false,
-        headerBackTitle: t.common.back,
-      }}
-    >
-      <AppStack.Screen
-        name="MainTabs"
-        component={MainTabNavigator}
-        options={{ headerShown: false }}
-      />
-      <AppStack.Screen
-        name="FestivalDetail"
-        component={FestivalDetailScreen}
-        options={{ title: t.festivals.title }}
-      />
-      <AppStack.Screen
-        name="Rituals"
-        component={RitualsScreen}
-        options={{ title: t.rituals.screenTitle }}
-      />
-      <AppStack.Screen
-        name="RitualDetail"
-        component={RitualDetailScreen}
-        options={{ title: t.rituals.detailTitle }}
-      />
-      <AppStack.Screen
-        name="ShopDetail"
-        component={ShopDetailScreen}
-        options={{ title: t.marketplace.shopDetailTitle }}
-      />
-      <AppStack.Screen
-        name="ProductDetail"
-        component={ProductDetailScreen}
-        options={{ title: t.marketplace.productDetailTitle }}
-      />
-      <AppStack.Screen
-        name="Cart"
-        component={CartScreen}
-        options={{ title: t.cart.title }}
-      />
-      <AppStack.Screen
-        name="AiAssistant"
-        component={AiAssistantScreen}
-        options={{ title: t.ai.screenTitle }}
-      />
-      <AppStack.Screen
-        name="SellerOrders"
-        component={SellerOrdersScreen}
-        options={{ title: t.orders.incomingOrders }}
-      />
-      <AppStack.Screen
-        name="MyShop"
-        component={MyShopScreen}
-        options={{ title: t.seller.myShop }}
-      />
-      <AppStack.Screen
-        name="MyProducts"
-        component={MyProductsScreen}
-        options={{ title: t.seller.myProducts }}
-      />
-      <AppStack.Screen
-        name="AdminDashboard"
-        component={AdminDashboardScreen}
-        options={{ title: t.admin.platformOverview }}
-      />
-      <AppStack.Screen
-        name="AdminShops"
-        component={AdminShopsScreen}
-        options={{ title: t.admin.shopApprovals }}
-      />
-      <AppStack.Screen
-        name="AdminUsers"
-        component={AdminUsersScreen}
-        options={{ title: t.admin.manageUsers }}
-      />
-    </AppStack.Navigator>
+    <ProfileDrawerProvider>
+      <AppStack.Navigator
+        screenOptions={{
+          headerStyle: {
+            backgroundColor: colors.surface,
+          },
+          headerTintColor: colors.primary,
+          headerTitleStyle: {
+            ...TYPOGRAPHY.subtitle,
+            fontWeight: FONT_WEIGHTS.bold,
+            color: colors.textPrimary,
+          },
+          headerShadowVisible: false,
+          headerBackTitle: t.common.back,
+        }}
+      >
+        <AppStack.Screen
+          name="MainTabs"
+          component={MainTabNavigator}
+          options={{ headerShown: false }}
+        />
+        <AppStack.Screen
+          name="FestivalDetail"
+          component={FestivalDetailScreen}
+          options={{ title: t.festivals.title }}
+        />
+        <AppStack.Screen
+          name="Rituals"
+          component={RitualsScreen}
+          options={{ title: t.rituals.screenTitle }}
+        />
+        <AppStack.Screen
+          name="RitualDetail"
+          component={RitualDetailScreen}
+          options={{ title: t.rituals.detailTitle }}
+        />
+        <AppStack.Screen
+          name="ShopDetail"
+          component={ShopDetailScreen}
+          options={{ title: t.marketplace.shopDetailTitle }}
+        />
+        <AppStack.Screen
+          name="ProductDetail"
+          component={ProductDetailScreen}
+          options={{ title: t.marketplace.productDetailTitle }}
+        />
+        <AppStack.Screen
+          name="Cart"
+          component={CartScreen}
+          options={{ title: t.cart.title }}
+        />
+        <AppStack.Screen
+          name="AiAssistant"
+          component={AiAssistantScreen}
+          options={{ title: t.ai.screenTitle }}
+        />
+        <AppStack.Screen
+          name="SellerOrders"
+          component={SellerOrdersScreen}
+          options={{ title: t.orders.incomingOrders }}
+        />
+        <AppStack.Screen
+          name="MyShop"
+          component={MyShopScreen}
+          options={{ title: t.seller.myShop }}
+        />
+        <AppStack.Screen
+          name="MyProducts"
+          component={MyProductsScreen}
+          options={{ title: t.seller.myProducts }}
+        />
+        <AppStack.Screen
+          name="AdminDashboard"
+          component={AdminDashboardScreen}
+          options={{ title: t.admin.platformOverview }}
+        />
+        <AppStack.Screen
+          name="AdminShops"
+          component={AdminShopsScreen}
+          options={{ title: t.admin.shopApprovals }}
+        />
+        <AppStack.Screen
+          name="AdminUsers"
+          component={AdminUsersScreen}
+          options={{ title: t.admin.manageUsers }}
+        />
+      </AppStack.Navigator>
+
+      <ProfileDrawer onNavigate={handleDrawerNavigate} />
+    </ProfileDrawerProvider>
   );
 }
 

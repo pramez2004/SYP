@@ -18,11 +18,11 @@ import {
   OrderStatusBadge,
 } from '../components/orders/OrderCards';
 import {
-  AppIcon,
   Button,
   Card,
   EmptyState,
   ErrorState,
+  ProfileAvatarButton,
   ScreenHeader,
   SkeletonCard,
 } from '../components/ui';
@@ -183,6 +183,7 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
           <ScreenHeader
             title={t.orders.sellerTitle}
             subtitle={t.orders.sellerSubtitle}
+            rightAccessory={<ProfileAvatarButton />}
           />
         ) : null}
         <View style={styles.skeletonWrap}>
@@ -199,6 +200,7 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
         <ScreenHeader
           title={t.orders.sellerTitle}
           subtitle={t.orders.sellerSubtitle}
+          rightAccessory={<ProfileAvatarButton />}
         />
       ) : null}
 
