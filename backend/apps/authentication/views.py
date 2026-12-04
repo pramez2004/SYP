@@ -20,6 +20,7 @@ from django.utils.html import escape
 from .models import PasswordResetOTP
 
 from .serializers import (
+    ChaadBaadTokenObtainPairSerializer,
     RegisterSerializer, UserProfileSerializer, ChangePasswordSerializer,
     PasswordResetRequestSerializer, PasswordResetConfirmSerializer,
     AdminUserSerializer,
@@ -33,11 +34,15 @@ logger = logging.getLogger(__name__)
 class LoginView(TokenObtainPairView):
     """
     POST /api/token/
-    Obtain JWT access and refresh token pair with rate limiting.
+    Obtain JWT access and refresh token pair via username or email with rate limiting.
     """
 
+    serializer_class = ChaadBaadTokenObtainPairSerializer
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'login'
+
+
+ThrottledTokenObtainPairView = LoginView
 
 
 class RegisterView(generics.CreateAPIView):

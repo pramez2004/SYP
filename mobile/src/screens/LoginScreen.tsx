@@ -30,7 +30,7 @@ import {
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
-import { extractReadableError } from '../utils/errorMessages';
+import { extractLoginError } from '../utils/errorMessages';
 
 export default function LoginScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -57,7 +57,7 @@ export default function LoginScreen({ navigation }: any) {
       await login(username.trim(), password);
     } catch (error) {
       setErrorMessage(
-        extractReadableError(error, t.auth.loginFailed, t.common.networkError),
+        extractLoginError(error, t.auth, t.common.networkError),
       );
     } finally {
       setLoading(false);
@@ -106,12 +106,13 @@ export default function LoginScreen({ navigation }: any) {
             <FeedbackBanner message={errorMessage} variant="error" />
 
             <TextInput
-              label={t.auth.username}
-              placeholder={t.auth.username}
+              label={t.auth.usernameOrEmail}
+              placeholder={t.auth.usernameOrEmailPlaceholder}
               value={username}
               onChangeText={setUsername}
               autoCapitalize="none"
               autoCorrect={false}
+              keyboardType="email-address"
               autoComplete="username"
               textContentType="username"
               returnKeyType="next"

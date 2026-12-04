@@ -175,6 +175,85 @@ class AuthenticationTests(APITestCase):
         blacklisted_refresh_res = self.client.post(self.refresh_url, {'refresh': active_refresh})
         self.assertIn(blacklisted_refresh_res.status_code, [status.HTTP_400_BAD_REQUEST, status.HTTP_401_UNAUTHORIZED])
 
+    def test_login_with_username_or_email_and_distinct_errors(self):
+        """
+        Login accepts case-insensitive username or email and returns distinct 401 messages
+        and error codes for unknown accounts, deactivated accounts, and wrong passwords.
+        """
+        User.objects.create_user(
+            username='RamShrestha',
+            email='Ram.Shrestha@Test.com',
+            password='StrongPassword123!',
+            role='customer',
+        )
+        User.objects.create_user(
+            username='disabled_user',
+            email='disabled@test.com',
+            password='StrongPassword123!',
+            role='customer',
+            is_active=False,
+        )
+
+        # 1. Case-insensitive username login succeeds
+        res_user = self.client.post(self.login_url, {
+            'username': 'ramshrestha',
+            'password': 'StrongPassword123!',
+        })
+        self.assertEqual(res_user.status_code, status.HTTP_200_OK)
+        self.assertIn('access', res_user.data)
+        self.assertIn('refresh', res_user.data)
+
+        # 2. Case-insensitive email login succeeds
+        res_email_lower = self.client.post(self.login_url, {
+            'username': 'ram.shrestha@test.com',
+            'password': 'StrongPassword123!',
+        })
+        self.assertEqual(res_email_lower.status_code, status.HTTP_200_OK)
+        self.assertIn('access', res_email_lower.data)
+
+        res_email_upper = self.client.post(self.login_url, {
+            'username': 'RAM.SHRESTHA@TEST.COM',
+            'password': 'StrongPassword123!',
+        })
+        self.assertEqual(res_email_upper.status_code, status.HTTP_200_OK)
+
+        # 3. Wrong password returns distinct 401 + code='incorrect_password'
+        res_bad_pw = self.client.post(self.login_url, {
+            'username': 'ram.shrestha@test.com',
+            'password': 'WrongPassword999!',
+        })
+        self.assertEqual(res_bad_pw.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(
+            str(res_bad_pw.data['detail']),
+            'The password you entered is incorrect. Please try again.',
+        )
+        self.assertEqual(str(res_bad_pw.data['code']), 'incorrect_password')
+
+        # 4. Unknown identifier returns distinct 401 + code='account_not_found'
+        res_unknown = self.client.post(self.login_url, {
+            'username': 'nonexistent@test.com',
+            'password': 'StrongPassword123!',
+        })
+        self.assertEqual(res_unknown.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(
+            str(res_unknown.data['detail']),
+            'No account found with that username or email.',
+        )
+        self.assertEqual(str(res_unknown.data['code']), 'account_not_found')
+
+        # 5. Deactivated account (by username or email) returns distinct 401 + code='account_inactive'
+        for ident in ('disabled_user', 'DISABLED@TEST.COM'):
+            res_inactive = self.client.post(self.login_url, {
+                'username': ident,
+                'password': 'StrongPassword123!',
+            })
+            self.assertEqual(res_inactive.status_code, status.HTTP_401_UNAUTHORIZED)
+            self.assertEqual(
+                str(res_inactive.data['detail']),
+                'This account has been deactivated. Please contact support.',
+            )
+            self.assertEqual(str(res_inactive.data['code']), 'account_inactive')
+
     def test_password_reset_request_and_confirm_flow(self):
         """
         Requesting reset sends 6-digit hashed OTP email (and HTML part).
