@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useRef } from 'react';
+import React, { memo, useEffect, useMemo, useRef } from 'react';
 import {
   Animated,
   Pressable,
@@ -11,7 +11,6 @@ import {
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
@@ -20,7 +19,9 @@ import {
   SPACING,
   TOUCH_TARGET,
   TYPOGRAPHY,
+  ThemeColors,
 } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { AppIcon } from './AppIcon';
 import { useReducedMotion } from './useReducedMotion';
 
@@ -51,6 +52,8 @@ export const ChecklistRow = memo(function ChecklistRow({
   style,
   testID,
 }: ChecklistRowProps) {
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const reduceMotion = useReducedMotion();
   const prevCheckedRef = useRef(checked);
   const boxScale = useRef(new Animated.Value(MOTION.scaleReset)).current;
@@ -140,7 +143,7 @@ export const ChecklistRow = memo(function ChecklistRow({
           <AppIcon
             name="check"
             size={ICON_SIZES.xs}
-            color={COLORS.textOnPrimary}
+            color={colors.textOnPrimary}
           />
         </Animated.View>
       </Animated.View>
@@ -179,89 +182,91 @@ export const ChecklistRow = memo(function ChecklistRow({
   );
 });
 
-const styles = StyleSheet.create({
-  row: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingVertical: SPACING.sm,
-    paddingHorizontal: SPACING.xs,
-    borderRadius: BORDER_RADIUS.sm,
-  },
-  divider: {
-    borderBottomWidth: BORDER_WIDTH.hairline,
-    borderBottomColor: COLORS.divider,
-  },
-  rowPressed: {
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  rowDisabled: {
-    opacity: OPACITY.disabled,
-  },
-  checkbox: {
-    width: COMPONENT_SIZES.checkboxSize,
-    height: COMPONENT_SIZES.checkboxSize,
-    borderRadius: BORDER_RADIUS.xs,
-    borderWidth: BORDER_WIDTH.focus,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: SPACING.md,
-    marginTop: SPACING.xxs,
-    flexShrink: 0,
-  },
-  checkboxUnchecked: {
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
-  },
-  checkboxChecked: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primary,
-  },
-  content: {
-    flex: 1,
-    minWidth: 0,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-  },
-  label: {
-    ...TYPOGRAPHY.bodyLarge,
-    fontWeight: FONT_WEIGHTS.medium,
-    color: COLORS.textPrimary,
-    flexShrink: 1,
-  },
-  labelChecked: {
-    textDecorationLine: 'line-through',
-    color: COLORS.textMuted,
-  },
-  chip: {
-    borderRadius: BORDER_RADIUS.sm,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-    flexShrink: 0,
-  },
-  essentialChip: {
-    backgroundColor: COLORS.primaryLight,
-  },
-  optionalChip: {
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  chipText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  essentialChipText: {
-    color: COLORS.primaryDark,
-  },
-  optionalChipText: {
-    color: COLORS.textSecondary,
-  },
-  quantity: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xxs,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  return StyleSheet.create({
+    row: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      paddingVertical: SPACING.sm,
+      paddingHorizontal: SPACING.xs,
+      borderRadius: BORDER_RADIUS.sm,
+    },
+    divider: {
+      borderBottomWidth: BORDER_WIDTH.hairline,
+      borderBottomColor: colors.divider,
+    },
+    rowPressed: {
+      backgroundColor: colors.surfaceElevated,
+    },
+    rowDisabled: {
+      opacity: OPACITY.disabled,
+    },
+    checkbox: {
+      width: COMPONENT_SIZES.checkboxSize,
+      height: COMPONENT_SIZES.checkboxSize,
+      borderRadius: BORDER_RADIUS.xs,
+      borderWidth: BORDER_WIDTH.focus,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginRight: SPACING.md,
+      marginTop: SPACING.xxs,
+      flexShrink: 0,
+    },
+    checkboxUnchecked: {
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    checkboxChecked: {
+      borderColor: colors.primary,
+      backgroundColor: colors.primary,
+    },
+    content: {
+      flex: 1,
+      minWidth: 0,
+    },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+    },
+    label: {
+      ...TYPOGRAPHY.bodyLarge,
+      fontWeight: FONT_WEIGHTS.medium,
+      color: colors.textPrimary,
+      flexShrink: 1,
+    },
+    labelChecked: {
+      textDecorationLine: 'line-through',
+      color: colors.textMuted,
+    },
+    chip: {
+      borderRadius: BORDER_RADIUS.sm,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+      flexShrink: 0,
+    },
+    essentialChip: {
+      backgroundColor: colors.primaryLight,
+    },
+    optionalChip: {
+      backgroundColor: colors.surfaceElevated,
+    },
+    chipText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    essentialChipText: {
+      color: isDark ? colors.textPrimary : colors.primaryDark,
+    },
+    optionalChipText: {
+      color: colors.textSecondary,
+    },
+    quantity: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginTop: SPACING.xxs,
+    },
+  });
+}

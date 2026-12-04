@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -13,16 +13,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SHADOWS,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../../constants/theme';
 import { useLanguage } from '../../context/LanguageContext';
+import { useTheme } from '../../context/ThemeContext';
 import { FestivalTradition } from '../../types/api';
 import { AppIcon } from '../ui/AppIcon';
 
@@ -51,6 +52,8 @@ export function TraditionPickerModal({
 }: TraditionPickerModalProps) {
   const insets = useSafeAreaInsets();
   const { t } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const handleSelect = (value: TraditionFilterValue) => {
     onSelect(value);
@@ -58,6 +61,7 @@ export function TraditionPickerModal({
   };
 
   const isAllActive = selected === 'all';
+  const activeCheckColor = isDark ? colors.textPrimary : colors.primary;
 
   return (
     <Modal
@@ -96,7 +100,7 @@ export function TraditionPickerModal({
               <AppIcon
                 name="close"
                 size={ICON_SIZES.md}
-                color={COLORS.textSecondary}
+                color={colors.textSecondary}
               />
             </Pressable>
           </View>
@@ -130,7 +134,7 @@ export function TraditionPickerModal({
                 <AppIcon
                   name="check"
                   size={ICON_SIZES.sm}
-                  color={COLORS.primary}
+                  color={activeCheckColor}
                 />
               ) : null}
             </Pressable>
@@ -173,7 +177,7 @@ export function TraditionPickerModal({
                           <AppIcon
                             name="check"
                             size={ICON_SIZES.sm}
-                            color={COLORS.primary}
+                            color={activeCheckColor}
                           />
                         ) : null}
                       </Pressable>
@@ -201,12 +205,15 @@ export function TraditionFilterButton({
   style,
 }: TraditionFilterButtonProps) {
   const { t } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const [pickerVisible, setPickerVisible] = useState(false);
 
   const isFiltered = selected !== 'all';
   const pillLabel = isFiltered
     ? t.festivals.traditions[selected]
     : t.festivals.filter;
+  const activeAccent = isDark ? colors.textPrimary : colors.primaryDark;
 
   return (
     <>
@@ -224,7 +231,7 @@ export function TraditionFilterButton({
         <AppIcon
           name="filter"
           size={ICON_SIZES.xs}
-          color={isFiltered ? COLORS.primary : COLORS.secondary}
+          color={isFiltered ? activeAccent : colors.secondary}
         />
         <Text
           numberOfLines={1}
@@ -239,7 +246,7 @@ export function TraditionFilterButton({
         <AppIcon
           name="chevron-down"
           size={ICON_SIZES.xs}
-          color={isFiltered ? COLORS.primaryDark : COLORS.textSecondary}
+          color={isFiltered ? activeAccent : colors.textSecondary}
         />
       </Pressable>
 
@@ -258,136 +265,140 @@ export const TraditionFilterBar = TraditionFilterButton;
 const HANDLE_WIDTH = SPACING.xl + SPACING.sm;
 const HANDLE_HEIGHT = SPACING.xs;
 
-const styles = StyleSheet.create({
-  triggerPill: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm + SPACING.xs,
-  },
-  triggerPillIdle: {
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-  },
-  triggerPillActive: {
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: BORDER_WIDTH.medium,
-    borderColor: COLORS.primary,
-  },
-  triggerText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    flexShrink: 1,
-  },
-  triggerTextIdle: {
-    color: COLORS.secondary,
-  },
-  triggerTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  backdrop: {
-    flex: 1,
-    backgroundColor: COLORS.modalBackdrop,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: COLORS.surface,
-    borderTopLeftRadius: BORDER_RADIUS.xl,
-    borderTopRightRadius: BORDER_RADIUS.xl,
-    paddingTop: SPACING.sm,
-    paddingHorizontal: SPACING.md,
-    maxHeight: '80%',
-    ...SHADOWS.lg,
-  },
-  handleBar: {
-    alignSelf: 'center',
-    width: HANDLE_WIDTH,
-    height: HANDLE_HEIGHT,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.border,
-    marginBottom: SPACING.sm,
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    marginBottom: SPACING.sm,
-  },
-  sheetTitle: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.subtitle,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primaryDark,
-  },
-  closeBtn: {
-    minWidth: TOUCH_TARGET.min,
-    minHeight: TOUCH_TARGET.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: BORDER_RADIUS.full,
-  },
-  sheetScrollContent: {
-    paddingBottom: SPACING.sm,
-    gap: SPACING.sm,
-  },
-  allCard: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.md,
-  },
-  gridWrap: {
-    gap: SPACING.xs,
-  },
-  gridRow: {
-    flexDirection: 'row',
-    gap: SPACING.xs,
-  },
-  gridCard: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.xs,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.sm + SPACING.xs,
-  },
-  optionCardActive: {
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: BORDER_WIDTH.medium,
-    borderColor: COLORS.primary,
-  },
-  optionCardInactive: {
-    backgroundColor: COLORS.background,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-  },
-  optionText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textPrimary,
-  },
-  gridCardText: {
-    flex: 1,
-    minWidth: 0,
-  },
-  optionTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  controlPressed: {
-    opacity: OPACITY.pressed,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+
+  return StyleSheet.create({
+    triggerPill: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm + SPACING.xs,
+    },
+    triggerPillIdle: {
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+    },
+    triggerPillActive: {
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: colors.primary,
+    },
+    triggerText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      flexShrink: 1,
+    },
+    triggerTextIdle: {
+      color: colors.secondary,
+    },
+    triggerTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.bold,
+    },
+    backdrop: {
+      flex: 1,
+      backgroundColor: colors.modalBackdrop,
+      justifyContent: 'flex-end',
+    },
+    sheet: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: BORDER_RADIUS.xl,
+      borderTopRightRadius: BORDER_RADIUS.xl,
+      paddingTop: SPACING.sm,
+      paddingHorizontal: SPACING.md,
+      maxHeight: '80%',
+      ...SHADOWS.lg,
+    },
+    handleBar: {
+      alignSelf: 'center',
+      width: HANDLE_WIDTH,
+      height: HANDLE_HEIGHT,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.border,
+      marginBottom: SPACING.sm,
+    },
+    sheetHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      marginBottom: SPACING.sm,
+    },
+    sheetTitle: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.subtitle,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: isDark ? colors.textPrimary : colors.primaryDark,
+    },
+    closeBtn: {
+      minWidth: TOUCH_TARGET.min,
+      minHeight: TOUCH_TARGET.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: BORDER_RADIUS.full,
+    },
+    sheetScrollContent: {
+      paddingBottom: SPACING.sm,
+      gap: SPACING.sm,
+    },
+    allCard: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: SPACING.md,
+    },
+    gridWrap: {
+      gap: SPACING.xs,
+    },
+    gridRow: {
+      flexDirection: 'row',
+      gap: SPACING.xs,
+    },
+    gridCard: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.xs,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: SPACING.sm + SPACING.xs,
+    },
+    optionCardActive: {
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: colors.primary,
+    },
+    optionCardInactive: {
+      backgroundColor: colors.background,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+    },
+    optionText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+    },
+    gridCardText: {
+      flex: 1,
+      minWidth: 0,
+    },
+    optionTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.bold,
+    },
+    controlPressed: {
+      opacity: OPACITY.pressed,
+    },
+  });
+}

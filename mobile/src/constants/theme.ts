@@ -45,7 +45,67 @@ export const PALETTE = {
   info600: '#0E7490',
 } as const;
 
-export const COLORS = {
+export type ThemeId = 'crimson' | 'paper' | 'dark' | 'ocean' | 'tulsi';
+
+export const THEME_IDS: readonly ThemeId[] = [
+  'crimson',
+  'paper',
+  'dark',
+  'ocean',
+  'tulsi',
+];
+
+export interface ThemeColors {
+  primary: string;
+  primaryDark: string;
+  primaryLight: string;
+  secondary: string;
+  secondaryLight: string;
+  accent: string;
+  accentLight: string;
+  medallionBg: string;
+  medallionRing: string;
+  medallionInnerRing: string;
+  heroGoldOrnament: string;
+  modalBackdrop: string;
+  background: string;
+  surface: string;
+  surfaceElevated: string;
+  textPrimary: string;
+  textSecondary: string;
+  textMuted: string;
+  textOnPrimary: string;
+  textOnSecondary: string;
+  textOnError: string;
+  success: string;
+  successLight: string;
+  warning: string;
+  warningLight: string;
+  error: string;
+  errorDark: string;
+  errorLight: string;
+  info: string;
+  border: string;
+  divider: string;
+  statusTodayBg: string;
+  statusTodayText: string;
+  statusTomorrowBg: string;
+  statusTomorrowText: string;
+  statusUpcomingBg: string;
+  statusUpcomingText: string;
+  statusEndedBg: string;
+  statusEndedText: string;
+}
+
+export const THEME_IS_DARK: Record<ThemeId, boolean> = {
+  crimson: false,
+  paper: false,
+  dark: true,
+  ocean: false,
+  tulsi: false,
+};
+
+const CRIMSON_COLORS: ThemeColors = {
   // Primary — Mandir Crimson
   primary: PALETTE.mandir700,
   primaryDark: PALETTE.mandir800,
@@ -102,7 +162,217 @@ export const COLORS = {
   statusUpcomingText: PALETTE.antiqueGoldText,
   statusEndedBg: PALETTE.stone100,
   statusEndedText: PALETTE.stone600,
-} as const;
+};
+
+const PAPER_COLORS: ThemeColors = {
+  primary: '#8C3B2B',
+  primaryDark: '#6D2C20',
+  primaryLight: '#F3E5E0',
+
+  secondary: '#6B4E31',
+  secondaryLight: '#EDE5D7',
+
+  accent: '#8D5817',
+  accentLight: '#F2E5CD',
+
+  medallionBg: '#EFE2C9',
+  medallionRing: '#B79458',
+  medallionInnerRing: '#CCB07A',
+  heroGoldOrnament: 'rgba(229, 207, 162, 0.22)',
+  modalBackdrop: 'rgba(31, 26, 23, 0.45)',
+
+  background: '#F3EDE2',
+  surface: '#FAF6EE',
+  surfaceElevated: '#EBE3D5',
+
+  textPrimary: '#1F1A17',
+  textSecondary: '#574F49',
+  textMuted: '#857B72',
+  textOnPrimary: PALETTE.white,
+  textOnSecondary: PALETTE.white,
+  textOnError: PALETTE.white,
+
+  success: PALETTE.leaf700,
+  successLight: '#E3F3E6',
+  warning: '#9C4A0C',
+  warningLight: '#F8EBD4',
+  error: PALETTE.crimson600,
+  errorDark: PALETTE.crimson700,
+  errorLight: '#FBE4E4',
+  info: PALETTE.info600,
+
+  border: '#DDD3C3',
+  divider: '#E6DDD0',
+
+  statusTodayBg: '#8C3B2B',
+  statusTodayText: PALETTE.white,
+  statusTomorrowBg: '#EADABA',
+  statusTomorrowText: '#553714',
+  statusUpcomingBg: '#E7D8BC',
+  statusUpcomingText: '#553714',
+  statusEndedBg: '#E6DFD3',
+  statusEndedText: '#574F49',
+};
+
+const DARK_COLORS: ThemeColors = {
+  primary: '#E05252',
+  primaryDark: '#C93B3B',
+  primaryLight: '#3A1E1E',
+
+  secondary: '#E0A44B',
+  secondaryLight: '#292522',
+
+  accent: '#E0A44B',
+  accentLight: '#382A14',
+
+  medallionBg: '#2F261A',
+  medallionRing: '#C8A055',
+  medallionInnerRing: '#8F6F38',
+  heroGoldOrnament: 'rgba(224, 164, 75, 0.18)',
+  modalBackdrop: 'rgba(0, 0, 0, 0.72)',
+
+  background: '#121110',
+  surface: '#1D1B19',
+  surfaceElevated: '#292522',
+
+  textPrimary: '#F5F2EE',
+  textSecondary: '#B8B0A6',
+  textMuted: '#7D766E',
+  textOnPrimary: PALETTE.white,
+  textOnSecondary: '#121110',
+  textOnError: PALETTE.white,
+
+  success: '#86EFAC',
+  successLight: '#163322',
+  warning: '#FCD34D',
+  warningLight: '#382A14',
+  error: PALETTE.crimson600,
+  errorDark: '#FCA5A5',
+  errorLight: '#3A1D1D',
+  info: '#38BDF8',
+
+  border: '#34302C',
+  divider: '#2A2623',
+
+  statusTodayBg: '#C93B3B',
+  statusTodayText: PALETTE.white,
+  statusTomorrowBg: '#382A14',
+  statusTomorrowText: '#FCD34D',
+  statusUpcomingBg: '#2F261A',
+  statusUpcomingText: '#E0A44B',
+  statusEndedBg: '#292522',
+  statusEndedText: '#B8B0A6',
+};
+
+const OCEAN_COLORS: ThemeColors = {
+  primary: '#1B4965',
+  primaryDark: '#13364B',
+  primaryLight: '#E1EFF6',
+
+  secondary: '#0E7490',
+  secondaryLight: '#E6F0F6',
+
+  accent: '#9A5B0A',
+  accentLight: '#F3E8D0',
+
+  medallionBg: '#DFF0F8',
+  medallionRing: '#5FA8D3',
+  medallionInnerRing: '#89C2E3',
+  heroGoldOrnament: 'rgba(225, 239, 246, 0.22)',
+  modalBackdrop: 'rgba(15, 23, 42, 0.48)',
+
+  background: '#F2F7FA',
+  surface: PALETTE.white,
+  surfaceElevated: '#E6F0F6',
+
+  textPrimary: '#0F172A',
+  textSecondary: '#475569',
+  textMuted: '#7C8FA3',
+  textOnPrimary: PALETTE.white,
+  textOnSecondary: PALETTE.white,
+  textOnError: PALETTE.white,
+
+  success: PALETTE.leaf700,
+  successLight: PALETTE.leaf50,
+  warning: PALETTE.marigold700,
+  warningLight: PALETTE.amber50,
+  error: PALETTE.crimson600,
+  errorDark: PALETTE.crimson700,
+  errorLight: PALETTE.crimson50,
+  info: '#0E7490',
+
+  border: '#D3E2EC',
+  divider: '#E2EDF4',
+
+  statusTodayBg: '#1B4965',
+  statusTodayText: PALETTE.white,
+  statusTomorrowBg: '#D8EDF6',
+  statusTomorrowText: '#13364B',
+  statusUpcomingBg: '#E1EFF6',
+  statusUpcomingText: '#1B4965',
+  statusEndedBg: '#E8EFF4',
+  statusEndedText: '#475569',
+};
+
+const TULSI_COLORS: ThemeColors = {
+  primary: '#1B5E3F',
+  primaryDark: '#13452E',
+  primaryLight: '#E3F2EA',
+
+  secondary: '#9A4324',
+  secondaryLight: '#F3EAE4',
+
+  accent: '#9A5B0A',
+  accentLight: '#F4E8CA',
+
+  medallionBg: '#E1EFE5',
+  medallionRing: '#68A382',
+  medallionInnerRing: '#8BBCA0',
+  heroGoldOrnament: 'rgba(227, 242, 234, 0.22)',
+  modalBackdrop: 'rgba(22, 33, 27, 0.48)',
+
+  background: '#F4F8F4',
+  surface: PALETTE.white,
+  surfaceElevated: '#E8F0E8',
+
+  textPrimary: '#16211B',
+  textSecondary: '#4B5950',
+  textMuted: '#7B8A80',
+  textOnPrimary: PALETTE.white,
+  textOnSecondary: PALETTE.white,
+  textOnError: PALETTE.white,
+
+  success: PALETTE.leaf700,
+  successLight: PALETTE.leaf50,
+  warning: PALETTE.marigold700,
+  warningLight: PALETTE.amber50,
+  error: PALETTE.crimson600,
+  errorDark: PALETTE.crimson700,
+  errorLight: PALETTE.crimson50,
+  info: PALETTE.info600,
+
+  border: '#D4E2D7',
+  divider: '#E3EDE5',
+
+  statusTodayBg: '#1B5E3F',
+  statusTodayText: PALETTE.white,
+  statusTomorrowBg: '#F1E2CC',
+  statusTomorrowText: '#5C320D',
+  statusUpcomingBg: '#DFEFE5',
+  statusUpcomingText: '#13452E',
+  statusEndedBg: '#E7EEE9',
+  statusEndedText: '#4B5950',
+};
+
+export const THEMES: Record<ThemeId, ThemeColors> = {
+  crimson: CRIMSON_COLORS,
+  paper: PAPER_COLORS,
+  dark: DARK_COLORS,
+  ocean: OCEAN_COLORS,
+  tulsi: TULSI_COLORS,
+};
+
+export const COLORS: ThemeColors = THEMES.crimson;
 
 export const SPACING = {
   xxs: 2,

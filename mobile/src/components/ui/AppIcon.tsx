@@ -1,7 +1,8 @@
 import React, { ComponentProps } from 'react';
 import { StyleProp, View, ViewStyle } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { COLORS, ICON_SIZES } from '../../constants/theme';
+import { ICON_SIZES } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 
 export type AppIconName =
   | 'check'
@@ -60,7 +61,8 @@ export type AppIconName =
   | 'trending-up'
   | 'auto-fix'
   | 'chat-plus'
-  | 'filter';
+  | 'filter'
+  | 'palette';
 
 export interface AppIconProps {
   name: AppIconName;
@@ -129,6 +131,7 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
   'auto-fix': 'auto-fix',
   'chat-plus': 'chat-plus-outline',
   filter: 'filter-variant',
+  palette: 'palette-outline',
 };
 
 /**
@@ -138,16 +141,21 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
 export function AppIcon({
   name,
   size = ICON_SIZES.md,
-  color = COLORS.textPrimary,
+  color,
   style,
 }: AppIconProps) {
+  const { colors } = useTheme();
   return (
     <View
       style={style}
       accessible={false}
       importantForAccessibility="no-hide-descendants"
     >
-      <MaterialCommunityIcons name={ICON_MAP[name]} size={size} color={color} />
+      <MaterialCommunityIcons
+        name={ICON_MAP[name]}
+        size={size}
+        color={color ?? colors.textPrimary}
+      />
     </View>
   );
 }

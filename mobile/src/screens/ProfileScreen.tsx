@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -22,19 +22,36 @@ import {
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SPACING,
+  THEMES,
+  THEME_IDS,
   TOUCH_TARGET,
   TYPOGRAPHY,
+  ThemeColors,
+  ThemeId,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import { extractReadableError } from '../utils/errorMessages';
 import { localizeCity } from '../utils/marketplaceUtils';
+
+const THEME_LABEL_KEYS: Record<
+  ThemeId,
+  'themeCrimson' | 'themePaper' | 'themeDark' | 'themeOcean' | 'themeTulsi'
+> = {
+  crimson: 'themeCrimson',
+  paper: 'themePaper',
+  dark: 'themeDark',
+  ocean: 'themeOcean',
+  tulsi: 'themeTulsi',
+};
+
+const SWATCH_DOT_SIZE = SPACING.md;
 
 function getInitials(
   firstName?: string,
@@ -58,6 +75,8 @@ export default function ProfileScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { t, language, setLanguage } = useLanguage();
   const { user, logout, changePassword } = useAuth();
+  const { themeId, colors, isDark, setThemeId } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const [showPasswordForm, setShowPasswordForm] = useState(false);
   const [oldPassword, setOldPassword] = useState('');
@@ -72,26 +91,27 @@ export default function ProfileScreen({ navigation }: any) {
 
   const isSeller = user?.role === 'seller';
   const isAdmin = user?.role === 'admin';
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
 
   const roleConfig = isAdmin
     ? {
         label: t.auth.admin,
         icon: 'shield' as const,
-        bg: COLORS.accentLight,
-        fg: COLORS.statusTomorrowText,
+        bg: colors.accentLight,
+        fg: colors.statusTomorrowText,
       }
     : isSeller
       ? {
           label: t.auth.seller,
           icon: 'storefront' as const,
-          bg: COLORS.primaryLight,
-          fg: COLORS.primaryDark,
+          bg: colors.primaryLight,
+          fg: activeOnLightTint,
         }
       : {
           label: t.auth.customer,
           icon: 'user' as const,
-          bg: COLORS.successLight,
-          fg: COLORS.success,
+          bg: colors.successLight,
+          fg: colors.success,
         };
 
   const fullName = [user?.first_name?.trim(), user?.last_name?.trim()]
@@ -195,7 +215,7 @@ export default function ProfileScreen({ navigation }: any) {
                   <AppIcon
                     name="pin"
                     size={ICON_SIZES.xs}
-                    color={COLORS.textSecondary}
+                    color={colors.textSecondary}
                   />
                   <Text style={styles.cityBadgeText}>
                     {localizeCity(displayCity, language)}
@@ -214,7 +234,7 @@ export default function ProfileScreen({ navigation }: any) {
               <AppIcon
                 name="globe"
                 size={ICON_SIZES.md}
-                color={COLORS.secondary}
+                color={colors.secondary}
               />
             }
           />
@@ -239,7 +259,7 @@ export default function ProfileScreen({ navigation }: any) {
                 <AppIcon
                   name="check"
                   size={ICON_SIZES.sm}
-                  color={COLORS.primaryDark}
+                  color={activeOnLightTint}
                 />
               ) : null}
               <Text
@@ -267,7 +287,7 @@ export default function ProfileScreen({ navigation }: any) {
                 <AppIcon
                   name="check"
                   size={ICON_SIZES.sm}
-                  color={COLORS.primaryDark}
+                  color={activeOnLightTint}
                 />
               ) : null}
               <Text
@@ -282,6 +302,87 @@ export default function ProfileScreen({ navigation }: any) {
           </View>
         </Card>
 
+        {/* App Appearance Theme Picker Card */}
+        <Card variant="default" padding="lg" style={styles.sectionCard}>
+          <SectionHeader
+            title={t.profile.appearance}
+            icon={
+              <AppIcon
+                name="palette"
+                size={ICON_SIZES.md}
+                color={colors.secondary}
+              />
+            }
+          />
+
+          <View
+            style={styles.themeGrid}
+            accessibilityRole="radiogroup"
+            accessibilityLabel={t.profile.appearance}
+          >
+            {THEME_IDS.map((id) => {
+              const isSelected = themeId === id;
+              const palette = THEMES[id];
+              const label = t.profile[THEME_LABEL_KEYS[id]];
+
+              return (
+                <Pressable
+                  key={id}
+                  onPress={() => setThemeId(id)}
+                  accessibilityRole="radio"
+                  accessibilityLabel={label}
+                  accessibilityState={{ selected: isSelected }}
+                  style={({ pressed }) => [
+                    styles.themeCard,
+                    isSelected && styles.themeCardActive,
+                    pressed && styles.controlPressed,
+                  ]}
+                >
+                  <View style={styles.swatchRow}>
+                    <View
+                      style={[
+                        styles.swatchDot,
+                        {
+                          backgroundColor: palette.background,
+                          borderColor: palette.border,
+                        },
+                      ]}
+                    />
+                    <View
+                      style={[
+                        styles.swatchDot,
+                        {
+                          backgroundColor: palette.primary,
+                          borderColor: palette.primaryDark,
+                        },
+                      ]}
+                    />
+                  </View>
+
+                  <Text
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={1.25}
+                    style={[
+                      styles.themeCardText,
+                      isSelected && styles.themeCardTextActive,
+                    ]}
+                  >
+                    {label}
+                  </Text>
+
+                  {isSelected ? (
+                    <AppIcon
+                      name="check"
+                      size={ICON_SIZES.sm}
+                      color={activeOnLightTint}
+                    />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </View>
+        </Card>
+
         {/* Seller Portal Card (Sellers Only) */}
         {isSeller ? (
           <Card variant="default" padding="lg" style={styles.sectionCard}>
@@ -291,7 +392,7 @@ export default function ProfileScreen({ navigation }: any) {
                 <AppIcon
                   name="storefront"
                   size={ICON_SIZES.md}
-                  color={COLORS.secondary}
+                  color={colors.secondary}
                 />
               }
             />
@@ -307,13 +408,13 @@ export default function ProfileScreen({ navigation }: any) {
               ]}
             >
               <View style={styles.sellerActionIcon}>
-                <AppIcon name="storefront" size={ICON_SIZES.sm} color={COLORS.primaryDark} />
+                <AppIcon name="storefront" size={ICON_SIZES.sm} color={activeOnLightTint} />
               </View>
               <View style={styles.sellerActionTextWrap}>
                 <Text style={styles.sellerActionTitle}>{t.seller.myShop}</Text>
                 <Text style={styles.sellerActionSubtitle}>{t.seller.myShopSubtitle}</Text>
               </View>
-              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
+              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={colors.textSecondary} />
             </Pressable>
 
             <Pressable
@@ -327,13 +428,13 @@ export default function ProfileScreen({ navigation }: any) {
               ]}
             >
               <View style={styles.sellerActionIcon}>
-                <AppIcon name="package" size={ICON_SIZES.sm} color={COLORS.primaryDark} />
+                <AppIcon name="package" size={ICON_SIZES.sm} color={activeOnLightTint} />
               </View>
               <View style={styles.sellerActionTextWrap}>
                 <Text style={styles.sellerActionTitle}>{t.seller.myProducts}</Text>
                 <Text style={styles.sellerActionSubtitle}>{t.seller.myProductsSubtitle}</Text>
               </View>
-              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
+              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={colors.textSecondary} />
             </Pressable>
 
             <Pressable
@@ -346,13 +447,13 @@ export default function ProfileScreen({ navigation }: any) {
               ]}
             >
               <View style={styles.sellerActionIcon}>
-                <AppIcon name="receipt" size={ICON_SIZES.sm} color={COLORS.primaryDark} />
+                <AppIcon name="receipt" size={ICON_SIZES.sm} color={activeOnLightTint} />
               </View>
               <View style={styles.sellerActionTextWrap}>
                 <Text style={styles.sellerActionTitle}>{t.orders.incomingOrders}</Text>
                 <Text style={styles.sellerActionSubtitle}>{t.orders.incomingOrdersSubtitle}</Text>
               </View>
-              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
+              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={colors.textSecondary} />
             </Pressable>
           </Card>
         ) : null}
@@ -366,7 +467,7 @@ export default function ProfileScreen({ navigation }: any) {
                 <AppIcon
                   name="shield"
                   size={ICON_SIZES.md}
-                  color={COLORS.secondary}
+                  color={colors.secondary}
                 />
               }
             />
@@ -382,7 +483,7 @@ export default function ProfileScreen({ navigation }: any) {
               ]}
             >
               <View style={styles.adminActionIcon}>
-                <AppIcon name="dashboard" size={ICON_SIZES.sm} color={COLORS.secondary} />
+                <AppIcon name="dashboard" size={ICON_SIZES.sm} color={colors.secondary} />
               </View>
               <View style={styles.sellerActionTextWrap}>
                 <Text style={styles.sellerActionTitle}>{t.admin.platformOverview}</Text>
@@ -390,7 +491,7 @@ export default function ProfileScreen({ navigation }: any) {
                   {t.admin.platformOverviewSubtitle}
                 </Text>
               </View>
-              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
+              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={colors.textSecondary} />
             </Pressable>
 
             <Pressable
@@ -404,7 +505,7 @@ export default function ProfileScreen({ navigation }: any) {
               ]}
             >
               <View style={styles.adminActionIcon}>
-                <AppIcon name="verified" size={ICON_SIZES.sm} color={COLORS.secondary} />
+                <AppIcon name="verified" size={ICON_SIZES.sm} color={colors.secondary} />
               </View>
               <View style={styles.sellerActionTextWrap}>
                 <Text style={styles.sellerActionTitle}>{t.admin.shopApprovals}</Text>
@@ -412,7 +513,7 @@ export default function ProfileScreen({ navigation }: any) {
                   {t.admin.shopApprovalsSubtitle}
                 </Text>
               </View>
-              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
+              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={colors.textSecondary} />
             </Pressable>
 
             <Pressable
@@ -425,13 +526,13 @@ export default function ProfileScreen({ navigation }: any) {
               ]}
             >
               <View style={styles.adminActionIcon}>
-                <AppIcon name="users" size={ICON_SIZES.sm} color={COLORS.secondary} />
+                <AppIcon name="users" size={ICON_SIZES.sm} color={colors.secondary} />
               </View>
               <View style={styles.sellerActionTextWrap}>
                 <Text style={styles.sellerActionTitle}>{t.admin.manageUsers}</Text>
                 <Text style={styles.sellerActionSubtitle}>{t.admin.manageUsersSubtitle}</Text>
               </View>
-              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
+              <AppIcon name="chevron-right" size={ICON_SIZES.md} color={colors.textSecondary} />
             </Pressable>
           </Card>
         ) : null}
@@ -455,14 +556,14 @@ export default function ProfileScreen({ navigation }: any) {
               <AppIcon
                 name="lock-reset"
                 size={ICON_SIZES.md}
-                color={COLORS.secondary}
+                color={colors.secondary}
               />
               <Text style={styles.collapseTitle}>{t.auth.changePassword}</Text>
             </View>
             <AppIcon
               name={showPasswordForm ? 'chevron-up' : 'chevron-down'}
               size={ICON_SIZES.md}
-              color={COLORS.textSecondary}
+              color={colors.textSecondary}
             />
           </Pressable>
 
@@ -557,7 +658,7 @@ export default function ProfileScreen({ navigation }: any) {
               <AppIcon
                 name="logout"
                 size={ICON_SIZES.sm}
-                color={COLORS.errorDark}
+                color={colors.errorDark}
               />
             }
           />
@@ -567,194 +668,246 @@ export default function ProfileScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  scrollContent: {
-    flexGrow: 1,
-  },
-  sectionCard: {
-    marginHorizontal: SPACING.lg,
-    marginBottom: SPACING.md,
-  },
-  userCenter: {
-    alignItems: 'center',
-    width: '100%',
-  },
-  avatarCircle: {
-    width: COMPONENT_SIZES.profileAvatarSize,
-    height: COMPONENT_SIZES.profileAvatarSize,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: BORDER_WIDTH.medium,
-    borderColor: COLORS.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: SPACING.sm,
-  },
-  avatarText: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.primaryDark,
-  },
-  userName: {
-    ...TYPOGRAPHY.title,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.textPrimary,
-    textAlign: 'center',
-    maxWidth: '100%',
-  },
-  userEmail: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    textAlign: 'center',
-    maxWidth: '100%',
-    marginTop: SPACING.xxs,
-  },
-  badgeRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: SPACING.sm,
-    marginTop: SPACING.md,
-  },
-  roleChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  roleChipText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  cityBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  cityBadgeText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  langSelector: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-  },
-  langBtn: {
-    flex: 1,
-    minWidth: COMPONENT_SIZES.langButtonMinWidth,
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  langBtnActive: {
-    borderWidth: BORDER_WIDTH.focus,
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primaryLight,
-  },
-  langBtnText: {
-    ...TYPOGRAPHY.bodyLarge,
-    color: COLORS.textSecondary,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  langBtnTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  controlPressed: {
-    opacity: OPACITY.pressed,
-  },
-  collapseHeader: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  collapseHeaderPressed: {
-    opacity: OPACITY.pressed,
-  },
-  collapseTitleRow: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  collapseTitle: {
-    ...TYPOGRAPHY.title,
-    color: COLORS.secondary,
-    flexShrink: 1,
-  },
-  bannerTopGap: {
-    marginTop: SPACING.md,
-  },
-  passwordForm: {
-    marginTop: SPACING.md,
-  },
-  logoutWrap: {
-    marginHorizontal: SPACING.lg,
-    marginTop: SPACING.xs,
-  },
-  sellerActionRow: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.md,
-    paddingVertical: SPACING.sm,
-  },
-  sellerActionDivider: {
-    borderBottomWidth: BORDER_WIDTH.hairline,
-    borderBottomColor: COLORS.divider,
-  },
-  sellerActionIcon: {
-    width: COMPONENT_SIZES.dayBadgeSize,
-    height: COMPONENT_SIZES.dayBadgeSize,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  adminActionIcon: {
-    width: COMPONENT_SIZES.dayBadgeSize,
-    height: COMPONENT_SIZES.dayBadgeSize,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.accentLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  sellerActionTextWrap: {
-    flex: 1,
-    minWidth: 0,
-  },
-  sellerActionTitle: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-  },
-  sellerActionSubtitle: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xxs,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    scrollContent: {
+      flexGrow: 1,
+    },
+    sectionCard: {
+      marginHorizontal: SPACING.lg,
+      marginBottom: SPACING.md,
+    },
+    userCenter: {
+      alignItems: 'center',
+      width: '100%',
+    },
+    avatarCircle: {
+      width: COMPONENT_SIZES.profileAvatarSize,
+      height: COMPONENT_SIZES.profileAvatarSize,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: colors.primary,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginBottom: SPACING.sm,
+    },
+    avatarText: {
+      ...TYPOGRAPHY.heading,
+      color: activeOnLightTint,
+    },
+    userName: {
+      ...TYPOGRAPHY.title,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textPrimary,
+      textAlign: 'center',
+      maxWidth: '100%',
+    },
+    userEmail: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      textAlign: 'center',
+      maxWidth: '100%',
+      marginTop: SPACING.xxs,
+    },
+    badgeRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'center',
+      gap: SPACING.sm,
+      marginTop: SPACING.md,
+    },
+    roleChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.xs,
+      borderRadius: BORDER_RADIUS.full,
+    },
+    roleChipText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    cityBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.xs,
+      borderRadius: BORDER_RADIUS.full,
+    },
+    cityBadgeText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    langSelector: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+    },
+    langBtn: {
+      flex: 1,
+      minWidth: COMPONENT_SIZES.langButtonMinWidth,
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.sm,
+      backgroundColor: colors.surfaceElevated,
+    },
+    langBtnActive: {
+      borderWidth: BORDER_WIDTH.focus,
+      borderColor: colors.primary,
+      backgroundColor: colors.primaryLight,
+    },
+    langBtnText: {
+      ...TYPOGRAPHY.bodyLarge,
+      color: colors.textSecondary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    langBtnTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    themeGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+    },
+    themeCard: {
+      flexGrow: 1,
+      flexBasis: COMPONENT_SIZES.langButtonMinWidth,
+      minWidth: COMPONENT_SIZES.langButtonMinWidth,
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.sm,
+      backgroundColor: colors.surfaceElevated,
+    },
+    themeCardActive: {
+      borderWidth: BORDER_WIDTH.focus,
+      borderColor: colors.primary,
+      backgroundColor: colors.primaryLight,
+    },
+    swatchRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xxs,
+      flexShrink: 0,
+    },
+    swatchDot: {
+      width: SWATCH_DOT_SIZE,
+      height: SWATCH_DOT_SIZE,
+      borderRadius: BORDER_RADIUS.full,
+      borderWidth: BORDER_WIDTH.hairline,
+    },
+    themeCardText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    themeCardTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    controlPressed: {
+      opacity: OPACITY.pressed,
+    },
+    collapseHeader: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: SPACING.sm,
+    },
+    collapseHeaderPressed: {
+      opacity: OPACITY.pressed,
+    },
+    collapseTitleRow: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+    },
+    collapseTitle: {
+      ...TYPOGRAPHY.title,
+      color: colors.secondary,
+      flexShrink: 1,
+    },
+    bannerTopGap: {
+      marginTop: SPACING.md,
+    },
+    passwordForm: {
+      marginTop: SPACING.md,
+    },
+    logoutWrap: {
+      marginHorizontal: SPACING.lg,
+      marginTop: SPACING.xs,
+    },
+    sellerActionRow: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.md,
+      paddingVertical: SPACING.sm,
+    },
+    sellerActionDivider: {
+      borderBottomWidth: BORDER_WIDTH.hairline,
+      borderBottomColor: colors.divider,
+    },
+    sellerActionIcon: {
+      width: COMPONENT_SIZES.dayBadgeSize,
+      height: COMPONENT_SIZES.dayBadgeSize,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    adminActionIcon: {
+      width: COMPONENT_SIZES.dayBadgeSize,
+      height: COMPONENT_SIZES.dayBadgeSize,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.accentLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    sellerActionTextWrap: {
+      flex: 1,
+      minWidth: 0,
+    },
+    sellerActionTitle: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+    },
+    sellerActionSubtitle: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+      marginTop: SPACING.xxs,
+    },
+  });
+}

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   Animated,
   DimensionValue,
@@ -9,11 +9,12 @@ import {
 } from 'react-native';
 import {
   BORDER_RADIUS,
-  COLORS,
   MOTION,
   OPACITY,
   SPACING,
+  ThemeColors,
 } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { useReducedMotion } from './useReducedMotion';
 
 export interface SkeletonLoaderProps {
@@ -31,6 +32,8 @@ export function SkeletonLoader({
   style,
   testID,
 }: SkeletonLoaderProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const reduceMotion = useReducedMotion();
   const pulseAnim = useRef(new Animated.Value(OPACITY.skeletonMin)).current;
 
@@ -91,6 +94,9 @@ export interface SkeletonCardProps {
  * Convenience preset skeleton block matching a festival list card shape.
  */
 export function SkeletonCard({ style }: SkeletonCardProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   return (
     <View
       style={[styles.card, style]}
@@ -119,22 +125,24 @@ export function SkeletonCard({ style }: SkeletonCardProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  block: {
-    backgroundColor: COLORS.divider,
-  },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderRadius: BORDER_RADIUS.lg,
-    padding: SPACING.md,
-    gap: SPACING.md,
-  },
-  cardLines: {
-    flex: 1,
-  },
-  lineGap: {
-    marginTop: SPACING.sm,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    block: {
+      backgroundColor: colors.divider,
+    },
+    card: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: BORDER_RADIUS.lg,
+      padding: SPACING.md,
+      gap: SPACING.md,
+    },
+    cardLines: {
+      flex: 1,
+    },
+    lineGap: {
+      marginTop: SPACING.sm,
+    },
+  });
+}

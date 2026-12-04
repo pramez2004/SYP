@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -11,15 +11,16 @@ import { AppIcon, Card, SectionHeader } from '../ui';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SHADOWS,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Product } from '../../types/api';
 import {
   formatCurrencyNPR,
@@ -50,6 +51,8 @@ export function FrequentlyBoughtTogetherStrip({
   onPressProduct,
   onAddProduct,
 }: FrequentlyBoughtTogetherStripProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [pressedId, setPressedId] = useState<number | null>(null);
 
   if (products.length === 0) {
@@ -61,7 +64,7 @@ export function FrequentlyBoughtTogetherStrip({
       <SectionHeader
         title={title}
         subtitle={subtitle}
-        icon={<AppIcon name="sparkle" size={ICON_SIZES.md} color={COLORS.secondary} />}
+        icon={<AppIcon name="sparkle" size={ICON_SIZES.md} color={colors.secondary} />}
       />
 
       <ScrollView
@@ -98,7 +101,7 @@ export function FrequentlyBoughtTogetherStrip({
                     <AppIcon
                       name="package"
                       size={ICON_SIZES.sm}
-                      color={COLORS.secondary}
+                      color={colors.secondary}
                     />
                   </View>
                   <Text numberOfLines={1} style={styles.recPrice}>
@@ -128,13 +131,13 @@ export function FrequentlyBoughtTogetherStrip({
                 ]}
               >
                 {isAdding ? (
-                  <ActivityIndicator size="small" color={COLORS.textOnPrimary} />
+                  <ActivityIndicator size="small" color={colors.textOnPrimary} />
                 ) : (
                   <>
                     <AppIcon
                       name="plus"
                       size={ICON_SIZES.xs}
-                      color={COLORS.textOnPrimary}
+                      color={colors.textOnPrimary}
                     />
                     <Text numberOfLines={1} style={styles.addButtonText}>
                       {addLabel}
@@ -150,80 +153,82 @@ export function FrequentlyBoughtTogetherStrip({
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    marginBottom: SPACING.md,
-  },
-  scrollContent: {
-    paddingTop: SPACING.xs,
-    gap: SPACING.sm,
-  },
-  recCard: {
-    width: 184,
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surfaceElevated,
-    padding: SPACING.sm,
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    ...SHADOWS.sm,
-  },
-  recBodyPress: {
-    gap: SPACING.xs,
-  },
-  recHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.xs,
-  },
-  recIconPill: {
-    width: 30,
-    height: 30,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.medallionBg,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.medallionRing,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  recPrice: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primary,
-    flexShrink: 0,
-  },
-  recName: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textPrimary,
-    minHeight: 40,
-  },
-  recShop: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  addButton: {
-    minHeight: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.sm,
-    backgroundColor: COLORS.primary,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.sm,
-  },
-  addButtonDisabled: {
-    opacity: OPACITY.disabled,
-  },
-  addButtonText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textOnPrimary,
-  },
-  pressedFade: {
-    opacity: OPACITY.pressed,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: {
+      marginBottom: SPACING.md,
+    },
+    scrollContent: {
+      paddingTop: SPACING.xs,
+      gap: SPACING.sm,
+    },
+    recCard: {
+      width: 184,
+      borderRadius: BORDER_RADIUS.md,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceElevated,
+      padding: SPACING.sm,
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      ...SHADOWS.sm,
+    },
+    recBodyPress: {
+      gap: SPACING.xs,
+    },
+    recHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.xs,
+    },
+    recIconPill: {
+      width: 30,
+      height: 30,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.medallionBg,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionRing,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    recPrice: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.primary,
+      flexShrink: 0,
+    },
+    recName: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+      minHeight: 40,
+    },
+    recShop: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    addButton: {
+      minHeight: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.sm,
+      backgroundColor: colors.primary,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      paddingHorizontal: SPACING.sm,
+    },
+    addButtonDisabled: {
+      opacity: OPACITY.disabled,
+    },
+    addButtonText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textOnPrimary,
+    },
+    pressedFade: {
+      opacity: OPACITY.pressed,
+    },
+  });
+}

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { ActivityIndicator, PixelRatio, StyleSheet, Text, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -7,15 +7,16 @@ import { AppIcon } from '../components/ui';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   SPACING,
+  ThemeColors,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 
 // Screens (Sprints 1–5)
 import AdminDashboardScreen from '../screens/AdminDashboardScreen';
@@ -83,12 +84,20 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
 
 const TAB_LABEL_MAX_SCALE = 1.35;
 
-function TabBarLabel({ label, color }: { label: string; color: string }) {
+function TabBarLabel({
+  label,
+  color,
+  style,
+}: {
+  label: string;
+  color: string;
+  style: object;
+}) {
   return (
     <Text
       numberOfLines={1}
       maxFontSizeMultiplier={TAB_LABEL_MAX_SCALE}
-      style={[styles.tabLabel, { color }]}
+      style={[style, { color }]}
     >
       {label}
     </Text>
@@ -99,6 +108,8 @@ function MainTabNavigator() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { t } = useLanguage();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const isSeller = user?.role === 'seller';
   const bottomPadding = Math.max(insets.bottom, SPACING.sm);
@@ -111,16 +122,16 @@ function MainTabNavigator() {
       screenOptions={{
         headerShown: false,
         animation: 'none',
-        tabBarActiveTintColor: COLORS.primary,
-        tabBarInactiveTintColor: COLORS.textSecondary,
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.textSecondary,
         tabBarItemStyle: {
           minWidth: 0,
           paddingHorizontal: 0,
         },
         tabBarStyle: {
-          backgroundColor: COLORS.surface,
+          backgroundColor: colors.surface,
           borderTopWidth: BORDER_WIDTH.hairline,
-          borderTopColor: COLORS.divider,
+          borderTopColor: colors.divider,
           height: tabBarHeight,
           paddingBottom: bottomPadding,
           paddingTop: SPACING.xs,
@@ -134,7 +145,7 @@ function MainTabNavigator() {
         options={{
           tabBarAccessibilityLabel: t.tabs.home,
           tabBarLabel: ({ color }) => (
-            <TabBarLabel label={t.tabs.home} color={color} />
+            <TabBarLabel label={t.tabs.home} color={color} style={styles.tabLabel} />
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
@@ -151,7 +162,7 @@ function MainTabNavigator() {
         options={{
           tabBarAccessibilityLabel: t.tabs.calendar,
           tabBarLabel: ({ color }) => (
-            <TabBarLabel label={t.tabs.calendar} color={color} />
+            <TabBarLabel label={t.tabs.calendar} color={color} style={styles.tabLabel} />
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
@@ -168,7 +179,7 @@ function MainTabNavigator() {
         options={{
           tabBarAccessibilityLabel: t.tabs.marketplace,
           tabBarLabel: ({ color }) => (
-            <TabBarLabel label={t.tabs.marketplace} color={color} />
+            <TabBarLabel label={t.tabs.marketplace} color={color} style={styles.tabLabel} />
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
@@ -185,7 +196,7 @@ function MainTabNavigator() {
         options={{
           tabBarAccessibilityLabel: t.tabs.orders,
           tabBarLabel: ({ color }) => (
-            <TabBarLabel label={t.tabs.orders} color={color} />
+            <TabBarLabel label={t.tabs.orders} color={color} style={styles.tabLabel} />
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
@@ -202,7 +213,7 @@ function MainTabNavigator() {
         options={{
           tabBarAccessibilityLabel: t.tabs.profile,
           tabBarLabel: ({ color }) => (
-            <TabBarLabel label={t.tabs.profile} color={color} />
+            <TabBarLabel label={t.tabs.profile} color={color} style={styles.tabLabel} />
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
@@ -220,17 +231,19 @@ function MainTabNavigator() {
 export default function AppNavigator() {
   const { isAuthenticated, isLoading } = useAuth();
   const { t } = useLanguage();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
         <View style={styles.loadingBadge}>
-          <AppIcon name="flame" size={ICON_SIZES.xl} color={COLORS.primary} />
+          <AppIcon name="flame" size={ICON_SIZES.xl} color={colors.primary} />
         </View>
         <Text style={styles.loadingTitle}>{t.app.name}</Text>
         <ActivityIndicator
           size="large"
-          color={COLORS.primary}
+          color={colors.primary}
           style={styles.loadingSpinner}
         />
       </View>
@@ -256,13 +269,13 @@ export default function AppNavigator() {
     <AppStack.Navigator
       screenOptions={{
         headerStyle: {
-          backgroundColor: COLORS.surface,
+          backgroundColor: colors.surface,
         },
-        headerTintColor: COLORS.primary,
+        headerTintColor: colors.primary,
         headerTitleStyle: {
           ...TYPOGRAPHY.subtitle,
           fontWeight: FONT_WEIGHTS.bold,
-          color: COLORS.textPrimary,
+          color: colors.textPrimary,
         },
         headerShadowVisible: false,
         headerBackTitle: t.common.back,
@@ -342,32 +355,34 @@ export default function AppNavigator() {
   );
 }
 
-const styles = StyleSheet.create({
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.background,
-    padding: SPACING.lg,
-  },
-  loadingBadge: {
-    width: COMPONENT_SIZES.badgeContainerSize,
-    height: COMPONENT_SIZES.badgeContainerSize,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primaryLight,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: SPACING.sm,
-  },
-  loadingTitle: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.primary,
-  },
-  loadingSpinner: {
-    marginTop: SPACING.md,
-  },
-  tabLabel: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    loadingContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: colors.background,
+      padding: SPACING.lg,
+    },
+    loadingBadge: {
+      width: COMPONENT_SIZES.badgeContainerSize,
+      height: COMPONENT_SIZES.badgeContainerSize,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primaryLight,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginBottom: SPACING.sm,
+    },
+    loadingTitle: {
+      ...TYPOGRAPHY.heading,
+      color: colors.primary,
+    },
+    loadingSpinner: {
+      marginTop: SPACING.md,
+    },
+    tabLabel: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+  });
+}

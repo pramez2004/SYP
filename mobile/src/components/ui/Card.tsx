@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Pressable,
@@ -10,11 +10,12 @@ import {
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   MOTION,
   SHADOWS,
   SPACING,
+  ThemeColors,
 } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { useReducedMotion } from './useReducedMotion';
 
 export type CardVariant = 'default' | 'elevated' | 'outlined';
@@ -32,26 +33,28 @@ export interface CardProps {
   testID?: string;
 }
 
-const VARIANT_STYLES: Record<CardVariant, ViewStyle> = {
-  default: {
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.divider,
-    ...SHADOWS.md,
-  },
-  elevated: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    ...SHADOWS.sm,
-  },
-  outlined: {
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    ...SHADOWS.none,
-  },
-};
+function getVariantStyles(colors: ThemeColors): Record<CardVariant, ViewStyle> {
+  return {
+    default: {
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.divider,
+      ...SHADOWS.md,
+    },
+    elevated: {
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      ...SHADOWS.sm,
+    },
+    outlined: {
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      ...SHADOWS.none,
+    },
+  };
+}
 
 export function Card({
   children,
@@ -65,6 +68,9 @@ export function Card({
   accessibilityHint,
   testID,
 }: CardProps) {
+  const { colors } = useTheme();
+  const variantStyles = useMemo(() => getVariantStyles(colors), [colors]);
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const reduceMotion = useReducedMotion();
   const scaleAnim = useRef(new Animated.Value(MOTION.scaleReset)).current;
   const [pressed, setPressed] = useState(false);
@@ -74,7 +80,7 @@ export function Card({
   if (!onPress) {
     return (
       <View
-        style={[styles.base, VARIANT_STYLES[variant], paddingStyle, style]}
+        style={[styles.base, variantStyles[variant], paddingStyle, style]}
         testID={testID}
       >
         {children}
@@ -125,7 +131,7 @@ export function Card({
         testID={testID}
         style={[
           styles.base,
-          VARIANT_STYLES[variant],
+          variantStyles[variant],
           paddingStyle,
           style,
           pressed && (pressedStyle ?? styles.pressed),
@@ -137,11 +143,13 @@ export function Card({
   );
 }
 
-const styles = StyleSheet.create({
-  base: {
-    borderRadius: BORDER_RADIUS.lg,
-  },
-  pressed: {
-    backgroundColor: COLORS.surfaceElevated,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    base: {
+      borderRadius: BORDER_RADIUS.lg,
+    },
+    pressed: {
+      backgroundColor: colors.surfaceElevated,
+    },
+  });
+}

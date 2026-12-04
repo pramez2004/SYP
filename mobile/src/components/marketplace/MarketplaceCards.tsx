@@ -1,15 +1,16 @@
-import React, { memo } from 'react';
+import React, { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { AppIcon, Card } from '../ui';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   FONT_WEIGHTS,
   ICON_SIZES,
   SPACING,
+  ThemeColors,
   TYPOGRAPHY,
 } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Product, ShopSummary } from '../../types/api';
 import {
   formatCurrencyNPR,
@@ -39,6 +40,9 @@ export const ProductCard = memo(function ProductCard({
   showShopInfo = true,
   onPress,
 }: ProductCardProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const displayName = getLocalizedProductName(product, language);
   const hasDiscount =
     product.discount_price !== null &&
@@ -61,19 +65,19 @@ export const ProductCard = memo(function ProductCard({
   const statusConfig = !product.is_available
     ? {
         label: unavailableLabel || outOfStockLabel,
-        bg: COLORS.statusEndedBg,
-        fg: COLORS.statusEndedText,
+        bg: colors.statusEndedBg,
+        fg: colors.statusEndedText,
       }
     : product.in_stock
       ? {
           label: inStockLabel,
-          bg: COLORS.successLight,
-          fg: COLORS.success,
+          bg: colors.successLight,
+          fg: colors.success,
         }
       : {
           label: outOfStockLabel,
-          bg: COLORS.errorLight,
-          fg: COLORS.errorDark,
+          bg: colors.errorLight,
+          fg: colors.errorDark,
         };
 
   return (
@@ -101,7 +105,7 @@ export const ProductCard = memo(function ProductCard({
 
       {showShopInfo ? (
         <View style={styles.metaRow}>
-          <AppIcon name="storefront" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
+          <AppIcon name="storefront" size={ICON_SIZES.xs} color={colors.textSecondary} />
           <Text numberOfLines={1} style={styles.metaText}>
             {product.shop_name}
             {displayCity ? ` · ${displayCity}` : ''}
@@ -139,6 +143,8 @@ export const ShopCard = memo(function ShopCard({
   productCountLabel,
   onPress,
 }: ShopCardProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const displayCity = localizeCity(shop.city, language);
 
   return (
@@ -155,7 +161,7 @@ export const ShopCard = memo(function ShopCard({
         </Text>
         {shop.is_verified ? (
           <View style={styles.verifiedBadge}>
-            <AppIcon name="verified" size={ICON_SIZES.xs} color={COLORS.success} />
+            <AppIcon name="verified" size={ICON_SIZES.xs} color={colors.success} />
             <Text
               numberOfLines={1}
               maxFontSizeMultiplier={1.4}
@@ -169,14 +175,14 @@ export const ShopCard = memo(function ShopCard({
 
       <View style={styles.shopFooterRow}>
         <View style={styles.cityChip}>
-          <AppIcon name="pin" size={ICON_SIZES.xs} color={COLORS.secondary} />
+          <AppIcon name="pin" size={ICON_SIZES.xs} color={colors.secondary} />
           <Text numberOfLines={1} style={styles.cityChipText}>
             {displayCity}
           </Text>
         </View>
 
         <View style={styles.countChip}>
-          <AppIcon name="package" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
+          <AppIcon name="package" size={ICON_SIZES.xs} color={colors.textSecondary} />
           <Text numberOfLines={1} style={styles.countChipText}>
             {productCountLabel}
           </Text>
@@ -186,113 +192,115 @@ export const ShopCard = memo(function ShopCard({
   );
 });
 
-const styles = StyleSheet.create({
-  card: {
-    marginBottom: SPACING.sm,
-  },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-  },
-  titleText: {
-    flex: 1,
-    minWidth: SPACING.xxl * 2,
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-  },
-  statusBadge: {
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-    flexShrink: 0,
-  },
-  statusText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    marginTop: SPACING.xs,
-  },
-  metaText: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-  priceRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-    marginTop: SPACING.sm,
-  },
-  priceText: {
-    ...TYPOGRAPHY.title,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primary,
-  },
-  strikePriceText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    textDecorationLine: 'line-through',
-  },
-  unitText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-    flexShrink: 1,
-  },
-  verifiedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.successLight,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-    flexShrink: 0,
-  },
-  verifiedBadgeText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.success,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  shopFooterRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    marginTop: SPACING.sm,
-  },
-  cityChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-  },
-  cityChipText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.secondary,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  countChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    paddingVertical: SPACING.xs,
-  },
-  countChipText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    card: {
+      marginBottom: SPACING.sm,
+    },
+    topRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+    },
+    titleText: {
+      flex: 1,
+      minWidth: SPACING.xxl * 2,
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+    },
+    statusBadge: {
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      borderRadius: BORDER_RADIUS.full,
+      flexShrink: 0,
+    },
+    statusText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    metaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      marginTop: SPACING.xs,
+    },
+    metaText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    priceRow: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+      marginTop: SPACING.sm,
+    },
+    priceText: {
+      ...TYPOGRAPHY.title,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.primary,
+    },
+    strikePriceText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      textDecorationLine: 'line-through',
+    },
+    unitText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+      flexShrink: 1,
+    },
+    verifiedBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.successLight,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      borderRadius: BORDER_RADIUS.full,
+      flexShrink: 0,
+    },
+    verifiedBadgeText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.success,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    shopFooterRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      marginTop: SPACING.sm,
+    },
+    cityChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+    },
+    cityChipText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.secondary,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    countChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      paddingVertical: SPACING.xs,
+    },
+    countChipText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+  });
+}

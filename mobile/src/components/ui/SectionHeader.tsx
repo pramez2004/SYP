@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleProp, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
-import { COLORS, SPACING, TYPOGRAPHY } from '../../constants/theme';
+import { SPACING, ThemeColors, TYPOGRAPHY } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 
 export interface SectionHeaderProps {
   title: string;
@@ -19,6 +20,9 @@ export function SectionHeader({
   style,
   titleStyle,
 }: SectionHeaderProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   return (
     <View style={[styles.container, style]}>
       <View style={styles.topRow}>
@@ -35,38 +39,40 @@ export function SectionHeader({
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    marginBottom: SPACING.md,
-  },
-  topRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-  },
-  titleRow: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  iconWrap: {
-    flexShrink: 0,
-  },
-  title: {
-    ...TYPOGRAPHY.title,
-    color: COLORS.secondary,
-    flexShrink: 1,
-  },
-  actionWrap: {
-    flexShrink: 0,
-  },
-  subtitle: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xs,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: {
+      marginBottom: SPACING.md,
+    },
+    topRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+    },
+    titleRow: {
+      flex: 1,
+      minWidth: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+    },
+    iconWrap: {
+      flexShrink: 0,
+    },
+    title: {
+      ...TYPOGRAPHY.title,
+      color: colors.secondary,
+      flexShrink: 1,
+    },
+    actionWrap: {
+      flexShrink: 0,
+    },
+    subtitle: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginTop: SPACING.xs,
+    },
+  });
+}

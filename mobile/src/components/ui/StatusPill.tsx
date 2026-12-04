@@ -1,13 +1,14 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleProp, StyleSheet, Text, TextStyle, View, ViewStyle } from 'react-native';
 import {
   BORDER_RADIUS,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   SPACING,
+  ThemeColors,
   TYPOGRAPHY,
 } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 
 export type StatusPillVariant = 'today' | 'tomorrow' | 'upcoming' | 'ended';
 
@@ -31,27 +32,29 @@ export function getStatusPillVariant(daysUntil: number): StatusPillVariant {
   return 'upcoming';
 }
 
-const PILL_STYLES: Record<
+function getPillStyles(colors: ThemeColors): Record<
   StatusPillVariant,
   { backgroundColor: string; textColor: string }
-> = {
-  today: {
-    backgroundColor: COLORS.statusTodayBg,
-    textColor: COLORS.statusTodayText,
-  },
-  tomorrow: {
-    backgroundColor: COLORS.statusTomorrowBg,
-    textColor: COLORS.statusTomorrowText,
-  },
-  upcoming: {
-    backgroundColor: COLORS.statusUpcomingBg,
-    textColor: COLORS.statusUpcomingText,
-  },
-  ended: {
-    backgroundColor: COLORS.statusEndedBg,
-    textColor: COLORS.statusEndedText,
-  },
-};
+> {
+  return {
+    today: {
+      backgroundColor: colors.statusTodayBg,
+      textColor: colors.statusTodayText,
+    },
+    tomorrow: {
+      backgroundColor: colors.statusTomorrowBg,
+      textColor: colors.statusTomorrowText,
+    },
+    upcoming: {
+      backgroundColor: colors.statusUpcomingBg,
+      textColor: colors.statusUpcomingText,
+    },
+    ended: {
+      backgroundColor: colors.statusEndedBg,
+      textColor: colors.statusEndedText,
+    },
+  };
+}
 
 export function StatusPill({
   label,
@@ -62,9 +65,11 @@ export function StatusPill({
   textStyle,
   testID,
 }: StatusPillProps) {
+  const { colors } = useTheme();
+  const pillStyles = useMemo(() => getPillStyles(colors), [colors]);
   const resolvedVariant =
     variant ?? (typeof daysUntil === 'number' ? getStatusPillVariant(daysUntil) : 'upcoming');
-  const palette = PILL_STYLES[resolvedVariant];
+  const palette = pillStyles[resolvedVariant];
 
   return (
     <View

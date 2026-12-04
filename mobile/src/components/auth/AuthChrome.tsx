@@ -1,17 +1,18 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Pressable, StatusBar, StyleSheet, Text, View } from 'react-native';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SHADOWS,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { AppIcon } from '../ui';
 
 export function getAuthTopPadding(insetTop: number): number {
@@ -33,6 +34,9 @@ export function AuthTopBar({
   onBack,
   backLabel,
 }: AuthTopBarProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   return (
     <View style={styles.topBar}>
       {onBack ? (
@@ -48,7 +52,7 @@ export function AuthTopBar({
           <AppIcon
             name="arrow-left"
             size={ICON_SIZES.sm}
-            color={COLORS.textPrimary}
+            color={colors.textPrimary}
           />
           {backLabel ? (
             <Text numberOfLines={1} style={styles.backText}>
@@ -69,7 +73,7 @@ export function AuthTopBar({
           pressed && styles.controlPressed,
         ]}
       >
-        <AppIcon name="globe" size={ICON_SIZES.sm} color={COLORS.primary} />
+        <AppIcon name="globe" size={ICON_SIZES.sm} color={colors.primary} />
         <Text numberOfLines={1} style={styles.langText}>
           {languageLabel}
         </Text>
@@ -84,6 +88,9 @@ interface FeedbackBannerProps {
 }
 
 export function FeedbackBanner({ message, variant }: FeedbackBannerProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   if (!message) return null;
 
   const isError = variant === 'error';
@@ -99,7 +106,7 @@ export function FeedbackBanner({ message, variant }: FeedbackBannerProps) {
         <AppIcon
           name={isError ? 'alert' : 'check'}
           size={ICON_SIZES.sm}
-          color={isError ? COLORS.errorDark : COLORS.success}
+          color={isError ? colors.errorDark : colors.success}
         />
       </View>
       <Text
@@ -127,6 +134,9 @@ export function PasswordToggle({
   showLabel,
   hideLabel,
 }: PasswordToggleProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   return (
     <Pressable
       onPress={onToggle}
@@ -140,103 +150,105 @@ export function PasswordToggle({
       <AppIcon
         name={visible ? 'eye-off' : 'eye'}
         size={ICON_SIZES.sm}
-        color={COLORS.textSecondary}
+        color={colors.textSecondary}
       />
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
-  topBar: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  backButton: {
-    minHeight: TOUCH_TARGET.min,
-    minWidth: TOUCH_TARGET.min,
-    flexShrink: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.sm,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  backText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.medium,
-    color: COLORS.textPrimary,
-    flexShrink: 1,
-  },
-  langPill: {
-    minWidth: TOUCH_TARGET.min,
-    minHeight: TOUCH_TARGET.min,
-    flexShrink: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.surface,
-    paddingHorizontal: SPACING.md,
-    borderRadius: BORDER_RADIUS.full,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    ...SHADOWS.sm,
-  },
-  langText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.primary,
-    fontWeight: FONT_WEIGHTS.semibold,
-    flexShrink: 1,
-  },
-  controlPressed: {
-    opacity: OPACITY.pressed,
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  banner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: SPACING.sm,
-    padding: SPACING.md,
-    borderRadius: BORDER_RADIUS.md,
-    borderLeftWidth: BORDER_WIDTH.focus * 2,
-    marginBottom: SPACING.md,
-  },
-  errorBanner: {
-    backgroundColor: COLORS.errorLight,
-    borderLeftColor: COLORS.error,
-  },
-  successBanner: {
-    backgroundColor: COLORS.successLight,
-    borderLeftColor: COLORS.success,
-  },
-  bannerIcon: {
-    marginTop: SPACING.xxs,
-    flexShrink: 0,
-  },
-  bannerText: {
-    flex: 1,
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  errorBannerText: {
-    color: COLORS.errorDark,
-  },
-  successBannerText: {
-    color: COLORS.success,
-  },
-  eyeButton: {
-    minWidth: TOUCH_TARGET.min,
-    minHeight: TOUCH_TARGET.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: -SPACING.sm,
-    borderRadius: BORDER_RADIUS.md,
-  },
-  eyeButtonPressed: {
-    backgroundColor: COLORS.surfaceElevated,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    topBar: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      marginBottom: SPACING.md,
+    },
+    backButton: {
+      minHeight: TOUCH_TARGET.min,
+      minWidth: TOUCH_TARGET.min,
+      flexShrink: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      paddingHorizontal: SPACING.sm,
+      borderRadius: BORDER_RADIUS.full,
+    },
+    backText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.medium,
+      color: colors.textPrimary,
+      flexShrink: 1,
+    },
+    langPill: {
+      minWidth: TOUCH_TARGET.min,
+      minHeight: TOUCH_TARGET.min,
+      flexShrink: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.surface,
+      paddingHorizontal: SPACING.md,
+      borderRadius: BORDER_RADIUS.full,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      ...SHADOWS.sm,
+    },
+    langText: {
+      ...TYPOGRAPHY.body,
+      color: colors.primary,
+      fontWeight: FONT_WEIGHTS.semibold,
+      flexShrink: 1,
+    },
+    controlPressed: {
+      opacity: OPACITY.pressed,
+      backgroundColor: colors.surfaceElevated,
+    },
+    banner: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: SPACING.sm,
+      padding: SPACING.md,
+      borderRadius: BORDER_RADIUS.md,
+      borderLeftWidth: BORDER_WIDTH.focus * 2,
+      marginBottom: SPACING.md,
+    },
+    errorBanner: {
+      backgroundColor: colors.errorLight,
+      borderLeftColor: colors.error,
+    },
+    successBanner: {
+      backgroundColor: colors.successLight,
+      borderLeftColor: colors.success,
+    },
+    bannerIcon: {
+      marginTop: SPACING.xxs,
+      flexShrink: 0,
+    },
+    bannerText: {
+      flex: 1,
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    errorBannerText: {
+      color: colors.errorDark,
+    },
+    successBannerText: {
+      color: colors.success,
+    },
+    eyeButton: {
+      minWidth: TOUCH_TARGET.min,
+      minHeight: TOUCH_TARGET.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginRight: -SPACING.sm,
+      borderRadius: BORDER_RADIUS.md,
+    },
+    eyeButtonPressed: {
+      backgroundColor: colors.surfaceElevated,
+    },
+  });
+}
