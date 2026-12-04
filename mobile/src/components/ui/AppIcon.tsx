@@ -62,7 +62,12 @@ export type AppIconName =
   | 'auto-fix'
   | 'chat-plus'
   | 'filter'
-  | 'palette';
+  | 'palette'
+  | 'settings'
+  | 'help-circle'
+  | 'mail'
+  | 'file-document'
+  | 'shield-check';
 
 export interface AppIconProps {
   name: AppIconName;
@@ -132,6 +137,11 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
   'chat-plus': 'chat-plus-outline',
   filter: 'filter-variant',
   palette: 'palette-outline',
+  settings: 'cog-outline',
+  'help-circle': 'help-circle-outline',
+  mail: 'email-outline',
+  'file-document': 'file-document-outline',
+  'shield-check': 'shield-check-outline',
 };
 
 /**
