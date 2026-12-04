@@ -103,6 +103,7 @@ export const en = {
     nextYear: 'Next year',
     previousMonth: 'Previous month',
     nextMonth: 'Next month',
+    selectMonthYear: 'Select BS Month & Year',
     jumpToday: 'Today',
     selectedDayEmpty: 'No major festival on this date.',
     festivalsThisMonth: 'Festivals This Month',
