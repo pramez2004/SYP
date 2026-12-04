@@ -13,7 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FestivalListCard } from '../components/festivals/FestivalListCard';
 import { FestivalListSkeleton } from '../components/festivals/FestivalSkeletons';
 import {
-  TraditionFilterBar,
+  TraditionFilterButton,
   TraditionFilterValue,
 } from '../components/festivals/TraditionFilterBar';
 import {
@@ -561,22 +561,28 @@ export default function CalendarScreen({ navigation }: any) {
         <ScreenHeader
           title={t.tabs.calendar}
           rightAccessory={
-            <Pressable
-              onPress={handleJumpToday}
-              accessibilityRole="button"
-              accessibilityLabel={t.festivals.jumpToday}
-              style={({ pressed }) => [
-                styles.todayBtn,
-                pressed && styles.controlPressed,
-              ]}
-            >
-              <AppIcon
-                name="calendar"
-                size={ICON_SIZES.xs}
-                color={COLORS.primaryDark}
+            <View style={styles.headerActions}>
+              <TraditionFilterButton
+                selected={selectedTradition}
+                onSelect={setSelectedTradition}
               />
-              <Text style={styles.todayBtnText}>{t.festivals.jumpToday}</Text>
-            </Pressable>
+              <Pressable
+                onPress={handleJumpToday}
+                accessibilityRole="button"
+                accessibilityLabel={t.festivals.jumpToday}
+                style={({ pressed }) => [
+                  styles.todayBtn,
+                  pressed && styles.controlPressed,
+                ]}
+              >
+                <AppIcon
+                  name="calendar"
+                  size={ICON_SIZES.xs}
+                  color={COLORS.primaryDark}
+                />
+                <Text style={styles.todayBtnText}>{t.festivals.jumpToday}</Text>
+              </Pressable>
+            </View>
           }
         />
 
@@ -646,14 +652,6 @@ export default function CalendarScreen({ navigation }: any) {
             </View>
           </Card>
         </View>
-
-        {/* Tradition Filter Chips */}
-        <TraditionFilterBar
-          selected={selectedTradition}
-          onSelect={setSelectedTradition}
-          contentPaddingHorizontal={SPACING.md}
-          style={styles.traditionFilterBar}
-        />
 
         {/* 7-Column BS Monthly Grid */}
         <View style={styles.gridWrap}>
@@ -1103,11 +1101,15 @@ const styles = StyleSheet.create({
     fontWeight: FONT_WEIGHTS.bold,
     color: COLORS.primaryDark,
   },
+  headerActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: SPACING.xs,
+  },
   monthBarWrap: {
     paddingHorizontal: SPACING.md,
-    marginBottom: SPACING.sm,
-  },
-  traditionFilterBar: {
     marginBottom: SPACING.sm,
   },
   monthBarCard: {

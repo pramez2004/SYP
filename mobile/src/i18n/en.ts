@@ -120,6 +120,9 @@ export const en = {
     viewDetailsCta: 'View Details',
     exploreCalendar: 'Open BS Calendar',
     traditionLabel: 'Tradition',
+    filter: 'Filter',
+    filterByTradition: 'Filter by Tradition',
+    allTraditions: 'All Traditions',
     noTraditionUpcoming: 'No upcoming festivals found for this tradition.',
     traditions: {
       all: 'All',

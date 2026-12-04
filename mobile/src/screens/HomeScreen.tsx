@@ -11,7 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FestivalListCard } from '../components/festivals/FestivalListCard';
 import { HomeSkeleton } from '../components/festivals/FestivalSkeletons';
 import {
-  TraditionFilterBar,
+  TraditionFilterButton,
   TraditionFilterValue,
 } from '../components/festivals/TraditionFilterBar';
 import {
@@ -355,24 +355,24 @@ export default function HomeScreen({ navigation }: any) {
       ) : null}
 
       {!loading && !errorMessage ? (
-        <View>
-          <TraditionFilterBar
-            selected={selectedTradition}
-            onSelect={setSelectedTradition}
+        <View style={styles.sectionHeaderWrap}>
+          <SectionHeader
+            title={t.festivals.upcoming}
+            icon={
+              <AppIcon
+                name="calendar"
+                size={ICON_SIZES.md}
+                color={COLORS.secondary}
+              />
+            }
+            action={
+              <TraditionFilterButton
+                selected={selectedTradition}
+                onSelect={setSelectedTradition}
+              />
+            }
+            style={styles.sectionHeader}
           />
-          <View style={styles.sectionHeaderWrap}>
-            <SectionHeader
-              title={t.festivals.upcoming}
-              icon={
-                <AppIcon
-                  name="calendar"
-                  size={ICON_SIZES.md}
-                  color={COLORS.secondary}
-                />
-              }
-              style={styles.sectionHeader}
-            />
-          </View>
         </View>
       ) : null}
     </View>

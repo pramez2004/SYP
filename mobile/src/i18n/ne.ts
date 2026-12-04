@@ -120,6 +120,9 @@ export const ne = {
     viewDetailsCta: 'विवरण हेर्नुहोस्',
     exploreCalendar: 'पात्रो हेर्नुहोस्',
     traditionLabel: 'परम्परा',
+    filter: 'छान्नुहोस्',
+    filterByTradition: 'परम्परा अनुसार छान्नुहोस्',
+    allTraditions: 'सबै परम्पराहरू',
     noTraditionUpcoming: 'यस परम्परामा आगामी चाडपर्व भेटिएन।',
     traditions: {
       all: 'सबै',
