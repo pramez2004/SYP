@@ -64,6 +64,7 @@ export const COLORS = {
   medallionRing: PALETTE.medallionRing,
   medallionInnerRing: PALETTE.medallionInnerRing,
   heroGoldOrnament: PALETTE.heroGoldOrnament,
+  modalBackdrop: 'rgba(24, 24, 27, 0.45)',
 
   // Surfaces — Warm Ivory & Warm Parchment
   background: PALETTE.ivory50,

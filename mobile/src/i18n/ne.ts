@@ -103,6 +103,7 @@ export const ne = {
     nextYear: 'अर्को वर्ष',
     previousMonth: 'अघिल्लो महिना',
     nextMonth: 'अर्को महिना',
+    selectMonthYear: 'वि.सं. महिना र वर्ष छान्नुहोस्',
     jumpToday: 'आज',
     selectedDayEmpty: 'यस मितिमा कुनै मुख्य चाडपर्व राखिएको छैन।',
     festivalsThisMonth: 'यस महिनाका चाडपर्व',

@@ -1,11 +1,19 @@
-export const MIN_BS_YEAR = 2080;
-export const MAX_BS_YEAR = 2086;
+export const MIN_BS_YEAR = 2075;
+export const MAX_BS_YEAR = 2090;
 
 /**
- * Verified Bikram Sambat month lengths (Baisakh..Chaitra, 12 months) for 2080-2086 BS.
- * Anchor: 2080-01-01 BS === 2023-04-14 AD.
+ * Verified Bikram Sambat month lengths (Baisakh..Chaitra, 12 months) for 2075-2090 BS.
+ * Anchors:
+ *   2075-01-01 BS === 2018-04-14 AD
+ *   2080-01-01 BS === 2023-04-14 AD
+ *   2084-01-01 BS === 2027-04-14 AD
  */
 export const BS_MONTH_DAYS: Record<number, readonly number[]> = {
+  2075: [31, 31, 32, 31, 31, 31, 30, 29, 30, 29, 30, 30],
+  2076: [31, 32, 31, 32, 31, 30, 30, 30, 29, 29, 30, 30],
+  2077: [31, 32, 31, 32, 31, 30, 30, 30, 29, 30, 29, 31],
+  2078: [31, 31, 31, 32, 31, 31, 30, 29, 30, 29, 30, 30],
+  2079: [31, 31, 32, 31, 31, 31, 30, 29, 30, 29, 30, 30],
   2080: [31, 32, 31, 32, 31, 30, 30, 30, 29, 29, 30, 30],
   2081: [31, 31, 32, 32, 31, 30, 30, 30, 29, 30, 30, 30],
   2082: [30, 32, 31, 32, 31, 30, 30, 30, 29, 30, 30, 30],
@@ -13,6 +21,10 @@ export const BS_MONTH_DAYS: Record<number, readonly number[]> = {
   2084: [31, 31, 32, 31, 31, 30, 30, 30, 29, 30, 30, 30],
   2085: [31, 32, 31, 32, 30, 31, 30, 30, 29, 30, 30, 30],
   2086: [30, 32, 31, 32, 31, 30, 30, 30, 29, 30, 30, 30],
+  2087: [31, 31, 32, 31, 31, 31, 30, 30, 29, 30, 30, 30],
+  2088: [30, 31, 32, 32, 30, 31, 30, 30, 29, 30, 30, 30],
+  2089: [30, 32, 31, 32, 31, 30, 30, 30, 29, 30, 30, 30],
+  2090: [30, 32, 31, 32, 31, 30, 30, 30, 29, 30, 30, 30],
 };
 
 export const BS_MONTH_NAMES_EN = [
@@ -86,7 +98,39 @@ export const WEEKDAYS_FULL_NE = [
 const NEPALI_DIGITS = ['०', '१', '२', '३', '४', '५', '६', '७', '८', '९'] as const;
 const MS_PER_DAY = 86_400_000;
 const KATHMANDU_OFFSET_MS = (5 * 60 + 45) * 60 * 1000;
-const ANCHOR_AD_UTC_MS = Date.UTC(2023, 3, 14); // 2023-04-14 === 2080-01-01 BS
+const ANCHOR_AD_UTC_MS = Date.UTC(2018, 3, 14); // 2018-04-14 === 2075-01-01 BS
+
+// Precomputed cumulative offsets (offset-table architecture inspired by nepali-date-converter)
+interface YearOffsetEntry {
+  year: number;
+  startOffset: number;
+  totalDays: number;
+  cumulativeMonthOffsets: readonly number[]; // length 12: cumulative days before month mIdx
+}
+
+const BS_YEAR_ENTRIES: YearOffsetEntry[] = [];
+const BS_YEAR_OFFSET_MAP = new Map<number, YearOffsetEntry>();
+
+let runningOffset = 0;
+for (let y = MIN_BS_YEAR; y <= MAX_BS_YEAR; y += 1) {
+  const months = BS_MONTH_DAYS[y];
+  const cumMonths: number[] = [];
+  let inYear = 0;
+  for (let m = 0; m < 12; m += 1) {
+    cumMonths.push(inYear);
+    inYear += months[m];
+  }
+  const entry: YearOffsetEntry = {
+    year: y,
+    startOffset: runningOffset,
+    totalDays: inYear,
+    cumulativeMonthOffsets: cumMonths,
+  };
+  BS_YEAR_ENTRIES.push(entry);
+  BS_YEAR_OFFSET_MAP.set(y, entry);
+  runningOffset += inYear;
+}
+const TOTAL_SUPPORTED_DAYS = runningOffset;
 
 export interface AdDateInfo {
   year: number;
@@ -114,6 +158,7 @@ export interface BsGridCell {
   adDay: number;
   adMonthShort: string;
   weekday: number;
+  isCurrentMonth: boolean;
   isSaturday: boolean;
   isToday: boolean;
 }
@@ -127,12 +172,21 @@ export interface BsMonthGridResult {
   bsYear: number;
   bsMonth: number;
   daysInMonth: number;
-  cells: (BsGridCell | null)[];
+  cells: BsGridCell[];
   spanningAdMonths: SpanningAdMonth[];
   spanningAdTitle: string;
   firstAdIso: string;
   lastAdIso: string;
 }
+
+export type BsMonthGrid = BsMonthGridResult;
+
+interface CachedMonthGridEntry {
+  todayIso: string;
+  grid: BsMonthGrid;
+}
+
+const MONTH_GRID_CACHE = new Map<string, CachedMonthGridEntry>();
 
 export function toNepaliDigits(value: number | string): string {
   return String(value).replace(/\d/g, (digit) => NEPALI_DIGITS[Number(digit)] ?? digit);
@@ -155,7 +209,9 @@ export function getKathmanduTodayIso(): string {
 export function getDaysInBsMonth(year: number, month: number): number {
   const yearMonths = BS_MONTH_DAYS[year];
   if (!yearMonths || month < 1 || month > 12) {
-    throw new RangeError(`BS date out of supported range (${MIN_BS_YEAR}-${MAX_BS_YEAR}): ${year}-${month}`);
+    throw new RangeError(
+      `BS date out of supported range (${MIN_BS_YEAR}-${MAX_BS_YEAR}): ${year}-${month}`,
+    );
   }
   return yearMonths[month - 1];
 }
@@ -166,16 +222,9 @@ export function bsToAd(year: number, month: number, day: number): AdDateInfo {
     throw new RangeError(`Invalid BS day ${day} for ${year}-${month} (max ${monthDays})`);
   }
 
-  let offsetDays = 0;
-  for (let y = MIN_BS_YEAR; y < year; y += 1) {
-    for (let m = 0; m < 12; m += 1) {
-      offsetDays += BS_MONTH_DAYS[y][m];
-    }
-  }
-  for (let m = 1; m < month; m += 1) {
-    offsetDays += BS_MONTH_DAYS[year][m - 1];
-  }
-  offsetDays += day - 1;
+  const yearEntry = BS_YEAR_OFFSET_MAP.get(year)!;
+  const offsetDays =
+    yearEntry.startOffset + yearEntry.cumulativeMonthOffsets[month - 1] + (day - 1);
 
   const utcMs = ANCHOR_AD_UTC_MS + offsetDays * MS_PER_DAY;
   const d = new Date(utcMs);
@@ -206,33 +255,45 @@ function parseInputToUtcMs(input: Date | string): number {
 
 export function adToBs(input: Date | string): BsDateInfo {
   const utcMs = parseInputToUtcMs(input);
-  let remainingDays = Math.round((utcMs - ANCHOR_AD_UTC_MS) / MS_PER_DAY);
-  if (remainingDays < 0) {
-    throw new RangeError('AD date precedes supported 2080 BS calendar range');
+  const offsetDays = Math.round((utcMs - ANCHOR_AD_UTC_MS) / MS_PER_DAY);
+  if (offsetDays < 0) {
+    throw new RangeError(`AD date precedes supported ${MIN_BS_YEAR} BS calendar range`);
+  }
+  if (offsetDays >= TOTAL_SUPPORTED_DAYS) {
+    throw new RangeError(`AD date exceeds supported ${MAX_BS_YEAR} BS calendar range`);
   }
 
-  const weekday = new Date(utcMs).getUTCDay();
-
-  for (let year = MIN_BS_YEAR; year <= MAX_BS_YEAR; year += 1) {
-    const months = BS_MONTH_DAYS[year];
-    for (let mIdx = 0; mIdx < 12; mIdx += 1) {
-      const daysInMonth = months[mIdx];
-      if (remainingDays < daysInMonth) {
-        const month = mIdx + 1;
-        const day = remainingDays + 1;
-        return {
-          year,
-          month,
-          day,
-          iso: `${year}-${pad2(month)}-${pad2(day)}`,
-          weekday,
-        };
+  // Binary search on precomputed cumulative year offsets
+  let lo = 0;
+  let hi = BS_YEAR_ENTRIES.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const entry = BS_YEAR_ENTRIES[mid];
+    if (offsetDays < entry.startOffset) {
+      hi = mid - 1;
+    } else if (offsetDays >= entry.startOffset + entry.totalDays) {
+      lo = mid + 1;
+    } else {
+      const dayOfYear = offsetDays - entry.startOffset;
+      const monthLengths = BS_MONTH_DAYS[entry.year];
+      let mIdx = 0;
+      while (mIdx < 11 && dayOfYear >= entry.cumulativeMonthOffsets[mIdx + 1]) {
+        mIdx += 1;
       }
-      remainingDays -= daysInMonth;
+      const month = mIdx + 1;
+      const day = Math.min(monthLengths[mIdx], dayOfYear - entry.cumulativeMonthOffsets[mIdx] + 1);
+      const weekday = new Date(utcMs).getUTCDay();
+      return {
+        year: entry.year,
+        month,
+        day,
+        iso: `${entry.year}-${pad2(month)}-${pad2(day)}`,
+        weekday,
+      };
     }
   }
 
-  throw new RangeError('AD date exceeds supported 2086 BS calendar range');
+  throw new RangeError(`AD date outside supported ${MIN_BS_YEAR}-${MAX_BS_YEAR} BS calendar range`);
 }
 
 export function getKathmanduTodayBs(): BsDateInfo {
@@ -262,51 +323,82 @@ export function getWeekdayName(weekday: number, language: string): string {
   return language === 'ne' ? WEEKDAYS_FULL_NE[idx] : WEEKDAYS_FULL_EN[idx];
 }
 
-export function getBsMonthGrid(bsYear: number, bsMonth: number): BsMonthGridResult {
-  const daysInMonth = getDaysInBsMonth(bsYear, bsMonth);
-  const todayIso = getKathmanduTodayIso();
+function buildGridCell(
+  bsYear: number,
+  bsMonth: number,
+  bsDay: number,
+  dayUtcMs: number,
+  isCurrentMonth: boolean,
+  todayIso: string,
+): BsGridCell {
+  const d = new Date(dayUtcMs);
+  const adYear = d.getUTCFullYear();
+  const adMonth = d.getUTCMonth() + 1;
+  const adDay = d.getUTCDate();
+  const adDate = formatUtcIso(dayUtcMs);
+  const weekday = d.getUTCDay();
 
+  return {
+    bsYear,
+    bsMonth,
+    bsDay,
+    adDate,
+    adYear,
+    adMonth,
+    adDay,
+    adMonthShort: AD_MONTH_SHORT_EN[adMonth - 1],
+    weekday,
+    isCurrentMonth,
+    isSaturday: weekday === 6,
+    isToday: adDate === todayIso,
+  };
+}
+
+function buildBsMonthGrid(bsYear: number, bsMonth: number, todayIso: string): BsMonthGrid {
+  const daysInMonth = getDaysInBsMonth(bsYear, bsMonth);
   const firstAd = bsToAd(bsYear, bsMonth, 1);
   const startUtcMs = Date.UTC(firstAd.year, firstAd.month - 1, firstAd.day);
 
-  const cells: (BsGridCell | null)[] = [];
-  for (let i = 0; i < firstAd.weekday; i += 1) {
-    cells.push(null);
+  const cells: BsGridCell[] = [];
+
+  // Leading days from previous BS month so Sunday-Saturday grid has no blank gaps
+  const leadingCount = firstAd.weekday;
+  if (leadingCount > 0) {
+    const prevYear = bsMonth === 1 ? bsYear - 1 : bsYear;
+    const prevMonth = bsMonth === 1 ? 12 : bsMonth - 1;
+    // 2074 Chaitra ends 2018-04-13 AD (30 days); inside range use exact table
+    const prevMonthDays =
+      prevYear >= MIN_BS_YEAR ? getDaysInBsMonth(prevYear, prevMonth) : 30;
+    for (let i = leadingCount; i >= 1; i -= 1) {
+      const prevDay = prevMonthDays - i + 1;
+      const dayUtcMs = startUtcMs - i * MS_PER_DAY;
+      cells.push(buildGridCell(prevYear, prevMonth, prevDay, dayUtcMs, false, todayIso));
+    }
   }
 
+  // Current BS month days + track spanning AD months strictly for the active BS month
   const adMonthMap = new Map<string, SpanningAdMonth>();
-
   for (let bsDay = 1; bsDay <= daysInMonth; bsDay += 1) {
     const dayUtcMs = startUtcMs + (bsDay - 1) * MS_PER_DAY;
-    const d = new Date(dayUtcMs);
-    const adYear = d.getUTCFullYear();
-    const adMonth = d.getUTCMonth() + 1;
-    const adDay = d.getUTCDate();
-    const adDate = formatUtcIso(dayUtcMs);
-    const weekday = d.getUTCDay();
-
-    const key = `${adYear}-${adMonth}`;
+    const cell = buildGridCell(bsYear, bsMonth, bsDay, dayUtcMs, true, todayIso);
+    const key = `${cell.adYear}-${cell.adMonth}`;
     if (!adMonthMap.has(key)) {
-      adMonthMap.set(key, { year: adYear, month: adMonth });
+      adMonthMap.set(key, { year: cell.adYear, month: cell.adMonth });
     }
-
-    cells.push({
-      bsYear,
-      bsMonth,
-      bsDay,
-      adDate,
-      adYear,
-      adMonth,
-      adDay,
-      adMonthShort: AD_MONTH_SHORT_EN[adMonth - 1],
-      weekday,
-      isSaturday: weekday === 6,
-      isToday: adDate === todayIso,
-    });
+    cells.push(cell);
   }
 
-  while (cells.length % 7 !== 0) {
-    cells.push(null);
+  // Trailing days from next BS month to complete the final 7-day week row
+  const remainder = cells.length % 7;
+  if (remainder !== 0) {
+    const trailingCount = 7 - remainder;
+    const nextYear = bsMonth === 12 ? bsYear + 1 : bsYear;
+    const nextMonth = bsMonth === 12 ? 1 : bsMonth + 1;
+    const nextMonthStartMs = startUtcMs + daysInMonth * MS_PER_DAY;
+    for (let i = 0; i < trailingCount; i += 1) {
+      const dayUtcMs = nextMonthStartMs + i * MS_PER_DAY;
+      cells.push(buildGridCell(nextYear, nextMonth, i + 1, dayUtcMs, false, todayIso));
+    }
   }
 
   const spanningAdMonths = Array.from(adMonthMap.values());
@@ -324,9 +416,6 @@ export function getBsMonthGrid(bsYear: number, bsMonth: number): BsMonthGridResu
     }
   }
 
-  const firstCell = cells.find((c): c is BsGridCell => c !== null)!;
-  const lastCell = [...cells].reverse().find((c): c is BsGridCell => c !== null)!;
-
   return {
     bsYear,
     bsMonth,
@@ -334,7 +423,33 @@ export function getBsMonthGrid(bsYear: number, bsMonth: number): BsMonthGridResu
     cells,
     spanningAdMonths,
     spanningAdTitle,
-    firstAdIso: firstCell.adDate,
-    lastAdIso: lastCell.adDate,
+    firstAdIso: cells[0].adDate,
+    lastAdIso: cells[cells.length - 1].adDate,
   };
+}
+
+export function getBsMonthGrid(bsYear: number, bsMonth: number): BsMonthGridResult {
+  const key = `${bsYear}-${bsMonth}`;
+  const todayIso = getKathmanduTodayIso();
+  const cached = MONTH_GRID_CACHE.get(key);
+
+  if (cached) {
+    if (cached.todayIso === todayIso) {
+      return cached.grid;
+    }
+    const refreshed: BsMonthGrid = {
+      ...cached.grid,
+      cells: cached.grid.cells.map((cell) =>
+        cell.isToday === (cell.adDate === todayIso)
+          ? cell
+          : { ...cell, isToday: cell.adDate === todayIso },
+      ),
+    };
+    MONTH_GRID_CACHE.set(key, { todayIso, grid: refreshed });
+    return refreshed;
+  }
+
+  const grid = buildBsMonthGrid(bsYear, bsMonth, todayIso);
+  MONTH_GRID_CACHE.set(key, { todayIso, grid });
+  return grid;
 }
