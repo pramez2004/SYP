@@ -699,6 +699,58 @@ class AIAssistantTests(APITestCase):
         self.assertIn('NEVER use Markdown pipe tables', system_prompt)
         self.assertIn('रू.', system_prompt)
 
+    @override_settings(GROQ_API_KEY='test-groq-key')
+    @patch('apps.ai_assistant.groq_client.urllib.request.urlopen')
+    def test_chat_domain_guardrails_prompt_and_offline_refusal(self, mock_urlopen):
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+
+        # 1. Groq mode passes explicit domain guardrails and omits products for off-topic query
+        mock_urlopen.return_value = _mock_groq_urlopen_response(
+            {
+                'reply': (
+                    "Namaste! I'm Chaad Baad Saathi, focused on Nepali festivals, rituals, and puja "
+                    "shopping, so I can't help with GitHub. Ask me about Dashain, Tihar, or puja items!"
+                ),
+                'product_ids': [],
+            }
+        )
+        res_groq = self.client.post(url, {'message': 'What is GitHub?', 'language': 'en'}, format='json')
+        self.assertEqual(res_groq.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_groq.data['source'], 'groq')
+        self.assertEqual(res_groq.data['suggested_products'], [])
+
+        sent_messages = json.loads(mock_urlopen.call_args[0][0].data.decode('utf-8'))['messages']
+        system_prompt = sent_messages[0]['content']
+        user_payload = json.loads(sent_messages[-1]['content'])
+        self.assertIn('ALLOWED SCOPE', system_prompt)
+        self.assertIn('OFF-TOPIC', system_prompt)
+        self.assertIn('GitHub', system_prompt)
+        self.assertIn('"product_ids": []', system_prompt)
+        self.assertEqual(user_payload['retrieved_products'], [])
+
+        # 2. Offline fallback returns polite scope refusal with zero suggested products
+        with override_settings(GROQ_API_KEY=''):
+            res_offline_en = self.client.post(
+                url,
+                {'message': 'What is GitHub?', 'language': 'en'},
+                format='json',
+            )
+            self.assertEqual(res_offline_en.status_code, status.HTTP_200_OK)
+            self.assertEqual(res_offline_en.data['source'], 'local_fallback')
+            self.assertEqual(res_offline_en.data['suggested_products'], [])
+            self.assertIn('Chaad Baad Saathi', res_offline_en.data['reply'])
+
+            res_offline_ne = self.client.post(
+                url,
+                {'message': 'पाइथन कोडिङ के हो?', 'language': 'ne'},
+                format='json',
+            )
+            self.assertEqual(res_offline_ne.status_code, status.HTTP_200_OK)
+            self.assertEqual(res_offline_ne.data['source'], 'local_fallback')
+            self.assertEqual(res_offline_ne.data['suggested_products'], [])
+            self.assertIn('चाडबाड साथी', res_offline_ne.data['reply'])
+
     # ------------------------------------------------------------------
     # 2. POST /api/ai/seller-helper/
     # ------------------------------------------------------------------

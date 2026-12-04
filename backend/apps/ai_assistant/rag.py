@@ -128,6 +128,16 @@ FRIENDLY_GREETING_NE = (
     "नमस्ते! म चाडबाड साथी हुँ—नेपाली चाडपर्व, पूजा विधि वा "
     "पूजा सामग्रीबारे म कसरी सहयोग गर्न सक्छु?"
 )
+OFF_TOPIC_REFUSAL_EN = (
+    "Namaste! I'm Chaad Baad Saathi, focused on Nepali festivals, traditional life rituals, "
+    "puja samagri, and the Chaad Baad marketplace. I can't help with unrelated topics, but "
+    "feel free to ask me about festivals, rituals, or puja items!"
+)
+OFF_TOPIC_REFUSAL_NE = (
+    "नमस्ते! म चाडबाड साथी हुँ—नेपाली चाडपर्व, संस्कार तथा पूजा विधि, पूजा सामग्री र "
+    "चाडबाड बजारबारे मात्र सहयोग गर्न सक्छु। अन्य विषयमा सहयोग गर्न सक्दिनँ, तर चाडपर्व, "
+    "पूजा विधि वा आवश्यक सामग्रीबारे सोध्न सक्नुहुन्छ!"
+)
 
 DEFAULT_LOW_STOCK_THRESHOLD = 10
 UPCOMING_DEMAND_WINDOW_DAYS = 45
@@ -484,7 +494,8 @@ def _retrieve_chat_products(
     for prod in fuzzy_matches:
         _add_candidate(prod, 1)
 
-    if catalog_mode or len(candidates_by_id) < 8:
+    has_domain_match = bool(catalog_mode or festivals or life_rituals or candidates_by_id)
+    if has_domain_match and (catalog_mode or len(candidates_by_id) < 8):
         catalog_qs = verified_public_products_qs(city=None, max_budget=budget)
         for prod in catalog_qs:
             is_same_city = bool(clean_city and prod.shop.city.strip().lower() == clean_city)
@@ -515,9 +526,12 @@ def _build_local_chat_reply(
     *,
     life_rituals=None,
     is_greeting=False,
+    is_off_topic=False,
 ):
     if is_greeting:
         return FRIENDLY_GREETING_NE if language == 'ne' else FRIENDLY_GREETING_EN
+    if is_off_topic:
+        return OFF_TOPIC_REFUSAL_NE if language == 'ne' else OFF_TOPIC_REFUSAL_EN
 
     life_rituals = life_rituals or []
 
@@ -823,6 +837,19 @@ def answer_festival_chat(
         '"Hey wassup", "Hello", or "K cha?") like a real friendly assistant—do not repeat any rigid canned script, '
         'and return "product_ids": [] whenever no shopping, festival, or ritual items were asked for. '
         f'{lang_instruction} '
+        'ALLOWED SCOPE vs. OFF-TOPIC REFUSAL: '
+        '- ALLOWED: Casual greetings, small talk, and thanks; anything related to Nepali festivals (all 10 '
+        'traditions), traditional Nepali rituals/sanskars (Nwaran, Pasni, Bratabandha, Bel Bibaha, Janku, '
+        'Daily Puja, Sagun, etc.), BS/AD dates, festival foods and customs, puja samagri, substitutes, '
+        'budgets, local shops (Damak, Birtamod, Itahari), and how to use the Chaad Baad app (cart, COD '
+        'checkout, orders, seller verification). '
+        '- OFF-TOPIC (MUST POLITELY DECLINE): Coding/tech (e.g., GitHub, Python, React), general math or '
+        'school homework, movies, sports, politics, medical/legal advice, or anything unrelated to Nepali '
+        'festivals, culture, rituals, or Chaad Baad. '
+        '- HOW TO REFUSE: Reply warmly and concisely in the user\'s language (English, Devanagari Nepali, or '
+        'Romanized Nepali) without being robotic—state that you are Chaad Baad Saathi focused on Nepali '
+        'festivals, rituals, and puja shopping, decline the off-topic request without answering it, invite a '
+        'festival, ritual, or puja question, and ALWAYS return "product_ids": [] (never attach products). '
         'STRICT MOBILE FORMATTING RULES FOR "reply": NEVER use Markdown pipe tables ("| ... |", "---|---"), '
         '**bold** asterisks, __underlines__, ### headings, or internal database IDs (like "ID 5", "19 | ...") '
         'inside "reply"—database IDs belong ONLY in the JSON "product_ids" array, never in "reply". '
@@ -877,6 +904,13 @@ def answer_festival_chat(
             'source': 'groq',
         }
 
+    is_off_topic = (
+        not greeting
+        and not festivals
+        and not life_rituals
+        and not catalog_mode
+        and not products
+    )
     fallback_reply = _build_local_chat_reply(
         festivals,
         products,
@@ -885,10 +919,13 @@ def answer_festival_chat(
         city,
         life_rituals=life_rituals,
         is_greeting=greeting,
+        is_off_topic=is_off_topic,
     )
     return {
         'reply': fallback_reply,
-        'suggested_products': [] if greeting else _serialize_products(products[:4], request),
+        'suggested_products': (
+            [] if (greeting or is_off_topic) else _serialize_products(products[:4], request)
+        ),
         'source': 'local_fallback',
     }
 
