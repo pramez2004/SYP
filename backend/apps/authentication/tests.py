@@ -1,13 +1,21 @@
+from datetime import timedelta
+import re
+
 from django.urls import reverse
 from django.core import mail
 from django.contrib.auth import get_user_model
-from django.contrib.auth.tokens import default_token_generator
-from django.utils.http import urlsafe_base64_encode
-from django.utils.encoding import force_bytes
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from .models import PasswordResetOTP
+
 User = get_user_model()
+
+
+def _extract_otp(body):
+    match = re.search(r'Verification Code:\s*(\d{6})', body)
+    return match.group(1) if match else ''
 
 
 class AuthenticationTests(APITestCase):
@@ -167,11 +175,91 @@ class AuthenticationTests(APITestCase):
         blacklisted_refresh_res = self.client.post(self.refresh_url, {'refresh': active_refresh})
         self.assertIn(blacklisted_refresh_res.status_code, [status.HTTP_400_BAD_REQUEST, status.HTTP_401_UNAUTHORIZED])
 
+    def test_login_with_username_or_email_and_distinct_errors(self):
+        """
+        Login accepts case-insensitive username or email and returns distinct 401 messages
+        and error codes for unknown accounts, deactivated accounts, and wrong passwords.
+        """
+        User.objects.create_user(
+            username='RamShrestha',
+            email='Ram.Shrestha@Test.com',
+            password='StrongPassword123!',
+            role='customer',
+        )
+        User.objects.create_user(
+            username='disabled_user',
+            email='disabled@test.com',
+            password='StrongPassword123!',
+            role='customer',
+            is_active=False,
+        )
+
+        # 1. Case-insensitive username login succeeds
+        res_user = self.client.post(self.login_url, {
+            'username': 'ramshrestha',
+            'password': 'StrongPassword123!',
+        })
+        self.assertEqual(res_user.status_code, status.HTTP_200_OK)
+        self.assertIn('access', res_user.data)
+        self.assertIn('refresh', res_user.data)
+
+        # 2. Case-insensitive email login succeeds
+        res_email_lower = self.client.post(self.login_url, {
+            'username': 'ram.shrestha@test.com',
+            'password': 'StrongPassword123!',
+        })
+        self.assertEqual(res_email_lower.status_code, status.HTTP_200_OK)
+        self.assertIn('access', res_email_lower.data)
+
+        res_email_upper = self.client.post(self.login_url, {
+            'username': 'RAM.SHRESTHA@TEST.COM',
+            'password': 'StrongPassword123!',
+        })
+        self.assertEqual(res_email_upper.status_code, status.HTTP_200_OK)
+
+        # 3. Wrong password returns distinct 401 + code='incorrect_password'
+        res_bad_pw = self.client.post(self.login_url, {
+            'username': 'ram.shrestha@test.com',
+            'password': 'WrongPassword999!',
+        })
+        self.assertEqual(res_bad_pw.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(
+            str(res_bad_pw.data['detail']),
+            'The password you entered is incorrect. Please try again.',
+        )
+        self.assertEqual(str(res_bad_pw.data['code']), 'incorrect_password')
+
+        # 4. Unknown identifier returns distinct 401 + code='account_not_found'
+        res_unknown = self.client.post(self.login_url, {
+            'username': 'nonexistent@test.com',
+            'password': 'StrongPassword123!',
+        })
+        self.assertEqual(res_unknown.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(
+            str(res_unknown.data['detail']),
+            'No account found with that username or email.',
+        )
+        self.assertEqual(str(res_unknown.data['code']), 'account_not_found')
+
+        # 5. Deactivated account (by username or email) returns distinct 401 + code='account_inactive'
+        for ident in ('disabled_user', 'DISABLED@TEST.COM'):
+            res_inactive = self.client.post(self.login_url, {
+                'username': ident,
+                'password': 'StrongPassword123!',
+            })
+            self.assertEqual(res_inactive.status_code, status.HTTP_401_UNAUTHORIZED)
+            self.assertEqual(
+                str(res_inactive.data['detail']),
+                'This account has been deactivated. Please contact support.',
+            )
+            self.assertEqual(str(res_inactive.data['code']), 'account_inactive')
+
     def test_password_reset_request_and_confirm_flow(self):
         """
-        Requesting reset sends email with uid and token.
-        Non-existent email also returns 200 (prevents user enumeration).
-        Confirming reset with valid token resets password.
+        Requesting reset sends 6-digit hashed OTP email (and HTML part).
+        Non-existent email still returns 200 (prevents user enumeration).
+        Requesting again invalidates previous unused OTP.
+        Valid OTP resets password, marks OTP used, and rejects reuse / weak passwords.
         """
         user = User.objects.create_user(
             username='reset_user',
@@ -182,65 +270,166 @@ class AuthenticationTests(APITestCase):
         # 1. Non-existent email returns 200 without sending email
         nonexistent_res = self.client.post(self.password_reset_url, {'email': 'nobody@test.com'})
         self.assertEqual(nonexistent_res.status_code, status.HTTP_200_OK)
+        self.assertIn('detail', nonexistent_res.data)
         self.assertEqual(len(mail.outbox), 0)
 
-        # 2. Existing email returns 200 and sends email
-        exist_res = self.client.post(self.password_reset_url, {'email': 'resetme@test.com'})
-        self.assertEqual(exist_res.status_code, status.HTTP_200_OK)
+        # 2. First OTP request returns 200 and emails 6-digit code
+        res1 = self.client.post(self.password_reset_url, {'email': 'ResetMe@test.com'})
+        self.assertEqual(res1.status_code, status.HTTP_200_OK)
         self.assertEqual(len(mail.outbox), 1)
-        sent_email = mail.outbox[0]
-        self.assertIn('Password Reset', sent_email.subject)
-        self.assertIn('resetme@test.com', sent_email.to)
+        first_otp = _extract_otp(mail.outbox[0].body)
+        self.assertRegex(first_otp, r'^\d{6}$')
 
-        # Extract UID and Token using standard generation
-        uid = urlsafe_base64_encode(force_bytes(user.pk))
-        token = default_token_generator.make_token(user)
+        first_record = PasswordResetOTP.objects.get(user=user)
+        self.assertNotEqual(first_record.code_hash, first_otp)
+        self.assertFalse(first_record.is_used)
 
-        # 3. Confirm with mismatched passwords -> 400
+        # 3. Requesting another OTP invalidates previous unused OTP
+        res2 = self.client.post(self.password_reset_url, {'email': 'resetme@test.com'})
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(mail.outbox), 2)
+        first_record.refresh_from_db()
+        self.assertTrue(first_record.is_used)
+
+        otp = _extract_otp(mail.outbox[1].body)
+        self.assertRegex(otp, r'^\d{6}$')
+
+        # Old invalidated OTP rejected
+        old_otp_res = self.client.post(self.password_reset_confirm_url, {
+            'email': 'resetme@test.com',
+            'otp': first_otp,
+            'new_password': 'BrandNewPassword123!',
+            'new_password2': 'BrandNewPassword123!',
+        })
+        # If first_otp happened to collide by 1-in-1M, test guarantees distinctness on active record only when different
+        if first_otp != otp:
+            self.assertEqual(old_otp_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 4. Confirm with non-6-digit OTP -> 400
+        bad_fmt_res = self.client.post(self.password_reset_confirm_url, {
+            'email': 'resetme@test.com',
+            'otp': '12ab',
+            'new_password': 'BrandNewPassword123!',
+            'new_password2': 'BrandNewPassword123!',
+        })
+        self.assertEqual(bad_fmt_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 5. Confirm with mismatched or weak passwords -> 400
         mismatch_res = self.client.post(self.password_reset_confirm_url, {
-            'uid': uid,
-            'token': token,
+            'email': 'resetme@test.com',
+            'otp': otp,
             'new_password': 'BrandNewPassword123!',
             'new_password2': 'WrongMatch123!',
         })
         self.assertEqual(mismatch_res.status_code, status.HTTP_400_BAD_REQUEST)
 
-        # 4. Confirm with invalid token -> 400
-        bad_token_res = self.client.post(self.password_reset_confirm_url, {
-            'uid': uid,
-            'token': 'invalid-token-123',
-            'new_password': 'BrandNewPassword123!',
-            'new_password2': 'BrandNewPassword123!',
+        weak_res = self.client.post(self.password_reset_confirm_url, {
+            'email': 'resetme@test.com',
+            'otp': otp,
+            'new_password': '123',
+            'new_password2': '123',
         })
-        self.assertEqual(bad_token_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(weak_res.status_code, status.HTTP_400_BAD_REQUEST)
 
-        # 5. Confirm with valid UID and Token -> 200
+        # 6. Confirm with valid email and 6-digit OTP -> 200
         confirm_res = self.client.post(self.password_reset_confirm_url, {
-            'uid': uid,
-            'token': token,
+            'email': 'resetme@test.com',
+            'otp': otp,
             'new_password': 'BrandNewPassword123!',
             'new_password2': 'BrandNewPassword123!',
         })
         self.assertEqual(confirm_res.status_code, status.HTTP_200_OK)
 
-        # 6. Verify user can log in with new password
+        # Reusing the same OTP fails
+        reuse_res = self.client.post(self.password_reset_confirm_url, {
+            'email': 'resetme@test.com',
+            'otp': otp,
+            'new_password': 'AnotherPassword123!',
+            'new_password2': 'AnotherPassword123!',
+        })
+        self.assertEqual(reuse_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 7. Verify user can log in with new password and old password fails
         login_res = self.client.post(self.login_url, {
             'username': 'reset_user',
             'password': 'BrandNewPassword123!',
         })
         self.assertEqual(login_res.status_code, status.HTTP_200_OK)
 
-        # 7. Old password no longer works
         old_login = self.client.post(self.login_url, {
             'username': 'reset_user',
             'password': 'OldPassword123!',
         })
         self.assertEqual(old_login.status_code, status.HTTP_401_UNAUTHORIZED)
 
+    def test_password_reset_otp_lockout_and_expiry(self):
+        """
+        Verify wrong OTP attempts increment attempts and lock out at 5 failed attempts,
+        and expired OTPs are rejected.
+        """
+        user = User.objects.create_user(
+            username='lockout_user',
+            email='lockout@test.com',
+            password='OldPassword123!',
+        )
+        self.client.post(self.password_reset_url, {'email': 'lockout@test.com'})
+        valid_otp = _extract_otp(mail.outbox[0].body)
+        wrong_otp = '999999' if valid_otp != '999999' else '888888'
+
+        record = PasswordResetOTP.objects.get(user=user)
+        for expected_attempt in range(1, 5):
+            res = self.client.post(self.password_reset_confirm_url, {
+                'email': 'lockout@test.com',
+                'otp': wrong_otp,
+                'new_password': 'NewPassword123!',
+                'new_password2': 'NewPassword123!',
+            })
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+            record.refresh_from_db()
+            self.assertEqual(record.attempts, expected_attempt)
+            self.assertFalse(record.is_used)
+
+        # 5th failed attempt locks out OTP
+        lock_res = self.client.post(self.password_reset_confirm_url, {
+            'email': 'lockout@test.com',
+            'otp': wrong_otp,
+            'new_password': 'NewPassword123!',
+            'new_password2': 'NewPassword123!',
+        })
+        self.assertEqual(lock_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('Too many failed attempts', lock_res.data['detail'])
+        record.refresh_from_db()
+        self.assertEqual(record.attempts, 5)
+        self.assertTrue(record.is_used)
+
+        # Even valid OTP is now rejected
+        post_lock_res = self.client.post(self.password_reset_confirm_url, {
+            'email': 'lockout@test.com',
+            'otp': valid_otp,
+            'new_password': 'NewPassword123!',
+            'new_password2': 'NewPassword123!',
+        })
+        self.assertEqual(post_lock_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Expired OTP rejected
+        self.client.post(self.password_reset_url, {'email': 'lockout@test.com'})
+        fresh_otp = _extract_otp(mail.outbox[1].body)
+        fresh_record = PasswordResetOTP.objects.filter(user=user, is_used=False).first()
+        fresh_record.expires_at = timezone.now() - timedelta(minutes=1)
+        fresh_record.save(update_fields=['expires_at'])
+
+        expired_res = self.client.post(self.password_reset_confirm_url, {
+            'email': 'lockout@test.com',
+            'otp': fresh_otp,
+            'new_password': 'NewPassword123!',
+            'new_password2': 'NewPassword123!',
+        })
+        self.assertEqual(expired_res.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_password_reset_email_content_and_smtp_failure_handling(self):
         """
-        Verify reset email exposes Username, Reset UID, Reset Token, and 3-day expiry note,
-        SMTP failures log cleanly without crashing with 500, and SSLEmailBackend provides ssl_context.
+        Verify reset email exposes Username, 6-digit Verification Code, HTML alternative,
+        and 10-minute expiry note, SMTP failures log cleanly without 500, and SSLEmailBackend works.
         """
         import ssl
         from unittest.mock import patch
@@ -253,28 +442,26 @@ class AuthenticationTests(APITestCase):
             first_name='Sita',
             last_name='Thapa',
         )
-        expected_uid = urlsafe_base64_encode(force_bytes(user.pk))
 
         res = self.client.post(self.password_reset_url, {'email': 'sita.reset@test.com'})
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(len(mail.outbox), 1)
 
-        body = mail.outbox[0].body
-        self.assertIn(f'Username: {user.username}', body)
-        self.assertIn(f'Reset UID: {expected_uid}', body)
-        self.assertIn('Reset Token: ', body)
-        self.assertIn('3 days', body)
-
-        token_line = next(line for line in body.splitlines() if line.startswith('Reset Token: '))
-        extracted_token = token_line.split('Reset Token: ', 1)[1].strip()
-        self.assertTrue(default_token_generator.check_token(user, extracted_token))
+        sent = mail.outbox[0]
+        self.assertIn('Password Reset Code', sent.subject)
+        self.assertIn(f'Username: {user.username}', sent.body)
+        self.assertIn('10 minutes', sent.body)
+        otp = _extract_otp(sent.body)
+        self.assertRegex(otp, r'^\d{6}$')
+        self.assertTrue(len(sent.alternatives) >= 1)
+        self.assertIn(otp, sent.alternatives[0][0])
 
         # SMTP outage should log an error and still return 200 OK cleanly
         with patch('apps.authentication.views.send_mail', side_effect=OSError('SMTP connection timed out')):
             with self.assertLogs('apps.authentication.views', level='ERROR') as cm:
                 err_res = self.client.post(self.password_reset_url, {'email': 'sita.reset@test.com'})
         self.assertEqual(err_res.status_code, status.HTTP_200_OK)
-        self.assertTrue(any('Failed to send password reset email' in entry for entry in cm.output))
+        self.assertTrue(any('Failed to send password reset OTP email' in entry for entry in cm.output))
 
         # Custom SSL backend returns an SSLContext cleanly
         backend = SSLEmailBackend(fail_silently=True)
@@ -325,18 +512,19 @@ class AuthenticationTests(APITestCase):
             [status.HTTP_400_BAD_REQUEST, status.HTTP_401_UNAUTHORIZED],
         )
 
-        # Now login with new password and reset password
+        # Now login with new password and reset password via email OTP
         login3 = self.client.post(self.login_url, {'username': 'token_test_user', 'password': 'NewPassword456!'})
         self.assertEqual(login3.status_code, status.HTTP_200_OK)
         refresh3 = login3.data['refresh']
 
-        user.refresh_from_db()
-        uid = urlsafe_base64_encode(force_bytes(user.pk))
-        token = default_token_generator.make_token(user)
+        self.client.credentials()
+        self.client.post(self.password_reset_url, {'email': 'tokentest@example.com'})
+        otp = _extract_otp(mail.outbox[-1].body)
+        self.assertRegex(otp, r'^\d{6}$')
 
         reset_confirm_res = self.client.post(self.password_reset_confirm_url, {
-            'uid': uid,
-            'token': token,
+            'email': 'tokentest@example.com',
+            'otp': otp,
             'new_password': 'FinalPassword789!',
             'new_password2': 'FinalPassword789!',
         })

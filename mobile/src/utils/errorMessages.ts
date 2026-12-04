@@ -47,3 +47,37 @@ export function extractReadableError(
 
   return fallback;
 }
+
+export interface LoginErrorStrings {
+  loginFailed: string;
+  loginAccountNotFound: string;
+  loginAccountInactive: string;
+  loginIncorrectPassword: string;
+}
+
+/**
+ * Map backend login 401 codes/messages to localized EN/NE copy cleanly.
+ */
+export function extractLoginError(
+  error: unknown,
+  loginStrings: LoginErrorStrings,
+  networkFallback?: string,
+): string {
+  if (axios.isAxiosError(error) && error.response?.data && typeof error.response.data === 'object') {
+    const record = error.response.data as Record<string, unknown>;
+    const code = typeof record.code === 'string' ? record.code.trim().toLowerCase() : '';
+    const detail = typeof record.detail === 'string' ? record.detail.trim().toLowerCase() : '';
+
+    if (code === 'account_not_found' || detail.includes('no account found')) {
+      return loginStrings.loginAccountNotFound;
+    }
+    if (code === 'account_inactive' || detail.includes('deactivated')) {
+      return loginStrings.loginAccountInactive;
+    }
+    if (code === 'incorrect_password' || detail.includes('password you entered is incorrect')) {
+      return loginStrings.loginIncorrectPassword;
+    }
+  }
+
+  return extractReadableError(error, loginStrings.loginFailed, networkFallback);
+}

@@ -1,4 +1,6 @@
 import logging
+import secrets
+from datetime import timedelta
 
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
@@ -9,13 +11,16 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
 from rest_framework_simplejwt.exceptions import TokenError
 from django.contrib.auth import get_user_model
-from django.contrib.auth.tokens import default_token_generator
-from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
-from django.utils.encoding import force_bytes, force_str
+from django.contrib.auth.hashers import check_password, make_password
 from django.core.mail import send_mail
 from django.conf import settings
+from django.utils import timezone
+from django.utils.html import escape
+
+from .models import PasswordResetOTP
 
 from .serializers import (
+    ChaadBaadTokenObtainPairSerializer,
     RegisterSerializer, UserProfileSerializer, ChangePasswordSerializer,
     PasswordResetRequestSerializer, PasswordResetConfirmSerializer,
     AdminUserSerializer,
@@ -29,11 +34,15 @@ logger = logging.getLogger(__name__)
 class LoginView(TokenObtainPairView):
     """
     POST /api/token/
-    Obtain JWT access and refresh token pair with rate limiting.
+    Obtain JWT access and refresh token pair via username or email with rate limiting.
     """
 
+    serializer_class = ChaadBaadTokenObtainPairSerializer
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'login'
+
+
+ThrottledTokenObtainPairView = LoginView
 
 
 class RegisterView(generics.CreateAPIView):
@@ -134,7 +143,7 @@ class ChangePasswordView(APIView):
 class PasswordResetRequestView(APIView):
     """
     POST /api/auth/password-reset/
-    Request a password reset email.
+    Generate a cryptographic 6-digit OTP and email it to the user.
     Always returns 200 OK to prevent user enumeration attacks.
     """
 
@@ -147,19 +156,39 @@ class PasswordResetRequestView(APIView):
 
         user = User.objects.filter(email__iexact=email, is_active=True).first()
         if user:
-            uid = urlsafe_base64_encode(force_bytes(user.pk))
-            token = default_token_generator.make_token(user)
-            subject = 'Chaad Baad - Password Reset'
+            PasswordResetOTP.objects.filter(user=user, is_used=False).update(is_used=True)
+            otp = f'{secrets.randbelow(1_000_000):06d}'
+            PasswordResetOTP.objects.create(
+                user=user,
+                code_hash=make_password(otp),
+                expires_at=timezone.now() + timedelta(minutes=10),
+            )
+
+            subject = 'Chaad Baad - Password Reset Code'
             greeting_name = user.get_full_name() or user.username
             message = (
                 f"Namaste {greeting_name},\n\n"
                 f"We received a request to reset the password for your Chaad Baad account.\n\n"
                 f"Username: {user.username}\n"
-                f"Reset UID: {uid}\n"
-                f"Reset Token: {token}\n\n"
-                f"Copy the Reset UID and Reset Token into the Chaad Baad app to set a new password.\n"
-                f"This reset token expires in 3 days (or immediately after your password is changed).\n\n"
+                f"Verification Code: {otp}\n\n"
+                f"Enter this 6-digit code in the Chaad Baad app to set a new password.\n"
+                f"This code expires in 10 minutes.\n\n"
                 f"If you did not request this reset, you can safely ignore this email.\n"
+            )
+            safe_greeting = escape(greeting_name)
+            safe_username = escape(user.username)
+            html_message = (
+                "<div style=\"font-family: Arial, sans-serif; color: #18181B; max-width: 520px; margin: 0 auto;\">"
+                f"<p>Namaste {safe_greeting},</p>"
+                "<p>We received a request to reset the password for your Chaad Baad account.</p>"
+                f"<p><strong>Username:</strong> {safe_username}</p>"
+                "<div style=\"background: #F8EBEB; border: 1px solid #9B1C1C; border-radius: 8px; padding: 16px; text-align: center; margin: 16px 0;\">"
+                "<div style=\"font-size: 12px; color: #7A1515; text-transform: uppercase; letter-spacing: 1px;\">Verification Code</div>"
+                f"<div style=\"font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #9B1C1C; margin-top: 6px;\">{otp}</div>"
+                "</div>"
+                "<p>Enter this 6-digit code in the Chaad Baad app to set a new password. This code expires in <strong>10 minutes</strong>.</p>"
+                "<p style=\"color: #52525B; font-size: 13px;\">If you did not request this reset, you can safely ignore this email.</p>"
+                "</div>"
             )
             try:
                 send_mail(
@@ -167,13 +196,14 @@ class PasswordResetRequestView(APIView):
                     message=message,
                     from_email=settings.DEFAULT_FROM_EMAIL,
                     recipient_list=[user.email],
+                    html_message=html_message,
                     fail_silently=False,
                 )
             except Exception:
-                logger.exception('Failed to send password reset email for user_id=%s', user.pk)
+                logger.exception('Failed to send password reset OTP email for user_id=%s', user.pk)
 
         return Response(
-            {'message': 'If an account with that email exists, a password reset link has been sent.'},
+            {'detail': 'If an account exists with that email, a 6-digit verification code has been sent.'},
             status=status.HTTP_200_OK,
         )
 
@@ -181,7 +211,7 @@ class PasswordResetRequestView(APIView):
 class PasswordResetConfirmView(APIView):
     """
     POST /api/auth/password-reset/confirm/
-    Reset password using uid, token, new_password, and new_password2.
+    Verify 6-digit email OTP, set new password, and revoke existing refresh tokens.
     """
 
     permission_classes = [permissions.AllowAny]
@@ -190,28 +220,63 @@ class PasswordResetConfirmView(APIView):
         serializer = PasswordResetConfirmSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        uid_b64 = serializer.validated_data['uid']
-        token = serializer.validated_data['token']
+        email = serializer.validated_data['email']
+        otp = serializer.validated_data['otp']
         new_password = serializer.validated_data['new_password']
 
-        try:
-            uid = force_str(urlsafe_base64_decode(uid_b64))
-            user = User.objects.get(pk=uid, is_active=True)
-        except (TypeError, ValueError, OverflowError, User.DoesNotExist):
-            user = None
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        record = (
+            PasswordResetOTP.objects.filter(
+                user=user,
+                is_used=False,
+                expires_at__gt=timezone.now(),
+            )
+            .order_by('-created_at')
+            .first()
+            if user
+            else None
+        )
 
-        if user is None or not default_token_generator.check_token(user, token):
+        if user is None or record is None:
             return Response(
-                {'detail': 'Invalid or expired reset token.'},
+                {'detail': 'Invalid or expired verification code.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if record.attempts >= 5:
+            record.is_used = True
+            record.save(update_fields=['is_used'])
+            return Response(
+                {'detail': 'Too many failed attempts. Please request a new code.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not check_password(otp, record.code_hash):
+            record.attempts += 1
+            if record.attempts >= 5:
+                record.is_used = True
+                record.save(update_fields=['attempts', 'is_used'])
+                return Response(
+                    {'detail': 'Too many failed attempts. Please request a new code.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            record.save(update_fields=['attempts'])
+            return Response(
+                {'detail': 'Invalid or expired verification code.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         user.set_password(new_password)
         user.save()
+        record.is_used = True
+        record.save(update_fields=['is_used'])
         blacklist_user_tokens(user)
 
         return Response(
-            {'message': 'Password has been reset successfully.'},
+            {
+                'detail': 'Password has been reset successfully.',
+                'message': 'Password has been reset successfully.',
+            },
             status=status.HTTP_200_OK,
         )
 

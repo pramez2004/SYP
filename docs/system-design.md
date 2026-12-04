@@ -316,8 +316,8 @@ All festival read endpoints return **both** `*_en` and `*_ne` strings (plus `dat
 | `POST` | `/api/auth/logout/` | Blacklist refresh token | Authenticated | `400` missing, invalid, or already blacklisted token |
 | `GET` / `PATCH` | `/api/auth/profile/` | Retrieve or update own profile | Authenticated | `username`, `role`, `id`, `created_at` are read-only |
 | `POST` | `/api/auth/change-password/` | Change password & revoke all tokens | Authenticated | `400` wrong `old_password` or weak/mismatched `new_password` |
-| `POST` | `/api/auth/password-reset/` | Email `uid` & one-time reset token | Public | Always returns `200 OK` (enumeration protection) |
-| `POST` | `/api/auth/password-reset/confirm/` | Reset password & revoke all tokens | Public | `400` invalid/expired `uid` or `token`, or invalid password |
+| `POST` | `/api/auth/password-reset/` | Email 6-digit OTP verification code (10-min expiry) | Public | Always returns `200 OK` (enumeration protection) |
+| `POST` | `/api/auth/password-reset/confirm/` | Verify `{ email, otp }` (max 5 attempts), reset password & revoke all tokens | Public | `400` invalid/expired OTP, lockout after 5 attempts, or invalid password |
 | `GET` | `/api/auth/permissions/` | Return current user's role & permissions | Authenticated | `401` if unauthenticated |
 | `GET` | `/api/auth/users/` | List all users (paginated) | `IsAdminUser` | `401` unauthenticated, `403` non-admin |
 | `GET` / `PATCH` | `/api/auth/users/{id}/` | View user or update `role`/`is_active` | `IsAdminUser` | `400` if admin tries to alter own `role`/`is_active`; `403` non-admin |
@@ -476,7 +476,7 @@ Verified directly on the current branch (`ui-redesign`):
 ### Known Limitations & Future Scope
 
 1. **Unverified Patro Dates (Sprint 2 Data):** Festival dates in `seed_data.py` come from public holiday lists for 2083/2084 BS and require verification against the official Nepal Panchanga Nirnayak Samiti calendar; *Buddha Jayanti (2027)* and *Maghe Sankranti (2083)* are omitted until confirmed.
-2. **Console Email Backend in Development:** `PasswordResetRequestView` prints reset `uid` and `token` to the Django terminal via `console.EmailBackend` in development; production deployment requires configuring SMTP credentials via environment variables.
+2. **SMTP & Console Email Fallback:** `PasswordResetRequestView` sends a hashed 6-digit OTP via Gmail SMTP (`config.email_backend.SSLEmailBackend`) when `EMAIL_HOST_USER` and `EMAIL_HOST_PASSWORD` are set, falling back to `console.EmailBackend` in local development when credentials are omitted.
 3. **Optional `bs_end_*` for Multi-Day Festivals:** Multi-day festivals may define `date_end` without `bs_end_*` (when omitted, `date_ad` formats the AD range while `date_bs` displays the start BS date).
 4. **Cross-City Cart Constraint (`full-system`, Sprint 4):** On `full-system`, `CartItem` permits adding products from shops in different cities, but `CartViewSet.checkout()` validates that every item's `shop.city` matches the single `delivery_city` submitted at checkout (returning `400 Bad Request` on mismatch).
 5. **Cash on Delivery Only (`full-system`, Sprint 4):** Online wallets (**eSewa / Khalti**) and **Sparrow SMS** notifications are deferred to Sprint 5.

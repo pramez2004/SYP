@@ -575,3 +575,14 @@ export interface LifeRitualQueryParams {
   needs_pandit?: boolean;
   search?: string;
 }
+
+export interface PasswordResetRequestPayload {
+  email: string;
+}
+
+export interface PasswordResetConfirmPayload {
+  email: string;
+  otp: string;
+  new_password: string;
+  new_password2: string;
+}

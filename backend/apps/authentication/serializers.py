@@ -1,9 +1,54 @@
 from rest_framework import serializers
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.validators import UniqueValidator
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 
 User = get_user_model()
+
+
+class ChaadBaadTokenObtainPairSerializer(TokenObtainPairSerializer):
+    """Allow login with case-insensitive username or email and return clear error codes."""
+
+    def validate(self, attrs):
+        identifier = (attrs.get(self.username_field) or '').strip()
+        password = attrs.get('password') or ''
+
+        user = (
+            User.objects.filter(username__iexact=identifier).first()
+            or User.objects.filter(email__iexact=identifier).first()
+        )
+
+        if user is None:
+            raise AuthenticationFailed(
+                {
+                    'detail': 'No account found with that username or email.',
+                    'code': 'account_not_found',
+                },
+                code='account_not_found',
+            )
+
+        if not user.is_active:
+            raise AuthenticationFailed(
+                {
+                    'detail': 'This account has been deactivated. Please contact support.',
+                    'code': 'account_inactive',
+                },
+                code='account_inactive',
+            )
+
+        if not user.check_password(password):
+            raise AuthenticationFailed(
+                {
+                    'detail': 'The password you entered is incorrect. Please try again.',
+                    'code': 'incorrect_password',
+                },
+                code='incorrect_password',
+            )
+
+        attrs[self.username_field] = user.get_username()
+        return super().validate(attrs)
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -99,12 +144,18 @@ class PasswordResetRequestSerializer(serializers.Serializer):
 
 
 class PasswordResetConfirmSerializer(serializers.Serializer):
-    """Serializer for confirming a password reset using uid and token."""
+    """Serializer for confirming a password reset using email and 6-digit OTP."""
 
-    uid = serializers.CharField()
-    token = serializers.CharField()
+    email = serializers.EmailField()
+    otp = serializers.RegexField(
+        regex=r'^\d{6}$',
+        error_messages={'invalid': 'Enter a valid 6-digit verification code.'},
+    )
     new_password = serializers.CharField(write_only=True, validators=[validate_password])
     new_password2 = serializers.CharField(write_only=True, label='Confirm New Password')
+
+    def validate_email(self, value):
+        return value.strip().lower()
 
     def validate(self, attrs):
         if attrs['new_password'] != attrs['new_password2']:
