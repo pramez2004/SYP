@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -20,16 +20,17 @@ import { AppIcon, Button, Card, TextInput } from '../components/ui';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import {
   confirmPasswordReset,
   requestPasswordReset,
@@ -40,6 +41,9 @@ import { extractReadableError } from '../utils/errorMessages';
 export default function ForgotPasswordScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { t, language, toggleLanguage } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primary;
 
   const [step, setStep] = useState<'request' | 'confirm'>('request');
   const [email, setEmail] = useState('');
@@ -188,7 +192,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
               <AppIcon
                 name="lock-reset"
                 size={ICON_SIZES.brand}
-                color={COLORS.primary}
+                color={activeOnLightTint}
               />
             </View>
             <Text style={styles.appTitle}>{t.app.name}</Text>
@@ -225,7 +229,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                     <AppIcon
                       name="check"
                       size={ICON_SIZES.xs}
-                      color={COLORS.primary}
+                      color={activeOnLightTint}
                     />
                   ) : (
                     <Text
@@ -458,7 +462,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                 <AppIcon
                   name="arrow-left"
                   size={ICON_SIZES.sm}
-                  color={COLORS.primary}
+                  color={colors.primary}
                 />
               }
             />
@@ -469,145 +473,148 @@ export default function ForgotPasswordScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  scrollContent: {
-    flexGrow: 1,
-    paddingHorizontal: SPACING.lg,
-    justifyContent: 'center',
-  },
-  innerWrap: {
-    width: '100%',
-    maxWidth: COMPONENT_SIZES.authCardMaxWidth,
-    alignSelf: 'center',
-  },
-  header: {
-    alignItems: 'center',
-    marginBottom: SPACING.md,
-  },
-  brandBadge: {
-    width: COMPONENT_SIZES.authBadgeSize,
-    height: COMPONENT_SIZES.authBadgeSize,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: SPACING.sm,
-  },
-  appTitle: {
-    ...TYPOGRAPHY.title,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primary,
-  },
-  subtitle: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xxs,
-  },
-  stepperWrap: {
-    marginBottom: SPACING.md,
-  },
-  stepCounter: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-    textAlign: 'center',
-    marginBottom: SPACING.xs,
-  },
-  stepperRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.sm,
-  },
-  stepNode: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.sm,
-    borderRadius: BORDER_RADIUS.full,
-    flexShrink: 1,
-  },
-  nodePressed: {
-    opacity: OPACITY.pressed,
-  },
-  stepCircle: {
-    width: COMPONENT_SIZES.stepCircleSize,
-    height: COMPONENT_SIZES.stepCircleSize,
-    borderRadius: BORDER_RADIUS.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: BORDER_WIDTH.medium,
-    flexShrink: 0,
-  },
-  stepCircleActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  stepCircleDone: {
-    backgroundColor: COLORS.primaryLight,
-    borderColor: COLORS.primary,
-  },
-  stepCircleIdle: {
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-  },
-  stepNumberActive: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.textOnPrimary,
-  },
-  stepNumberIdle: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.textSecondary,
-  },
-  stepLabel: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-    flexShrink: 1,
-  },
-  stepLabelActive: {
-    color: COLORS.textPrimary,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  stepConnector: {
-    flex: 1,
-    maxWidth: SPACING.xl,
-    height: COMPONENT_SIZES.stepLineThickness,
-    backgroundColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  stepConnectorActive: {
-    backgroundColor: COLORS.primary,
-  },
-  card: {
-    marginBottom: SPACING.md,
-  },
-  instructionText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    marginBottom: SPACING.md,
-  },
-  otpInput: {
-    ...TYPOGRAPHY.title,
-    fontWeight: FONT_WEIGHTS.bold,
-    letterSpacing: SPACING.xs,
-  },
-  stepToggleWrap: {
-    marginTop: SPACING.sm,
-    alignItems: 'center',
-  },
-  secondaryActions: {
-    marginTop: SPACING.sm,
-    gap: SPACING.xs,
-    alignItems: 'center',
-  },
-  footerAction: {
-    alignItems: 'center',
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const solidPrimaryBg = isDark ? colors.primaryDark : colors.primary;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    scrollContent: {
+      flexGrow: 1,
+      paddingHorizontal: SPACING.lg,
+      justifyContent: 'center',
+    },
+    innerWrap: {
+      width: '100%',
+      maxWidth: COMPONENT_SIZES.authCardMaxWidth,
+      alignSelf: 'center',
+    },
+    header: {
+      alignItems: 'center',
+      marginBottom: SPACING.md,
+    },
+    brandBadge: {
+      width: COMPONENT_SIZES.authBadgeSize,
+      height: COMPONENT_SIZES.authBadgeSize,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: SPACING.sm,
+    },
+    appTitle: {
+      ...TYPOGRAPHY.title,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.primary,
+    },
+    subtitle: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginTop: SPACING.xxs,
+    },
+    stepperWrap: {
+      marginBottom: SPACING.md,
+    },
+    stepCounter: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+      textAlign: 'center',
+      marginBottom: SPACING.xs,
+    },
+    stepperRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.sm,
+    },
+    stepNode: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      paddingHorizontal: SPACING.sm,
+      borderRadius: BORDER_RADIUS.full,
+      flexShrink: 1,
+    },
+    nodePressed: {
+      opacity: OPACITY.pressed,
+    },
+    stepCircle: {
+      width: COMPONENT_SIZES.stepCircleSize,
+      height: COMPONENT_SIZES.stepCircleSize,
+      borderRadius: BORDER_RADIUS.full,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: BORDER_WIDTH.medium,
+      flexShrink: 0,
+    },
+    stepCircleActive: {
+      backgroundColor: solidPrimaryBg,
+      borderColor: solidPrimaryBg,
+    },
+    stepCircleDone: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+    },
+    stepCircleIdle: {
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+    },
+    stepNumberActive: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textOnPrimary,
+    },
+    stepNumberIdle: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textSecondary,
+    },
+    stepLabel: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+      flexShrink: 1,
+    },
+    stepLabelActive: {
+      color: colors.textPrimary,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    stepConnector: {
+      flex: 1,
+      maxWidth: SPACING.xl,
+      height: COMPONENT_SIZES.stepLineThickness,
+      backgroundColor: colors.border,
+      borderRadius: BORDER_RADIUS.full,
+    },
+    stepConnectorActive: {
+      backgroundColor: colors.primary,
+    },
+    card: {
+      marginBottom: SPACING.md,
+    },
+    instructionText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginBottom: SPACING.md,
+    },
+    otpInput: {
+      ...TYPOGRAPHY.title,
+      fontWeight: FONT_WEIGHTS.bold,
+      letterSpacing: SPACING.xs,
+    },
+    stepToggleWrap: {
+      marginTop: SPACING.sm,
+      alignItems: 'center',
+    },
+    secondaryActions: {
+      marginTop: SPACING.sm,
+      gap: SPACING.xs,
+      alignItems: 'center',
+    },
+    footerAction: {
+      alignItems: 'center',
+    },
+  });
+}

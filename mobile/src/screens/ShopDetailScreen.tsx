@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ProductCard } from '../components/marketplace/MarketplaceCards';
@@ -12,13 +12,14 @@ import {
 } from '../components/ui';
 import {
   BORDER_RADIUS,
-  COLORS,
   FONT_WEIGHTS,
   ICON_SIZES,
   SPACING,
+  ThemeColors,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import { getProducts, getShopDetail } from '../services/marketplaceService';
 import { Product, ShopDetail } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
@@ -29,6 +30,8 @@ export default function ShopDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const { shopId } = route.params;
   const { t, language } = useLanguage();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [shop, setShop] = useState<ShopDetail | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
@@ -98,7 +101,7 @@ export default function ShopDetailScreen({ route, navigation }: any) {
           </Text>
           {shop.is_verified ? (
             <View style={styles.verifiedBadge}>
-              <AppIcon name="verified" size={ICON_SIZES.xs} color={COLORS.success} />
+              <AppIcon name="verified" size={ICON_SIZES.xs} color={colors.success} />
               <Text
                 numberOfLines={1}
                 maxFontSizeMultiplier={1.4}
@@ -112,20 +115,20 @@ export default function ShopDetailScreen({ route, navigation }: any) {
 
         <View style={styles.metaList}>
           <View style={styles.metaRow}>
-            <AppIcon name="pin" size={ICON_SIZES.sm} color={COLORS.secondary} />
+            <AppIcon name="pin" size={ICON_SIZES.sm} color={colors.secondary} />
             <Text style={styles.metaText}>{localizeCity(shop.city, language)}</Text>
           </View>
 
           {shop.address?.trim() ? (
             <View style={styles.metaRow}>
-              <AppIcon name="info" size={ICON_SIZES.sm} color={COLORS.textSecondary} />
+              <AppIcon name="info" size={ICON_SIZES.sm} color={colors.textSecondary} />
               <Text style={styles.metaText}>{shop.address.trim()}</Text>
             </View>
           ) : null}
 
           {shop.phone?.trim() ? (
             <View style={styles.metaRow}>
-              <AppIcon name="phone" size={ICON_SIZES.sm} color={COLORS.textSecondary} />
+              <AppIcon name="phone" size={ICON_SIZES.sm} color={colors.textSecondary} />
               <Text style={styles.metaText}>
                 {language === 'ne'
                   ? toNepaliDigits(shop.phone.trim())
@@ -142,7 +145,7 @@ export default function ShopDetailScreen({ route, navigation }: any) {
 
       <SectionHeader
         title={t.marketplace.shopProducts}
-        icon={<AppIcon name="package" size={ICON_SIZES.md} color={COLORS.secondary} />}
+        icon={<AppIcon name="package" size={ICON_SIZES.md} color={colors.secondary} />}
       />
     </View>
   );
@@ -161,8 +164,8 @@ export default function ShopDetailScreen({ route, navigation }: any) {
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          colors={[COLORS.primary]}
-          tintColor={COLORS.primary}
+          colors={[colors.primary]}
+          tintColor={colors.primary}
         />
       }
       renderItem={({ item }) => (
@@ -187,73 +190,75 @@ export default function ShopDetailScreen({ route, navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    backgroundColor: COLORS.background,
-  },
-  skeletonWrap: {
-    padding: SPACING.md,
-    gap: SPACING.sm,
-  },
-  listContent: {
-    padding: SPACING.md,
-    flexGrow: 1,
-  },
-  headerCard: {
-    marginBottom: SPACING.md,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: SPACING.sm,
-    marginBottom: SPACING.sm,
-  },
-  shopName: {
-    flex: 1,
-    minWidth: SPACING.xxl * 3,
-    ...TYPOGRAPHY.heading,
-    color: COLORS.primary,
-  },
-  verifiedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.successLight,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    flexShrink: 0,
-  },
-  verifiedBadgeText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.success,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  metaList: {
-    gap: SPACING.xs,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  metaText: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-  description: {
-    ...TYPOGRAPHY.bodyLarge,
-    color: COLORS.textPrimary,
-    marginTop: SPACING.md,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    centerContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      backgroundColor: colors.background,
+    },
+    skeletonWrap: {
+      padding: SPACING.md,
+      gap: SPACING.sm,
+    },
+    listContent: {
+      padding: SPACING.md,
+      flexGrow: 1,
+    },
+    headerCard: {
+      marginBottom: SPACING.md,
+    },
+    titleRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      gap: SPACING.sm,
+      marginBottom: SPACING.sm,
+    },
+    shopName: {
+      flex: 1,
+      minWidth: SPACING.xxl * 3,
+      ...TYPOGRAPHY.heading,
+      color: colors.primary,
+    },
+    verifiedBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.successLight,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      flexShrink: 0,
+    },
+    verifiedBadgeText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.success,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    metaList: {
+      gap: SPACING.xs,
+    },
+    metaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+    },
+    metaText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    description: {
+      ...TYPOGRAPHY.bodyLarge,
+      color: colors.textPrimary,
+      marginTop: SPACING.md,
+    },
+  });
+}

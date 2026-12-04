@@ -27,17 +27,18 @@ import {
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SHADOWS,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import { getCalendarFestivals } from '../services/festivalService';
 import { FestivalSummary } from '../types/api';
 import {
@@ -124,6 +125,8 @@ function mergeAndSortFestivals(
   );
 }
 
+type CalendarStyles = ReturnType<typeof createStyles>;
+
 interface CalendarDayCellProps {
   bsYear: number;
   bsMonth: number;
@@ -137,6 +140,7 @@ interface CalendarDayCellProps {
   hasHoliday: boolean;
   hasOtherFestival: boolean;
   language: string;
+  styles: CalendarStyles;
   onPressDay: (
     adDate: string,
     bsYear: number,
@@ -158,27 +162,39 @@ const CalendarDayCell = React.memo(function CalendarDayCell({
   hasHoliday,
   hasOtherFestival,
   language,
+  styles,
   onPressDay,
 }: CalendarDayCellProps) {
   const isOutOfRange = bsYear < MIN_BS_YEAR || bsYear > MAX_BS_YEAR;
   const bsDayText = language === 'ne' ? toNepaliDigits(bsDay) : String(bsDay);
-  const isSolidBg = isSelected;
+  const isSelectedPrimary = isSelected && isToday;
+  const isSelectedSecondary = isSelected && !isToday;
 
-  const bsTextStyle = isSolidBg
+  const bsTextStyle = isSelectedPrimary
     ? styles.dayNumberOnSolid
-    : !isCurrentMonth
-      ? styles.dayNumberAdjacent
-      : isSaturday
-        ? styles.saturdayText
-        : isToday
-          ? styles.todayDayText
-          : styles.dayNumberDefault;
+    : isSelectedSecondary
+      ? styles.dayNumberOnSecondary
+      : !isCurrentMonth
+        ? styles.dayNumberAdjacent
+        : isSaturday
+          ? styles.saturdayText
+          : isToday
+            ? styles.todayDayText
+            : styles.dayNumberDefault;
 
-  const adTextStyle = isSolidBg
+  const adTextStyle = isSelectedPrimary
     ? styles.adDayOnSolid
-    : !isCurrentMonth
-      ? styles.dayNumberAdjacent
-      : styles.adDayDefault;
+    : isSelectedSecondary
+      ? styles.adDayOnSecondary
+      : !isCurrentMonth
+        ? styles.dayNumberAdjacent
+        : styles.adDayDefault;
+
+  const dotSelectedStyle = isSelectedPrimary
+    ? styles.dotOnSolid
+    : isSelectedSecondary
+      ? styles.dotOnSecondary
+      : undefined;
 
   return (
     <Pressable
@@ -204,11 +220,8 @@ const CalendarDayCell = React.memo(function CalendarDayCell({
           <View
             style={[
               styles.dot,
-              isSolidBg
-                ? styles.dotOnSolid
-                : !isCurrentMonth
-                  ? styles.dotAdjacent
-                  : styles.dotHoliday,
+              dotSelectedStyle ??
+                (!isCurrentMonth ? styles.dotAdjacent : styles.dotHoliday),
             ]}
           />
         ) : null}
@@ -216,11 +229,8 @@ const CalendarDayCell = React.memo(function CalendarDayCell({
           <View
             style={[
               styles.dot,
-              isSolidBg
-                ? styles.dotOnSolid
-                : !isCurrentMonth
-                  ? styles.dotAdjacent
-                  : styles.dotOther,
+              dotSelectedStyle ??
+                (!isCurrentMonth ? styles.dotAdjacent : styles.dotOther),
             ]}
           />
         ) : null}
@@ -236,6 +246,9 @@ const CalendarDayCell = React.memo(function CalendarDayCell({
 export default function CalendarScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { t, language } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
 
   const initialTodayBs = useMemo(() => getKathmanduTodayBs(), []);
   const [bsYear, setBsYear] = useState(initialTodayBs.year);
@@ -578,7 +591,7 @@ export default function CalendarScreen({ navigation }: any) {
                 <AppIcon
                   name="calendar"
                   size={ICON_SIZES.xs}
-                  color={COLORS.primaryDark}
+                  color={activeOnLightTint}
                 />
                 <Text style={styles.todayBtnText}>{t.festivals.jumpToday}</Text>
               </Pressable>
@@ -604,7 +617,7 @@ export default function CalendarScreen({ navigation }: any) {
                 <AppIcon
                   name="chevron-left"
                   size={ICON_SIZES.md}
-                  color={canGoPrev ? COLORS.primary : COLORS.textMuted}
+                  color={canGoPrev ? colors.primary : colors.textMuted}
                 />
               </Pressable>
 
@@ -624,7 +637,7 @@ export default function CalendarScreen({ navigation }: any) {
                   <AppIcon
                     name="chevron-down"
                     size={ICON_SIZES.sm}
-                    color={COLORS.primary}
+                    color={colors.primary}
                   />
                 </View>
                 <Text numberOfLines={1} style={styles.adSpanSubtitle}>
@@ -646,7 +659,7 @@ export default function CalendarScreen({ navigation }: any) {
                 <AppIcon
                   name="chevron-right"
                   size={ICON_SIZES.md}
-                  color={canGoNext ? COLORS.primary : COLORS.textMuted}
+                  color={canGoNext ? colors.primary : colors.textMuted}
                 />
               </Pressable>
             </View>
@@ -692,6 +705,7 @@ export default function CalendarScreen({ navigation }: any) {
                       hasHoliday={Boolean(cellFest?.hasHoliday)}
                       hasOtherFestival={Boolean(cellFest?.hasOther)}
                       language={language}
+                      styles={styles}
                       onPressDay={handlePressDay}
                     />
                   );
@@ -768,7 +782,7 @@ export default function CalendarScreen({ navigation }: any) {
                         <AppIcon
                           name="chevron-right"
                           size={ICON_SIZES.sm}
-                          color={COLORS.primaryDark}
+                          color={isDark ? colors.primary : colors.primaryDark}
                         />
                       </Pressable>
                     );
@@ -786,7 +800,7 @@ export default function CalendarScreen({ navigation }: any) {
               <AppIcon
                 name="flame"
                 size={ICON_SIZES.md}
-                color={COLORS.secondary}
+                color={colors.secondary}
               />
             }
           />
@@ -795,13 +809,18 @@ export default function CalendarScreen({ navigation }: any) {
     ),
     [
       activeMonthTitle,
+      activeOnLightTint,
       canGoNext,
       canGoPrev,
+      colors.primary,
+      colors.secondary,
+      colors.textMuted,
       festivalMapByAdDate,
       handleJumpToday,
       handleNextMonth,
       handlePressDay,
       handlePrevMonth,
+      isDark,
       language,
       monthGrid.spanningAdTitle,
       navigation,
@@ -809,6 +828,7 @@ export default function CalendarScreen({ navigation }: any) {
       selectedCell,
       selectedDayFestivals,
       selectedTradition,
+      styles,
       t.festivals.festivalsThisMonth,
       t.festivals.jumpToday,
       t.festivals.nextMonth,
@@ -895,8 +915,8 @@ export default function CalendarScreen({ navigation }: any) {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[COLORS.primary]}
-            tintColor={COLORS.primary}
+            colors={[colors.primary]}
+            tintColor={colors.primary}
           />
         }
       />
@@ -934,7 +954,7 @@ export default function CalendarScreen({ navigation }: any) {
                   <AppIcon
                     name="close"
                     size={ICON_SIZES.md}
-                    color={COLORS.textSecondary}
+                    color={colors.textSecondary}
                   />
                 </Pressable>
               </View>
@@ -959,8 +979,8 @@ export default function CalendarScreen({ navigation }: any) {
                     size={ICON_SIZES.md}
                     color={
                       pickerYear > MIN_BS_YEAR
-                        ? COLORS.primary
-                        : COLORS.textMuted
+                        ? colors.primary
+                        : colors.textMuted
                     }
                   />
                 </Pressable>
@@ -987,8 +1007,8 @@ export default function CalendarScreen({ navigation }: any) {
                     size={ICON_SIZES.md}
                     color={
                       pickerYear < MAX_BS_YEAR
-                        ? COLORS.primary
-                        : COLORS.textMuted
+                        ? colors.primary
+                        : colors.textMuted
                     }
                   />
                 </Pressable>
@@ -1076,376 +1096,390 @@ export default function CalendarScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  listContent: {
-    flexGrow: 1,
-  },
-  todayBtn: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.md,
-  },
-  todayBtnText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primaryDark,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: SPACING.xs,
-  },
-  monthBarWrap: {
-    paddingHorizontal: SPACING.md,
-    marginBottom: SPACING.sm,
-  },
-  monthBarCard: {
-    borderRadius: BORDER_RADIUS.lg,
-    ...SHADOWS.sm,
-  },
-  monthBarRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.xs,
-  },
-  navBtn: {
-    minWidth: TOUCH_TARGET.min,
-    minHeight: TOUCH_TARGET.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: BORDER_RADIUS.full,
-  },
-  navBtnDisabled: {
-    opacity: OPACITY.disabled,
-  },
-  monthCenterPressable: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: TOUCH_TARGET.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: SPACING.xs,
-    borderRadius: BORDER_RADIUS.md,
-  },
-  monthTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-  },
-  bsMonthTitle: {
-    ...TYPOGRAPHY.title,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.textPrimary,
-    textAlign: 'center',
-  },
-  adSpanSubtitle: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-    textAlign: 'center',
-  },
-  gridWrap: {
-    paddingHorizontal: SPACING.md,
-    marginBottom: SPACING.md,
-  },
-  weekdayRow: {
-    flexDirection: 'row',
-    borderBottomWidth: BORDER_WIDTH.hairline,
-    borderBottomColor: COLORS.divider,
-    paddingBottom: SPACING.xs,
-    marginBottom: SPACING.xs,
-  },
-  weekdayCell: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  weekdayText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.textSecondary,
-  },
-  saturdayText: {
-    color: COLORS.error,
-  },
-  weekRow: {
-    flexDirection: 'row',
-    gap: SPACING.xxs,
-    marginBottom: SPACING.xxs,
-  },
-  dayCell: {
-    flex: 1,
-    minHeight: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.sm,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: SPACING.xs,
-    paddingHorizontal: SPACING.xxs,
-  },
-  dayCellAdjacent: {
-    opacity: OPACITY.disabled,
-  },
-  dayCellToday: {
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: BORDER_WIDTH.focus,
-    borderColor: COLORS.primary,
-  },
-  dayCellSelected: {
-    backgroundColor: COLORS.secondary,
-  },
-  dayCellSelectedToday: {
-    backgroundColor: COLORS.primary,
-    borderWidth: BORDER_WIDTH.medium,
-    borderColor: COLORS.primaryDark,
-  },
-  bsDayText: {
-    ...TYPOGRAPHY.bodyLarge,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  dayNumberDefault: {
-    color: COLORS.textPrimary,
-  },
-  dayNumberAdjacent: {
-    color: COLORS.textMuted,
-  },
-  todayDayText: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  dayNumberOnSolid: {
-    color: COLORS.textOnPrimary,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  dotsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xxs,
-    minHeight: SPACING.sm,
-  },
-  dot: {
-    width: SPACING.xs + SPACING.xxs,
-    height: SPACING.xs + SPACING.xxs,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  dotHoliday: {
-    backgroundColor: COLORS.primary,
-  },
-  dotOther: {
-    backgroundColor: COLORS.accent,
-  },
-  dotAdjacent: {
-    backgroundColor: COLORS.textMuted,
-  },
-  dotOnSolid: {
-    backgroundColor: COLORS.textOnPrimary,
-  },
-  adDayText: {
-    ...TYPOGRAPHY.caption,
-    alignSelf: 'flex-end',
-  },
-  adDayDefault: {
-    color: COLORS.textSecondary,
-  },
-  adDayOnSolid: {
-    color: COLORS.textOnPrimary,
-  },
-  selectedStripWrap: {
-    paddingHorizontal: SPACING.md,
-    marginBottom: SPACING.md,
-  },
-  selectedHeaderRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: SPACING.sm,
-    marginBottom: SPACING.xs,
-  },
-  selectedDateCol: {
-    flex: 1,
-    minWidth: 0,
-  },
-  selectedBsTitle: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.primaryDark,
-  },
-  selectedAdSubtitle: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xxs,
-  },
-  todayBadge: {
-    backgroundColor: COLORS.statusTodayBg,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-  },
-  todayBadgeText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.statusTodayText,
-  },
-  selectedEmptyText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xs,
-  },
-  selectedFestList: {
-    gap: SPACING.xs,
-    marginTop: SPACING.sm,
-  },
-  selectedFestRow: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-  },
-  selectedFestName: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.bodyLarge,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textPrimary,
-  },
-  monthSectionHeaderWrap: {
-    paddingHorizontal: SPACING.lg,
-    marginBottom: SPACING.xs,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: COLORS.modalBackdrop,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: SPACING.md,
-  },
-  modalCardWrap: {
-    width: '100%',
-    maxWidth: COMPONENT_SIZES.authCardMaxWidth,
-  },
-  modalCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: BORDER_RADIUS.lg,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    ...SHADOWS.lg,
-  },
-  modalHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    marginBottom: SPACING.sm,
-  },
-  modalTitle: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.subtitle,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primaryDark,
-  },
-  yearStepperRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.background,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.xs,
-    marginBottom: SPACING.sm,
-  },
-  pickerYearLabel: {
-    ...TYPOGRAPHY.title,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.textPrimary,
-  },
-  yearPillsScroll: {
-    marginBottom: SPACING.md,
-  },
-  yearPillsContent: {
-    gap: SPACING.xs,
-  },
-  yearPill: {
-    minHeight: TOUCH_TARGET.min,
-    minWidth: TOUCH_TARGET.min,
-    paddingHorizontal: SPACING.md,
-    borderRadius: BORDER_RADIUS.full,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  yearPillActive: {
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: BORDER_WIDTH.medium,
-    borderColor: COLORS.primary,
-  },
-  yearPillText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textSecondary,
-  },
-  yearPillTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  monthGridWrap: {
-    gap: SPACING.xs,
-  },
-  monthPickerRow: {
-    flexDirection: 'row',
-    gap: SPACING.xs,
-  },
-  monthPickerCell: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.background,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: SPACING.xs,
-  },
-  monthPickerCellActive: {
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: BORDER_WIDTH.medium,
-    borderColor: COLORS.primary,
-  },
-  monthPickerCellText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textPrimary,
-    textAlign: 'center',
-  },
-  monthPickerCellTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  controlPressed: {
-    opacity: OPACITY.pressed,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  const solidPrimaryBg = isDark ? colors.primaryDark : colors.primary;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    listContent: {
+      flexGrow: 1,
+    },
+    todayBtn: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.md,
+    },
+    todayBtnText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: activeOnLightTint,
+    },
+    headerActions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'flex-end',
+      gap: SPACING.xs,
+    },
+    monthBarWrap: {
+      paddingHorizontal: SPACING.md,
+      marginBottom: SPACING.sm,
+    },
+    monthBarCard: {
+      borderRadius: BORDER_RADIUS.lg,
+      ...SHADOWS.sm,
+    },
+    monthBarRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.xs,
+    },
+    navBtn: {
+      minWidth: TOUCH_TARGET.min,
+      minHeight: TOUCH_TARGET.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: BORDER_RADIUS.full,
+    },
+    navBtnDisabled: {
+      opacity: OPACITY.disabled,
+    },
+    monthCenterPressable: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: TOUCH_TARGET.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: SPACING.xs,
+      borderRadius: BORDER_RADIUS.md,
+    },
+    monthTitleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+    },
+    bsMonthTitle: {
+      ...TYPOGRAPHY.title,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textPrimary,
+      textAlign: 'center',
+    },
+    adSpanSubtitle: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+      textAlign: 'center',
+    },
+    gridWrap: {
+      paddingHorizontal: SPACING.md,
+      marginBottom: SPACING.md,
+    },
+    weekdayRow: {
+      flexDirection: 'row',
+      borderBottomWidth: BORDER_WIDTH.hairline,
+      borderBottomColor: colors.divider,
+      paddingBottom: SPACING.xs,
+      marginBottom: SPACING.xs,
+    },
+    weekdayCell: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    weekdayText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textSecondary,
+    },
+    saturdayText: {
+      color: isDark ? colors.errorDark : colors.error,
+    },
+    weekRow: {
+      flexDirection: 'row',
+      gap: SPACING.xxs,
+      marginBottom: SPACING.xxs,
+    },
+    dayCell: {
+      flex: 1,
+      minHeight: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.sm,
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: SPACING.xs,
+      paddingHorizontal: SPACING.xxs,
+    },
+    dayCellAdjacent: {
+      opacity: OPACITY.disabled,
+    },
+    dayCellToday: {
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.focus,
+      borderColor: colors.primary,
+    },
+    dayCellSelected: {
+      backgroundColor: colors.secondary,
+    },
+    dayCellSelectedToday: {
+      backgroundColor: solidPrimaryBg,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: isDark ? colors.border : colors.primaryDark,
+    },
+    bsDayText: {
+      ...TYPOGRAPHY.bodyLarge,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    dayNumberDefault: {
+      color: colors.textPrimary,
+    },
+    dayNumberAdjacent: {
+      color: colors.textMuted,
+    },
+    todayDayText: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.bold,
+    },
+    dayNumberOnSolid: {
+      color: colors.textOnPrimary,
+      fontWeight: FONT_WEIGHTS.bold,
+    },
+    dayNumberOnSecondary: {
+      color: colors.textOnSecondary,
+      fontWeight: FONT_WEIGHTS.bold,
+    },
+    dotsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xxs,
+      minHeight: SPACING.sm,
+    },
+    dot: {
+      width: SPACING.xs + SPACING.xxs,
+      height: SPACING.xs + SPACING.xxs,
+      borderRadius: BORDER_RADIUS.full,
+    },
+    dotHoliday: {
+      backgroundColor: colors.primary,
+    },
+    dotOther: {
+      backgroundColor: colors.accent,
+    },
+    dotAdjacent: {
+      backgroundColor: colors.textMuted,
+    },
+    dotOnSolid: {
+      backgroundColor: colors.textOnPrimary,
+    },
+    dotOnSecondary: {
+      backgroundColor: colors.textOnSecondary,
+    },
+    adDayText: {
+      ...TYPOGRAPHY.caption,
+      alignSelf: 'flex-end',
+    },
+    adDayDefault: {
+      color: colors.textSecondary,
+    },
+    adDayOnSolid: {
+      color: colors.textOnPrimary,
+    },
+    adDayOnSecondary: {
+      color: colors.textOnSecondary,
+    },
+    selectedStripWrap: {
+      paddingHorizontal: SPACING.md,
+      marginBottom: SPACING.md,
+    },
+    selectedHeaderRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      gap: SPACING.sm,
+      marginBottom: SPACING.xs,
+    },
+    selectedDateCol: {
+      flex: 1,
+      minWidth: 0,
+    },
+    selectedBsTitle: {
+      ...TYPOGRAPHY.subtitle,
+      color: isDark ? colors.primary : colors.primaryDark,
+    },
+    selectedAdSubtitle: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+      marginTop: SPACING.xxs,
+    },
+    todayBadge: {
+      backgroundColor: colors.statusTodayBg,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+    },
+    todayBadgeText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.statusTodayText,
+    },
+    selectedEmptyText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginTop: SPACING.xs,
+    },
+    selectedFestList: {
+      gap: SPACING.xs,
+      marginTop: SPACING.sm,
+    },
+    selectedFestRow: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.xs,
+    },
+    selectedFestName: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.bodyLarge,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+    },
+    monthSectionHeaderWrap: {
+      paddingHorizontal: SPACING.lg,
+      marginBottom: SPACING.xs,
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: colors.modalBackdrop,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: SPACING.md,
+    },
+    modalCardWrap: {
+      width: '100%',
+      maxWidth: COMPONENT_SIZES.authCardMaxWidth,
+    },
+    modalCard: {
+      backgroundColor: colors.surface,
+      borderRadius: BORDER_RADIUS.lg,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      ...SHADOWS.lg,
+    },
+    modalHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      marginBottom: SPACING.sm,
+    },
+    modalTitle: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.subtitle,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: isDark ? colors.primary : colors.primaryDark,
+    },
+    yearStepperRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.background,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: SPACING.xs,
+      marginBottom: SPACING.sm,
+    },
+    pickerYearLabel: {
+      ...TYPOGRAPHY.title,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textPrimary,
+    },
+    yearPillsScroll: {
+      marginBottom: SPACING.md,
+    },
+    yearPillsContent: {
+      gap: SPACING.xs,
+    },
+    yearPill: {
+      minHeight: TOUCH_TARGET.min,
+      minWidth: TOUCH_TARGET.min,
+      paddingHorizontal: SPACING.md,
+      borderRadius: BORDER_RADIUS.full,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    yearPillActive: {
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: colors.primary,
+    },
+    yearPillText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textSecondary,
+    },
+    yearPillTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.bold,
+    },
+    monthGridWrap: {
+      gap: SPACING.xs,
+    },
+    monthPickerRow: {
+      flexDirection: 'row',
+      gap: SPACING.xs,
+    },
+    monthPickerCell: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.md,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: SPACING.xs,
+    },
+    monthPickerCellActive: {
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: colors.primary,
+    },
+    monthPickerCellText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+      textAlign: 'center',
+    },
+    monthPickerCellTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.bold,
+    },
+    controlPressed: {
+      opacity: OPACITY.pressed,
+    },
+  });
+}

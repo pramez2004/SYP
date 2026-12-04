@@ -28,17 +28,18 @@ import { APP_CONFIG } from '../constants/config';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SHADOWS,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import {
   scanHandwrittenPujaList,
   sendAiChat,
@@ -92,6 +93,11 @@ export default function AiAssistantScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { t, language } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  const activeOnSurfaceTint = isDark ? colors.primary : colors.primaryDark;
+  const activeOnMedallionTint = isDark ? colors.statusUpcomingText : colors.primaryDark;
 
   const festivalSlugParam: string = route?.params?.festivalSlug || '';
   const festivalNameParam: string = route?.params?.festivalName || '';
@@ -205,7 +211,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
                 <AppIcon
                   name="chat-plus"
                   size={ICON_SIZES.md}
-                  color={COLORS.primary}
+                  color={colors.primary}
                 />
               </Pressable>
             )
@@ -213,10 +219,14 @@ export default function AiAssistantScreen({ route, navigation }: any) {
     });
   }, [
     activeTab,
+    colors.primary,
     handleNewChat,
     messages.length,
     navigation,
     sendingChat,
+    styles.headerNewChatBtn,
+    styles.pressedFade,
+    styles.sendButtonDisabled,
     t.ai.newChatLabel,
   ]);
 
@@ -452,7 +462,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
         <AppIcon
           name={isGroq ? 'sparkle' : 'info'}
           size={ICON_SIZES.xs}
-          color={isGroq ? COLORS.statusUpcomingText : COLORS.textSecondary}
+          color={isGroq ? colors.statusUpcomingText : colors.textSecondary}
         />
         <Text
           numberOfLines={1}
@@ -512,7 +522,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
               <AppIcon
                 name="pin"
                 size={ICON_SIZES.xs}
-                color={isSelected ? COLORS.primaryDark : COLORS.textSecondary}
+                color={isSelected ? activeOnMedallionTint : colors.textSecondary}
               />
               <Text
                 numberOfLines={1}
@@ -537,7 +547,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
               value={budgetText}
               onChangeText={(val) => setBudgetText(val.replace(/[^\d.]/g, ''))}
               placeholder={t.ai.budgetPlaceholder}
-              placeholderTextColor={COLORS.textMuted}
+              placeholderTextColor={colors.textMuted}
               keyboardType="numeric"
               maxLength={8}
               onFocus={() => setBudgetFocused(true)}
@@ -570,7 +580,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
         {festivalNameParam &&
         !(isKeyboardOpen && activeTab === 'chat' && !budgetFocused) ? (
           <View style={styles.festivalContextPill}>
-            <AppIcon name="calendar" size={ICON_SIZES.xs} color={COLORS.primaryDark} />
+            <AppIcon name="calendar" size={ICON_SIZES.xs} color={activeOnLightTint} />
             <Text numberOfLines={1} style={styles.festivalContextText}>
               {festivalNameParam}
             </Text>
@@ -592,7 +602,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
             <AppIcon
               name="sparkle"
               size={ICON_SIZES.sm}
-              color={activeTab === 'chat' ? COLORS.primaryDark : COLORS.textSecondary}
+              color={activeTab === 'chat' ? activeOnSurfaceTint : colors.textSecondary}
             />
             <Text
               numberOfLines={1}
@@ -619,7 +629,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
             <AppIcon
               name="camera"
               size={ICON_SIZES.sm}
-              color={activeTab === 'scan' ? COLORS.primaryDark : COLORS.textSecondary}
+              color={activeTab === 'scan' ? activeOnSurfaceTint : colors.textSecondary}
             />
             <Text
               numberOfLines={1}
@@ -675,7 +685,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
                   <AppIcon
                     name="sparkle"
                     size={ICON_SIZES.md}
-                    color={COLORS.secondary}
+                    color={colors.secondary}
                   />
                 </View>
                 <Text style={styles.welcomeTitle}>{t.ai.welcomeChatTitle}</Text>
@@ -711,7 +721,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
                       <AppIcon
                         name="sparkle"
                         size={ICON_SIZES.sm}
-                        color={COLORS.primary}
+                        color={colors.primary}
                       />
                       <Text style={styles.assistantBrandText}>
                         {t.ai.screenTitle}
@@ -789,14 +799,14 @@ export default function AiAssistantScreen({ route, navigation }: any) {
                               {isAddingOne ? (
                                 <ActivityIndicator
                                   size="small"
-                                  color={COLORS.textOnPrimary}
+                                  color={colors.textOnPrimary}
                                 />
                               ) : (
                                 <>
                                   <AppIcon
                                     name="plus"
                                     size={ICON_SIZES.xs}
-                                    color={COLORS.textOnPrimary}
+                                    color={colors.textOnPrimary}
                                   />
                                   <Text style={styles.compactAddBtnText}>
                                     {t.ai.addOne}
@@ -823,7 +833,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
                               <AppIcon
                                 name="cart"
                                 size={ICON_SIZES.sm}
-                                color={COLORS.textOnPrimary}
+                                color={colors.textOnPrimary}
                               />
                             }
                           />
@@ -837,7 +847,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
 
             {sendingChat ? (
               <View style={styles.thinkingRow}>
-                <ActivityIndicator size="small" color={COLORS.primary} />
+                <ActivityIndicator size="small" color={colors.primary} />
                 <Text style={styles.thinkingText}>{t.ai.thinking}</Text>
               </View>
             ) : null}
@@ -858,7 +868,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
               value={inputText}
               onChangeText={setInputText}
               placeholder={t.ai.inputPlaceholder}
-              placeholderTextColor={COLORS.textMuted}
+              placeholderTextColor={colors.textMuted}
               multiline
               maxLength={1000}
               editable={!sendingChat}
@@ -877,12 +887,12 @@ export default function AiAssistantScreen({ route, navigation }: any) {
               ]}
             >
               {sendingChat ? (
-                <ActivityIndicator size="small" color={COLORS.textOnPrimary} />
+                <ActivityIndicator size="small" color={colors.textOnPrimary} />
               ) : (
                 <AppIcon
                   name="send"
                   size={ICON_SIZES.md}
-                  color={COLORS.textOnPrimary}
+                  color={colors.textOnPrimary}
                 />
               )}
             </Pressable>
@@ -906,7 +916,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
                 <AppIcon
                   name="camera"
                   size={ICON_SIZES.md}
-                  color={COLORS.secondary}
+                  color={colors.secondary}
                 />
               }
             />
@@ -923,7 +933,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
                     <AppIcon
                       name="camera"
                       size={ICON_SIZES.sm}
-                      color={COLORS.textOnPrimary}
+                      color={colors.textOnPrimary}
                     />
                   }
                 />
@@ -939,7 +949,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
                     <AppIcon
                       name="image"
                       size={ICON_SIZES.sm}
-                      color={COLORS.secondary}
+                      color={colors.secondary}
                     />
                   }
                 />
@@ -962,7 +972,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
 
           {scanning ? (
             <Card variant="elevated" padding="lg" style={styles.scanningCard}>
-              <ActivityIndicator size="large" color={COLORS.primary} />
+              <ActivityIndicator size="large" color={colors.primary} />
               <Text style={styles.scanningText}>{t.ai.scanningList}</Text>
             </Card>
           ) : null}
@@ -976,7 +986,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
 
               {scanResult.notice ? (
                 <View style={styles.noticeBox}>
-                  <AppIcon name="info" size={ICON_SIZES.sm} color={COLORS.info} />
+                  <AppIcon name="info" size={ICON_SIZES.sm} color={colors.info} />
                   <Text style={styles.noticeBoxText}>{scanResult.notice}</Text>
                 </View>
               ) : null}
@@ -1057,7 +1067,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
                             <AppIcon
                               name="check"
                               size={ICON_SIZES.xs}
-                              color={COLORS.success}
+                              color={colors.success}
                             />
                             <Text style={styles.matchedTagText}>
                               {t.ai.matchedLocally}
@@ -1069,7 +1079,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
                           <AppIcon
                             name="alert"
                             size={ICON_SIZES.xs}
-                            color={COLORS.textSecondary}
+                            color={colors.textSecondary}
                           />
                           <Text style={styles.unmatchedChipText}>
                             {t.ai.notAvailableLocally}
@@ -1094,7 +1104,7 @@ export default function AiAssistantScreen({ route, navigation }: any) {
                       <AppIcon
                         name="cart"
                         size={ICON_SIZES.sm}
-                        color={COLORS.textOnPrimary}
+                        color={colors.textOnPrimary}
                       />
                     }
                   />
@@ -1108,536 +1118,542 @@ export default function AiAssistantScreen({ route, navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  topSection: {
-    paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.sm,
-    paddingBottom: SPACING.xs,
-    borderBottomWidth: BORDER_WIDTH.hairline,
-    borderBottomColor: COLORS.divider,
-    backgroundColor: COLORS.background,
-    gap: SPACING.sm,
-  },
-  topSectionCompact: {
-    paddingHorizontal: SPACING.md,
-    paddingTop: SPACING.xs,
-    paddingBottom: SPACING.xs,
-    gap: SPACING.xs,
-  },
-  festivalContextPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.primary,
-  },
-  festivalContextText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.primaryDark,
-  },
-  tabBar: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    padding: SPACING.xs,
-    gap: SPACING.xs,
-  },
-  tabItem: {
-    flex: 1,
-    minHeight: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.sm,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.sm,
-  },
-  tabItemActive: {
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.medallionRing,
-    ...SHADOWS.sm,
-  },
-  tabItemText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textSecondary,
-  },
-  tabItemTextActive: {
-    color: COLORS.primaryDark,
-  },
-  filtersBlock: {
-    gap: SPACING.xs,
-  },
-  cityChipsRow: {
-    gap: SPACING.xs,
-    paddingVertical: SPACING.xxs,
-  },
-  cityChip: {
-    minHeight: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.md,
-  },
-  cityChipActive: {
-    backgroundColor: COLORS.medallionBg,
-    borderColor: COLORS.medallionRing,
-  },
-  cityChipText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.medium,
-    color: COLORS.textSecondary,
-  },
-  cityChipTextActive: {
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.primaryDark,
-  },
-  budgetRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-  },
-  budgetLabel: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textSecondary,
-  },
-  budgetInputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: TOUCH_TARGET.min,
-    minWidth: 140,
-    backgroundColor: COLORS.surface,
-    borderRadius: BORDER_RADIUS.sm,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    paddingHorizontal: SPACING.sm,
-    gap: SPACING.xs,
-  },
-  budgetPrefix: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.secondary,
-  },
-  budgetInput: {
-    flex: 1,
-    minWidth: 72,
-    ...TYPOGRAPHY.body,
-    color: COLORS.textPrimary,
-    paddingVertical: SPACING.xs,
-  },
-  tabContentFlex: {
-    flex: 1,
-  },
-  chatScroll: {
-    flex: 1,
-  },
-  chatScrollContent: {
-    padding: SPACING.lg,
-    gap: SPACING.md,
-  },
-  promptsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.xs,
-  },
-  promptChip: {
-    minHeight: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.medallionRing,
-    paddingHorizontal: SPACING.md,
-    justifyContent: 'center',
-  },
-  promptChipText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.medium,
-    color: COLORS.secondary,
-  },
-  welcomeCard: {
-    alignItems: 'center',
-    gap: SPACING.xs,
-  },
-  welcomeIconBadge: {
-    width: 48,
-    height: 48,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.medallionBg,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.medallionRing,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: SPACING.xs,
-  },
-  welcomeTitle: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-    textAlign: 'center',
-  },
-  welcomeHint: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    textAlign: 'center',
-  },
-  userBubbleWrap: {
-    alignItems: 'flex-end',
-  },
-  userBubble: {
-    maxWidth: '85%',
-    backgroundColor: COLORS.primary,
-    borderRadius: BORDER_RADIUS.lg,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-  },
-  userBubbleText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textOnPrimary,
-  },
-  assistantCard: {
-    gap: SPACING.sm,
-  },
-  assistantHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-  },
-  assistantBrandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    flex: 1,
-    minWidth: 0,
-  },
-  assistantBrandText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primaryDark,
-  },
-  sourceBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xxs,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-    borderRadius: BORDER_RADIUS.full,
-    flexShrink: 0,
-  },
-  sourceBadgeGroq: {
-    backgroundColor: COLORS.statusUpcomingBg,
-  },
-  sourceBadgeOffline: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-  },
-  sourceBadgeText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  sourceBadgeTextGroq: {
-    color: COLORS.statusUpcomingText,
-  },
-  sourceBadgeTextOffline: {
-    color: COLORS.textSecondary,
-  },
-  assistantReplyText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textPrimary,
-  },
-  suggestedSection: {
-    marginTop: SPACING.xs,
-    paddingTop: SPACING.sm,
-    borderTopWidth: BORDER_WIDTH.hairline,
-    borderTopColor: COLORS.divider,
-    gap: SPACING.sm,
-  },
-  suggestedHeading: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.secondary,
-  },
-  compactProductRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    padding: SPACING.sm,
-  },
-  compactProductInfo: {
-    flex: 1,
-    minWidth: 0,
-    gap: SPACING.xxs,
-  },
-  compactProductName: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textPrimary,
-  },
-  compactProductMeta: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  compactAddBtn: {
-    minHeight: TOUCH_TARGET.min,
-    minWidth: 74,
-    borderRadius: BORDER_RADIUS.sm,
-    backgroundColor: COLORS.primary,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xxs,
-    paddingHorizontal: SPACING.sm,
-    flexShrink: 0,
-  },
-  compactAddBtnDisabled: {
-    opacity: OPACITY.disabled,
-  },
-  compactAddBtnText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textOnPrimary,
-  },
-  kitCtaWrap: {
-    marginTop: SPACING.xs,
-  },
-  thinkingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    paddingVertical: SPACING.xs,
-  },
-  thinkingText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-  composerBar: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: SPACING.sm,
-    paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.sm,
-    backgroundColor: COLORS.surface,
-    borderTopWidth: BORDER_WIDTH.hairline,
-    borderTopColor: COLORS.divider,
-  },
-  composerInput: {
-    flex: 1,
-    minHeight: TOUCH_TARGET.min,
-    maxHeight: 112,
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.background,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
-    ...TYPOGRAPHY.body,
-    color: COLORS.textPrimary,
-  },
-  sendButton: {
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.md,
-    backgroundColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  sendButtonDisabled: {
-    opacity: OPACITY.disabled,
-  },
-  scanScroll: {
-    flex: 1,
-  },
-  scanScrollContent: {
-    padding: SPACING.lg,
-    gap: SPACING.md,
-  },
-  scanIntroCard: {
-    gap: SPACING.md,
-  },
-  scanActionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-  },
-  scanActionHalf: {
-    flex: 1,
-    minWidth: 140,
-  },
-  previewCard: {
-    overflow: 'hidden',
-  },
-  previewImage: {
-    width: '100%',
-    height: 190,
-    borderRadius: BORDER_RADIUS.md,
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  scanningCard: {
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  scanningText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    textAlign: 'center',
-  },
-  scanResultsCard: {
-    gap: SPACING.md,
-  },
-  scanResultsTitle: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-  },
-  unmatchedSummaryText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.warning,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  noticeBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.sm,
-    padding: SPACING.sm,
-  },
-  noticeBoxText: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  emptyScanText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-  extractedRow: {
-    paddingBottom: SPACING.md,
-    borderBottomWidth: BORDER_WIDTH.hairline,
-    borderBottomColor: COLORS.divider,
-    gap: SPACING.xs,
-  },
-  extractedRowLast: {
-    paddingBottom: 0,
-    borderBottomWidth: 0,
-  },
-  extractedTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-  },
-  extractedRawText: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.bodyLarge,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textPrimary,
-  },
-  extractedQtyPill: {
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    flexShrink: 0,
-  },
-  extractedQtyText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.secondary,
-  },
-  matchedProductBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.medallionRing,
-    padding: SPACING.sm,
-  },
-  matchedProductTextCol: {
-    flex: 1,
-    minWidth: 0,
-    gap: SPACING.xxs,
-  },
-  matchedProductName: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textPrimary,
-  },
-  matchedProductMeta: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  matchedTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xxs,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.successLight,
-    flexShrink: 0,
-  },
-  matchedTagText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.success,
-  },
-  unmatchedChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-  },
-  unmatchedChipText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  pressedFade: {
-    opacity: OPACITY.pressed,
-  },
-  headerNewChatBtn: {
-    minWidth: TOUCH_TARGET.min,
-    minHeight: TOUCH_TARGET.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  const activeOnSurfaceTint = isDark ? colors.primary : colors.primaryDark;
+  const activeOnMedallionTint = isDark ? colors.statusUpcomingText : colors.primaryDark;
+  const solidPrimaryBg = isDark ? colors.primaryDark : colors.primary;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    topSection: {
+      paddingHorizontal: SPACING.lg,
+      paddingTop: SPACING.sm,
+      paddingBottom: SPACING.xs,
+      borderBottomWidth: BORDER_WIDTH.hairline,
+      borderBottomColor: colors.divider,
+      backgroundColor: colors.background,
+      gap: SPACING.sm,
+    },
+    topSectionCompact: {
+      paddingHorizontal: SPACING.md,
+      paddingTop: SPACING.xs,
+      paddingBottom: SPACING.xs,
+      gap: SPACING.xs,
+    },
+    festivalContextPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-start',
+      gap: SPACING.xs,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.primary,
+    },
+    festivalContextText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: activeOnLightTint,
+    },
+    tabBar: {
+      flexDirection: 'row',
+      backgroundColor: colors.surfaceElevated,
+      borderRadius: BORDER_RADIUS.md,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      padding: SPACING.xs,
+      gap: SPACING.xs,
+    },
+    tabItem: {
+      flex: 1,
+      minHeight: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.sm,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      paddingHorizontal: SPACING.sm,
+    },
+    tabItemActive: {
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionRing,
+      ...SHADOWS.sm,
+    },
+    tabItemText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textSecondary,
+    },
+    tabItemTextActive: {
+      color: activeOnSurfaceTint,
+    },
+    filtersBlock: {
+      gap: SPACING.xs,
+    },
+    cityChipsRow: {
+      gap: SPACING.xs,
+      paddingVertical: SPACING.xxs,
+    },
+    cityChip: {
+      minHeight: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      paddingHorizontal: SPACING.md,
+    },
+    cityChipActive: {
+      backgroundColor: colors.medallionBg,
+      borderColor: colors.medallionRing,
+    },
+    cityChipText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.medium,
+      color: colors.textSecondary,
+    },
+    cityChipTextActive: {
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: activeOnMedallionTint,
+    },
+    budgetRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+    },
+    budgetLabel: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textSecondary,
+    },
+    budgetInputWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: TOUCH_TARGET.min,
+      minWidth: 140,
+      backgroundColor: colors.surface,
+      borderRadius: BORDER_RADIUS.sm,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      paddingHorizontal: SPACING.sm,
+      gap: SPACING.xs,
+    },
+    budgetPrefix: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.secondary,
+    },
+    budgetInput: {
+      flex: 1,
+      minWidth: 72,
+      ...TYPOGRAPHY.body,
+      color: colors.textPrimary,
+      paddingVertical: SPACING.xs,
+    },
+    tabContentFlex: {
+      flex: 1,
+    },
+    chatScroll: {
+      flex: 1,
+    },
+    chatScrollContent: {
+      padding: SPACING.lg,
+      gap: SPACING.md,
+    },
+    promptsWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.xs,
+    },
+    promptChip: {
+      minHeight: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionRing,
+      paddingHorizontal: SPACING.md,
+      justifyContent: 'center',
+    },
+    promptChipText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.medium,
+      color: colors.secondary,
+    },
+    welcomeCard: {
+      alignItems: 'center',
+      gap: SPACING.xs,
+    },
+    welcomeIconBadge: {
+      width: 48,
+      height: 48,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.medallionBg,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionRing,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: SPACING.xs,
+    },
+    welcomeTitle: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+      textAlign: 'center',
+    },
+    welcomeHint: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      textAlign: 'center',
+    },
+    userBubbleWrap: {
+      alignItems: 'flex-end',
+    },
+    userBubble: {
+      maxWidth: '85%',
+      backgroundColor: solidPrimaryBg,
+      borderRadius: BORDER_RADIUS.lg,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.sm,
+    },
+    userBubbleText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textOnPrimary,
+    },
+    assistantCard: {
+      gap: SPACING.sm,
+    },
+    assistantHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+    },
+    assistantBrandRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      flex: 1,
+      minWidth: 0,
+    },
+    assistantBrandText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: activeOnSurfaceTint,
+    },
+    sourceBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xxs,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+      borderRadius: BORDER_RADIUS.full,
+      flexShrink: 0,
+    },
+    sourceBadgeGroq: {
+      backgroundColor: colors.statusUpcomingBg,
+    },
+    sourceBadgeOffline: {
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+    },
+    sourceBadgeText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    sourceBadgeTextGroq: {
+      color: colors.statusUpcomingText,
+    },
+    sourceBadgeTextOffline: {
+      color: colors.textSecondary,
+    },
+    assistantReplyText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textPrimary,
+    },
+    suggestedSection: {
+      marginTop: SPACING.xs,
+      paddingTop: SPACING.sm,
+      borderTopWidth: BORDER_WIDTH.hairline,
+      borderTopColor: colors.divider,
+      gap: SPACING.sm,
+    },
+    suggestedHeading: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.secondary,
+    },
+    compactProductRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      backgroundColor: colors.surfaceElevated,
+      borderRadius: BORDER_RADIUS.md,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      padding: SPACING.sm,
+    },
+    compactProductInfo: {
+      flex: 1,
+      minWidth: 0,
+      gap: SPACING.xxs,
+    },
+    compactProductName: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+    },
+    compactProductMeta: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    compactAddBtn: {
+      minHeight: TOUCH_TARGET.min,
+      minWidth: 74,
+      borderRadius: BORDER_RADIUS.sm,
+      backgroundColor: solidPrimaryBg,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xxs,
+      paddingHorizontal: SPACING.sm,
+      flexShrink: 0,
+    },
+    compactAddBtnDisabled: {
+      opacity: OPACITY.disabled,
+    },
+    compactAddBtnText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textOnPrimary,
+    },
+    kitCtaWrap: {
+      marginTop: SPACING.xs,
+    },
+    thinkingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      paddingVertical: SPACING.xs,
+    },
+    thinkingText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    composerBar: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: SPACING.sm,
+      paddingHorizontal: SPACING.lg,
+      paddingTop: SPACING.sm,
+      backgroundColor: colors.surface,
+      borderTopWidth: BORDER_WIDTH.hairline,
+      borderTopColor: colors.divider,
+    },
+    composerInput: {
+      flex: 1,
+      minHeight: TOUCH_TARGET.min,
+      maxHeight: 112,
+      borderRadius: BORDER_RADIUS.md,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      backgroundColor: colors.background,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.sm,
+      ...TYPOGRAPHY.body,
+      color: colors.textPrimary,
+    },
+    sendButton: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.md,
+      backgroundColor: solidPrimaryBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    sendButtonDisabled: {
+      opacity: OPACITY.disabled,
+    },
+    scanScroll: {
+      flex: 1,
+    },
+    scanScrollContent: {
+      padding: SPACING.lg,
+      gap: SPACING.md,
+    },
+    scanIntroCard: {
+      gap: SPACING.md,
+    },
+    scanActionsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+    },
+    scanActionHalf: {
+      flex: 1,
+      minWidth: 140,
+    },
+    previewCard: {
+      overflow: 'hidden',
+    },
+    previewImage: {
+      width: '100%',
+      height: 190,
+      borderRadius: BORDER_RADIUS.md,
+      backgroundColor: colors.surfaceElevated,
+    },
+    scanningCard: {
+      alignItems: 'center',
+      gap: SPACING.sm,
+    },
+    scanningText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      textAlign: 'center',
+    },
+    scanResultsCard: {
+      gap: SPACING.md,
+    },
+    scanResultsTitle: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+    },
+    unmatchedSummaryText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.warning,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    noticeBox: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: SPACING.xs,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.sm,
+      padding: SPACING.sm,
+    },
+    noticeBoxText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    emptyScanText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    extractedRow: {
+      paddingBottom: SPACING.md,
+      borderBottomWidth: BORDER_WIDTH.hairline,
+      borderBottomColor: colors.divider,
+      gap: SPACING.xs,
+    },
+    extractedRowLast: {
+      paddingBottom: 0,
+      borderBottomWidth: 0,
+    },
+    extractedTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+    },
+    extractedRawText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.bodyLarge,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+    },
+    extractedQtyPill: {
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      flexShrink: 0,
+    },
+    extractedQtyText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.secondary,
+    },
+    matchedProductBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      backgroundColor: colors.surfaceElevated,
+      borderRadius: BORDER_RADIUS.md,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionRing,
+      padding: SPACING.sm,
+    },
+    matchedProductTextCol: {
+      flex: 1,
+      minWidth: 0,
+      gap: SPACING.xxs,
+    },
+    matchedProductName: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+    },
+    matchedProductMeta: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    matchedTag: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xxs,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.successLight,
+      flexShrink: 0,
+    },
+    matchedTagText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.success,
+    },
+    unmatchedChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-start',
+      gap: SPACING.xs,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+    },
+    unmatchedChipText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    pressedFade: {
+      opacity: OPACITY.pressed,
+    },
+    headerNewChatBtn: {
+      minWidth: TOUCH_TARGET.min,
+      minHeight: TOUCH_TARGET.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+  });
+}

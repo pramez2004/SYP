@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -25,17 +25,18 @@ import { APP_CONFIG } from '../constants/config';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import {
   createShop,
   getMyShop,
@@ -49,6 +50,8 @@ export default function MyShopScreen() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { t, language } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const [shop, setShop] = useState<ShopDetail | null>(null);
   const [name, setName] = useState('');
@@ -190,8 +193,8 @@ export default function MyShopScreen() {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[COLORS.primary]}
-            tintColor={COLORS.primary}
+            colors={[colors.primary]}
+            tintColor={colors.primary}
           />
         }
         showsVerticalScrollIndicator={false}
@@ -210,13 +213,13 @@ export default function MyShopScreen() {
               <AppIcon
                 name={shop.is_verified ? 'verified' : 'clock'}
                 size={ICON_SIZES.md}
-                color={shop.is_verified ? COLORS.success : COLORS.warning}
+                color={shop.is_verified ? colors.success : colors.warning}
               />
               <View style={styles.statusTextWrap}>
                 <Text
                   style={[
                     styles.statusTitle,
-                    { color: shop.is_verified ? COLORS.success : COLORS.warning },
+                    { color: shop.is_verified ? colors.success : colors.warning },
                   ]}
                 >
                   {shop.is_verified
@@ -236,7 +239,7 @@ export default function MyShopScreen() {
         {shop && !shop.is_active ? (
           <Card variant="outlined" padding="md" style={styles.inactiveBannerCard}>
             <View style={styles.statusRow}>
-              <AppIcon name="alert" size={ICON_SIZES.md} color={COLORS.errorDark} />
+              <AppIcon name="alert" size={ICON_SIZES.md} color={colors.errorDark} />
               <View style={styles.statusTextWrap}>
                 <Text style={styles.inactiveTitle}>{t.seller.statusInactiveTitle}</Text>
                 <Text style={styles.statusDesc}>{t.seller.statusInactiveDesc}</Text>
@@ -248,7 +251,7 @@ export default function MyShopScreen() {
         <Card variant="default" padding="lg" style={styles.formCard}>
           <SectionHeader
             title={shop ? t.seller.editShopTitle : t.seller.createShopTitle}
-            icon={<AppIcon name="storefront" size={ICON_SIZES.md} color={COLORS.secondary} />}
+            icon={<AppIcon name="storefront" size={ICON_SIZES.md} color={colors.secondary} />}
           />
 
           <FeedbackBanner message={formError} variant="error" />
@@ -327,8 +330,8 @@ export default function MyShopScreen() {
                 value={isActive}
                 onValueChange={setIsActive}
                 disabled={saving}
-                trackColor={{ false: COLORS.border, true: COLORS.primaryLight }}
-                thumbColor={isActive ? COLORS.primary : COLORS.surface}
+                trackColor={{ false: colors.border, true: colors.primaryLight }}
+                thumbColor={isActive ? colors.primary : colors.surface}
               />
             </View>
           ) : null}
@@ -349,123 +352,126 @@ export default function MyShopScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    backgroundColor: COLORS.background,
-  },
-  skeletonWrap: {
-    padding: SPACING.md,
-    gap: SPACING.sm,
-  },
-  scrollContent: {
-    padding: SPACING.md,
-    flexGrow: 1,
-  },
-  statusBannerCard: {
-    marginBottom: SPACING.md,
-  },
-  verifiedCard: {
-    backgroundColor: COLORS.successLight,
-    borderColor: COLORS.success,
-  },
-  pendingCard: {
-    backgroundColor: COLORS.warningLight,
-    borderColor: COLORS.warning,
-  },
-  inactiveBannerCard: {
-    marginBottom: SPACING.md,
-    backgroundColor: COLORS.errorLight,
-    borderColor: COLORS.error,
-  },
-  statusRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: SPACING.sm,
-  },
-  statusTextWrap: {
-    flex: 1,
-    minWidth: 0,
-  },
-  statusTitle: {
-    ...TYPOGRAPHY.subtitle,
-  },
-  inactiveTitle: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.errorDark,
-  },
-  statusDesc: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xxs,
-  },
-  formCard: {
-    marginBottom: SPACING.md,
-  },
-  fieldLabel: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.xs,
-  },
-  cityChipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  cityChip: {
-    minHeight: TOUCH_TARGET.min,
-    minWidth: COMPONENT_SIZES.roleOptionMinWidth,
-    flexGrow: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-  },
-  cityChipActive: {
-    backgroundColor: COLORS.primaryLight,
-    borderColor: COLORS.primary,
-    borderWidth: BORDER_WIDTH.focus,
-  },
-  cityChipText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  cityChipTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  pressedFade: {
-    opacity: OPACITY.pressed,
-  },
-  switchRow: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.md,
-    marginTop: SPACING.xs,
-    marginBottom: SPACING.md,
-  },
-  switchLabel: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.body,
-    color: COLORS.textPrimary,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  submitWrap: {
-    marginTop: SPACING.sm,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    centerContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      backgroundColor: colors.background,
+    },
+    skeletonWrap: {
+      padding: SPACING.md,
+      gap: SPACING.sm,
+    },
+    scrollContent: {
+      padding: SPACING.md,
+      flexGrow: 1,
+    },
+    statusBannerCard: {
+      marginBottom: SPACING.md,
+    },
+    verifiedCard: {
+      backgroundColor: colors.successLight,
+      borderColor: colors.success,
+    },
+    pendingCard: {
+      backgroundColor: colors.warningLight,
+      borderColor: colors.warning,
+    },
+    inactiveBannerCard: {
+      marginBottom: SPACING.md,
+      backgroundColor: colors.errorLight,
+      borderColor: isDark ? colors.errorDark : colors.error,
+    },
+    statusRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: SPACING.sm,
+    },
+    statusTextWrap: {
+      flex: 1,
+      minWidth: 0,
+    },
+    statusTitle: {
+      ...TYPOGRAPHY.subtitle,
+    },
+    inactiveTitle: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.errorDark,
+    },
+    statusDesc: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginTop: SPACING.xxs,
+    },
+    formCard: {
+      marginBottom: SPACING.md,
+    },
+    fieldLabel: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+      marginBottom: SPACING.xs,
+    },
+    cityChipsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+      marginBottom: SPACING.md,
+    },
+    cityChip: {
+      minHeight: TOUCH_TARGET.min,
+      minWidth: COMPONENT_SIZES.roleOptionMinWidth,
+      flexGrow: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.xs,
+    },
+    cityChipActive: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+      borderWidth: BORDER_WIDTH.focus,
+    },
+    cityChipText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    cityChipTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    pressedFade: {
+      opacity: OPACITY.pressed,
+    },
+    switchRow: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.md,
+      marginTop: SPACING.xs,
+      marginBottom: SPACING.md,
+    },
+    switchLabel: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.body,
+      color: colors.textPrimary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    submitWrap: {
+      marginTop: SPACING.sm,
+    },
+  });
+}

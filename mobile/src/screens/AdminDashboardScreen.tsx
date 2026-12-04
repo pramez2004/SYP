@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   RefreshControl,
   ScrollView,
@@ -22,14 +22,15 @@ import {
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   SPACING,
+  ThemeColors,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import { getAdminSummary } from '../services/adminService';
 import { AdminSummaryResponse, OrderStatus } from '../types/api';
 import { extractReadableError } from '../utils/errorMessages';
@@ -38,6 +39,8 @@ import { formatCurrencyNPR } from '../utils/marketplaceUtils';
 export default function AdminDashboardScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { t } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const [summary, setSummary] = useState<AdminSummaryResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -138,8 +141,8 @@ export default function AdminDashboardScreen({ navigation }: any) {
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          colors={[COLORS.primary]}
-          tintColor={COLORS.primary}
+          colors={[colors.primary]}
+          tintColor={colors.primary}
         />
       }
       showsVerticalScrollIndicator={false}
@@ -148,7 +151,7 @@ export default function AdminDashboardScreen({ navigation }: any) {
       <View style={styles.kpiGrid}>
         <Card variant="default" padding="md" style={styles.kpiCard}>
           <View style={styles.kpiHeaderRow}>
-            <AppIcon name="users" size={ICON_SIZES.sm} color={COLORS.secondary} />
+            <AppIcon name="users" size={ICON_SIZES.sm} color={colors.secondary} />
             <Text style={styles.kpiTitle}>{t.admin.kpiUsers}</Text>
           </View>
           <Text style={styles.kpiValue}>{summary.users.total}</Text>
@@ -166,9 +169,13 @@ export default function AdminDashboardScreen({ navigation }: any) {
           ]}
         >
           <View style={styles.kpiHeaderRow}>
-            <AppIcon name="storefront" size={ICON_SIZES.sm} color={COLORS.primary} />
+            <AppIcon name="storefront" size={ICON_SIZES.sm} color={colors.primary} />
             <Text style={styles.kpiTitle}>{t.admin.kpiShops}</Text>
-            <AppIcon name="chevron-right" size={ICON_SIZES.xs} color={COLORS.primaryDark} />
+            <AppIcon
+              name="chevron-right"
+              size={ICON_SIZES.xs}
+              color={isDark ? colors.primary : colors.primaryDark}
+            />
           </View>
           <Text style={[styles.kpiValue, styles.kpiValueAccent]}>
             {summary.shops.total}
@@ -178,7 +185,7 @@ export default function AdminDashboardScreen({ navigation }: any) {
 
         <Card variant="default" padding="md" style={styles.kpiCard}>
           <View style={styles.kpiHeaderRow}>
-            <AppIcon name="calendar" size={ICON_SIZES.sm} color={COLORS.secondary} />
+            <AppIcon name="calendar" size={ICON_SIZES.sm} color={colors.secondary} />
             <Text style={styles.kpiTitle}>{t.admin.kpiFestivals}</Text>
           </View>
           <Text style={styles.kpiValue}>{summary.festivals.total}</Text>
@@ -187,7 +194,7 @@ export default function AdminDashboardScreen({ navigation }: any) {
 
         <Card variant="default" padding="md" style={styles.kpiCard}>
           <View style={styles.kpiHeaderRow}>
-            <AppIcon name="package" size={ICON_SIZES.sm} color={COLORS.secondary} />
+            <AppIcon name="package" size={ICON_SIZES.sm} color={colors.secondary} />
             <Text style={styles.kpiTitle}>{t.admin.kpiProducts}</Text>
           </View>
           <Text style={styles.kpiValue}>{summary.products.total}</Text>
@@ -199,7 +206,7 @@ export default function AdminDashboardScreen({ navigation }: any) {
       <Card variant="default" padding="lg" style={styles.sectionCard}>
         <SectionHeader
           title={t.admin.ordersRevenueTitle}
-          icon={<AppIcon name="receipt" size={ICON_SIZES.md} color={COLORS.secondary} />}
+          icon={<AppIcon name="receipt" size={ICON_SIZES.md} color={colors.secondary} />}
         />
 
         <View style={styles.metricRow}>
@@ -224,7 +231,7 @@ export default function AdminDashboardScreen({ navigation }: any) {
 
         <View style={styles.statusChipsWrap}>
           {statusKeys.map((statusKey) => {
-            const palette = getOrderStatusStyle(statusKey);
+            const palette = getOrderStatusStyle(statusKey, colors, isDark);
             const count = summary.orders.by_status[statusKey] ?? 0;
             return (
               <View
@@ -244,7 +251,7 @@ export default function AdminDashboardScreen({ navigation }: any) {
       <Card variant="default" padding="lg" style={styles.sectionCard}>
         <SectionHeader
           title={t.admin.topShopsTitle}
-          icon={<AppIcon name="star" size={ICON_SIZES.md} color={COLORS.secondary} />}
+          icon={<AppIcon name="star" size={ICON_SIZES.md} color={colors.secondary} />}
         />
 
         {summary.top_shops.length === 0 ? (
@@ -291,149 +298,152 @@ export default function AdminDashboardScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    backgroundColor: COLORS.background,
-  },
-  skeletonWrap: {
-    padding: SPACING.md,
-    gap: SPACING.sm,
-  },
-  content: {
-    padding: SPACING.md,
-  },
-  kpiGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  kpiCard: {
-    flexGrow: 1,
-    flexBasis: COMPONENT_SIZES.halfInputMinWidth,
-    minWidth: COMPONENT_SIZES.halfInputMinWidth,
-  },
-  pendingHighlightCard: {
-    borderColor: COLORS.primary,
-    borderWidth: BORDER_WIDTH.medium,
-  },
-  kpiHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    marginBottom: SPACING.xs,
-  },
-  kpiTitle: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textSecondary,
-  },
-  kpiValue: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.textPrimary,
-  },
-  kpiValueAccent: {
-    color: COLORS.primary,
-  },
-  kpiMeta: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xxs,
-  },
-  sectionCard: {
-    marginBottom: SPACING.md,
-  },
-  metricRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-    gap: SPACING.sm,
-    paddingVertical: SPACING.sm,
-    borderBottomWidth: BORDER_WIDTH.hairline,
-    borderBottomColor: COLORS.divider,
-  },
-  metricRowLast: {
-    borderBottomWidth: BORDER_WIDTH.none,
-  },
-  metricLabel: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-  metricValue: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-  },
-  revenueText: {
-    color: COLORS.success,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  statusChipsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.xs,
-    marginTop: SPACING.sm,
-  },
-  statusChip: {
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-  },
-  statusChipText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  inlineEmptyState: {
-    paddingVertical: SPACING.md,
-  },
-  topShopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    paddingVertical: SPACING.sm,
-  },
-  topShopDivider: {
-    borderBottomWidth: BORDER_WIDTH.hairline,
-    borderBottomColor: COLORS.divider,
-  },
-  rankBadge: {
-    width: COMPONENT_SIZES.ritualCircleSize,
-    height: COMPONENT_SIZES.ritualCircleSize,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  rankText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primaryDark,
-  },
-  topShopInfo: {
-    flex: 1,
-    minWidth: 0,
-  },
-  topShopName: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-  },
-  topShopMeta: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  topShopRevenue: {
-    ...TYPOGRAPHY.subtitle,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primary,
-    flexShrink: 0,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    centerContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      backgroundColor: colors.background,
+    },
+    skeletonWrap: {
+      padding: SPACING.md,
+      gap: SPACING.sm,
+    },
+    content: {
+      padding: SPACING.md,
+    },
+    kpiGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+      marginBottom: SPACING.md,
+    },
+    kpiCard: {
+      flexGrow: 1,
+      flexBasis: COMPONENT_SIZES.halfInputMinWidth,
+      minWidth: COMPONENT_SIZES.halfInputMinWidth,
+    },
+    pendingHighlightCard: {
+      borderColor: colors.primary,
+      borderWidth: BORDER_WIDTH.medium,
+    },
+    kpiHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      marginBottom: SPACING.xs,
+    },
+    kpiTitle: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textSecondary,
+    },
+    kpiValue: {
+      ...TYPOGRAPHY.heading,
+      color: colors.textPrimary,
+    },
+    kpiValueAccent: {
+      color: colors.primary,
+    },
+    kpiMeta: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+      marginTop: SPACING.xxs,
+    },
+    sectionCard: {
+      marginBottom: SPACING.md,
+    },
+    metricRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      alignItems: 'baseline',
+      gap: SPACING.sm,
+      paddingVertical: SPACING.sm,
+      borderBottomWidth: BORDER_WIDTH.hairline,
+      borderBottomColor: colors.divider,
+    },
+    metricRowLast: {
+      borderBottomWidth: BORDER_WIDTH.none,
+    },
+    metricLabel: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    metricValue: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+    },
+    revenueText: {
+      color: colors.success,
+      fontWeight: FONT_WEIGHTS.bold,
+    },
+    statusChipsWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.xs,
+      marginTop: SPACING.sm,
+    },
+    statusChip: {
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+    },
+    statusChipText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    inlineEmptyState: {
+      paddingVertical: SPACING.md,
+    },
+    topShopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      paddingVertical: SPACING.sm,
+    },
+    topShopDivider: {
+      borderBottomWidth: BORDER_WIDTH.hairline,
+      borderBottomColor: colors.divider,
+    },
+    rankBadge: {
+      width: COMPONENT_SIZES.ritualCircleSize,
+      height: COMPONENT_SIZES.ritualCircleSize,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    rankText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: activeOnLightTint,
+    },
+    topShopInfo: {
+      flex: 1,
+      minWidth: 0,
+    },
+    topShopName: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+    },
+    topShopMeta: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    topShopRevenue: {
+      ...TYPOGRAPHY.subtitle,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.primary,
+      flexShrink: 0,
+    },
+  });
+}

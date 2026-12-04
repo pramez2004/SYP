@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useState,
 } from 'react';
 import {
@@ -30,16 +31,17 @@ import {
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import { addToCart } from '../services/orderService';
 import {
   getLifeRitualChecklist,
@@ -57,6 +59,8 @@ import { formatCurrencyNPR, formatQuantity } from '../utils/marketplaceUtils';
 const RITUAL_TICKS_PREFIX = 'ritual_checklist_ticks_';
 const FULL_PERCENT = 100;
 
+type RitualDetailStyles = ReturnType<typeof createStyles>;
+
 interface MemoRitualChecklistItemProps {
   item: LifeRitualItem;
   language: string;
@@ -67,6 +71,9 @@ interface MemoRitualChecklistItemProps {
   badgeLabel: string;
   quantityLabel: string;
   isLast: boolean;
+  colors: ThemeColors;
+  isDark: boolean;
+  styles: RitualDetailStyles;
   onToggleId: (id: number) => void;
   onPressProduct: (productId: number) => void;
   onQuickAddProduct: (productId: number, productName: string) => void;
@@ -82,10 +89,14 @@ const RitualChecklistItemRow = memo(function RitualChecklistItemRow({
   badgeLabel,
   quantityLabel,
   isLast,
+  colors,
+  isDark,
+  styles,
   onToggleId,
   onPressProduct,
   onQuickAddProduct,
 }: MemoRitualChecklistItemProps) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
   const handleToggle = useCallback(() => {
     onToggleId(item.id);
   }, [item.id, onToggleId]);
@@ -137,7 +148,7 @@ const RitualChecklistItemRow = memo(function RitualChecklistItemRow({
             <AppIcon
               name="storefront"
               size={ICON_SIZES.xs}
-              color={COLORS.primaryDark}
+              color={activeOnLightTint}
             />
             <View style={styles.linkedProductTextWrap}>
               <Text numberOfLines={2} style={styles.linkedProductName}>
@@ -151,7 +162,7 @@ const RitualChecklistItemRow = memo(function RitualChecklistItemRow({
             <AppIcon
               name="chevron-right"
               size={ICON_SIZES.sm}
-              color={COLORS.primaryDark}
+              color={activeOnLightTint}
             />
           </Pressable>
 
@@ -169,7 +180,7 @@ const RitualChecklistItemRow = memo(function RitualChecklistItemRow({
             <AppIcon
               name="cart"
               size={ICON_SIZES.xs}
-              color={COLORS.textOnPrimary}
+              color={colors.textOnPrimary}
             />
             <Text style={styles.quickAddText} maxFontSizeMultiplier={1.3}>
               {quickAddLabel}
@@ -185,6 +196,8 @@ export default function RitualDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const { slug } = route.params;
   const { t, language } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const [ritual, setRitual] = useState<LifeRitualDetail | null>(null);
   const [checklist, setChecklist] = useState<LifeRitualChecklistResponse>({
@@ -222,11 +235,20 @@ export default function RitualDetailScreen({ route, navigation }: any) {
             pressed && styles.pressedFade,
           ]}
         >
-          <AppIcon name="sparkle" size={ICON_SIZES.md} color={COLORS.primary} />
+          <AppIcon name="sparkle" size={ICON_SIZES.md} color={colors.primary} />
         </Pressable>
       ),
     });
-  }, [language, navigation, ritual, slug, t.ai.headerButtonLabel]);
+  }, [
+    colors.primary,
+    language,
+    navigation,
+    ritual,
+    slug,
+    styles.headerSparkleBtn,
+    styles.pressedFade,
+    t.ai.headerButtonLabel,
+  ]);
 
   const loadStoredTicks = useCallback(async () => {
     try {
@@ -441,6 +463,9 @@ export default function RitualDetailScreen({ route, navigation }: any) {
       badgeLabel={isEssential ? t.festivals.essential : t.festivals.optional}
       quantityLabel={t.festivals.quantity}
       isLast={isLast}
+      colors={colors}
+      isDark={isDark}
+      styles={styles}
       onToggleId={toggleChecklistItem}
       onPressProduct={handleOpenLinkedProduct}
       onQuickAddProduct={handleQuickAddProduct}
@@ -459,8 +484,8 @@ export default function RitualDetailScreen({ route, navigation }: any) {
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          colors={[COLORS.primary]}
-          tintColor={COLORS.primary}
+          colors={[colors.primary]}
+          tintColor={colors.primary}
         />
       }
     >
@@ -482,7 +507,7 @@ export default function RitualDetailScreen({ route, navigation }: any) {
               <AppIcon
                 name="verified"
                 size={ICON_SIZES.xs}
-                color={COLORS.secondary}
+                color={colors.secondary}
               />
               <Text style={styles.panditBadgeText}>
                 {t.rituals.panditRecommended}
@@ -502,7 +527,7 @@ export default function RitualDetailScreen({ route, navigation }: any) {
             <AppIcon
               name="clock"
               size={ICON_SIZES.sm}
-              color={COLORS.secondary}
+              color={colors.secondary}
             />
             <Text style={styles.timingText}>
               {t.rituals.timingLabel}: {timingNote}
@@ -524,7 +549,7 @@ export default function RitualDetailScreen({ route, navigation }: any) {
               <AppIcon
                 name="book"
                 size={ICON_SIZES.md}
-                color={COLORS.secondary}
+                color={colors.secondary}
               />
             }
           />
@@ -540,7 +565,7 @@ export default function RitualDetailScreen({ route, navigation }: any) {
             <AppIcon
               name="flame"
               size={ICON_SIZES.md}
-              color={COLORS.secondary}
+              color={colors.secondary}
             />
           }
         />
@@ -583,7 +608,7 @@ export default function RitualDetailScreen({ route, navigation }: any) {
             <AppIcon
               name="check"
               size={ICON_SIZES.md}
-              color={COLORS.secondary}
+              color={colors.secondary}
             />
           }
         />
@@ -698,7 +723,7 @@ export default function RitualDetailScreen({ route, navigation }: any) {
                   <AppIcon
                     name="cart"
                     size={ICON_SIZES.sm}
-                    color={COLORS.textOnPrimary}
+                    color={colors.textOnPrimary}
                   />
                 }
                 fullWidth
@@ -712,7 +737,7 @@ export default function RitualDetailScreen({ route, navigation }: any) {
                   <AppIcon
                     name="storefront"
                     size={ICON_SIZES.sm}
-                    color={COLORS.secondary}
+                    color={colors.secondary}
                   />
                 }
                 fullWidth
@@ -726,7 +751,7 @@ export default function RitualDetailScreen({ route, navigation }: any) {
                 <AppIcon
                   name="storefront"
                   size={ICON_SIZES.sm}
-                  color={COLORS.textOnPrimary}
+                  color={colors.textOnPrimary}
                 />
               }
               fullWidth
@@ -738,221 +763,225 @@ export default function RitualDetailScreen({ route, navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  content: {
-    padding: SPACING.md,
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    backgroundColor: COLORS.background,
-  },
-  headerSparkleBtn: {
-    minWidth: TOUCH_TARGET.min,
-    minHeight: TOUCH_TARGET.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sectionCard: {
-    marginBottom: SPACING.md,
-  },
-  ritualName: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.sm,
-  },
-  badgesRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.xs,
-    marginBottom: SPACING.sm,
-  },
-  categoryBadge: {
-    backgroundColor: COLORS.primaryLight,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-  },
-  categoryBadgeText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.primaryDark,
-  },
-  traditionBadge: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-  },
-  traditionBadgeText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.medium,
-    color: COLORS.textSecondary,
-  },
-  panditBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xxs,
-    backgroundColor: COLORS.medallionBg,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.medallionRing,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-  },
-  panditBadgeText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.secondary,
-  },
-  timingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    marginBottom: SPACING.sm,
-  },
-  timingText: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.medium,
-    color: COLORS.secondary,
-  },
-  description: {
-    ...TYPOGRAPHY.bodyLarge,
-    color: COLORS.textSecondary,
-  },
-  sectionBody: {
-    ...TYPOGRAPHY.bodyLarge,
-    color: COLORS.textSecondary,
-  },
-  inlineEmptyState: {
-    paddingVertical: SPACING.md,
-    paddingHorizontal: SPACING.sm,
-  },
-  progressWrap: {
-    marginBottom: SPACING.md,
-  },
-  progressLabelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: SPACING.xs,
-  },
-  progressText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textSecondary,
-  },
-  progressCount: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primary,
-  },
-  progressTextComplete: {
-    color: COLORS.success,
-  },
-  progressTrack: {
-    height: COMPONENT_SIZES.progressBarHeight,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.surfaceElevated,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primary,
-  },
-  progressFillComplete: {
-    backgroundColor: COLORS.success,
-  },
-  subsectionBlock: {
-    marginBottom: SPACING.md,
-  },
-  subsectionBlockLast: {
-    marginBottom: 0,
-  },
-  subsectionTitle: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.secondary,
-    marginBottom: SPACING.xs,
-  },
-  linkedGroupDivider: {
-    borderBottomWidth: BORDER_WIDTH.hairline,
-    borderBottomColor: COLORS.divider,
-    paddingBottom: SPACING.sm,
-  },
-  linkedProductRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    marginLeft: COMPONENT_SIZES.checkboxSize + SPACING.md,
-    marginBottom: SPACING.xs,
-  },
-  linkedProductChip: {
-    flex: 1,
-    minWidth: COMPONENT_SIZES.dayBadgeSize * 3,
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.sm,
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-  },
-  linkedProductTextWrap: {
-    flex: 1,
-    minWidth: 0,
-  },
-  linkedProductName: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.primaryDark,
-  },
-  linkedProductMeta: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  quickAddBtn: {
-    minHeight: TOUCH_TARGET.min,
-    minWidth: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.md,
-    borderRadius: BORDER_RADIUS.sm,
-    backgroundColor: COLORS.primary,
-  },
-  quickAddText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textOnPrimary,
-  },
-  quickCartCtaWrap: {
-    marginBottom: SPACING.sm,
-  },
-  checklistFooter: {
-    marginTop: SPACING.md,
-    paddingTop: SPACING.md,
-    borderTopWidth: BORDER_WIDTH.hairline,
-    borderTopColor: COLORS.divider,
-  },
-  checklistActionsCol: {
-    gap: SPACING.sm,
-  },
-  pressedFade: {
-    opacity: OPACITY.pressed,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  const solidPrimaryBg = isDark ? colors.primaryDark : colors.primary;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    content: {
+      padding: SPACING.md,
+    },
+    centerContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      backgroundColor: colors.background,
+    },
+    headerSparkleBtn: {
+      minWidth: TOUCH_TARGET.min,
+      minHeight: TOUCH_TARGET.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    sectionCard: {
+      marginBottom: SPACING.md,
+    },
+    ritualName: {
+      ...TYPOGRAPHY.heading,
+      color: colors.textPrimary,
+      marginBottom: SPACING.sm,
+    },
+    badgesRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.xs,
+      marginBottom: SPACING.sm,
+    },
+    categoryBadge: {
+      backgroundColor: colors.primaryLight,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+    },
+    categoryBadgeText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: activeOnLightTint,
+    },
+    traditionBadge: {
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+    },
+    traditionBadgeText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.medium,
+      color: colors.textSecondary,
+    },
+    panditBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xxs,
+      backgroundColor: colors.medallionBg,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionRing,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+    },
+    panditBadgeText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.secondary,
+    },
+    timingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      marginBottom: SPACING.sm,
+    },
+    timingText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.medium,
+      color: colors.secondary,
+    },
+    description: {
+      ...TYPOGRAPHY.bodyLarge,
+      color: colors.textSecondary,
+    },
+    sectionBody: {
+      ...TYPOGRAPHY.bodyLarge,
+      color: colors.textSecondary,
+    },
+    inlineEmptyState: {
+      paddingVertical: SPACING.md,
+      paddingHorizontal: SPACING.sm,
+    },
+    progressWrap: {
+      marginBottom: SPACING.md,
+    },
+    progressLabelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: SPACING.xs,
+    },
+    progressText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textSecondary,
+    },
+    progressCount: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.primary,
+    },
+    progressTextComplete: {
+      color: colors.success,
+    },
+    progressTrack: {
+      height: COMPONENT_SIZES.progressBarHeight,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surfaceElevated,
+      overflow: 'hidden',
+    },
+    progressFill: {
+      height: '100%',
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primary,
+    },
+    progressFillComplete: {
+      backgroundColor: colors.success,
+    },
+    subsectionBlock: {
+      marginBottom: SPACING.md,
+    },
+    subsectionBlockLast: {
+      marginBottom: 0,
+    },
+    subsectionTitle: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.secondary,
+      marginBottom: SPACING.xs,
+    },
+    linkedGroupDivider: {
+      borderBottomWidth: BORDER_WIDTH.hairline,
+      borderBottomColor: colors.divider,
+      paddingBottom: SPACING.sm,
+    },
+    linkedProductRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      marginLeft: COMPONENT_SIZES.checkboxSize + SPACING.md,
+      marginBottom: SPACING.xs,
+    },
+    linkedProductChip: {
+      flex: 1,
+      minWidth: COMPONENT_SIZES.dayBadgeSize * 3,
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      borderRadius: BORDER_RADIUS.sm,
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+    },
+    linkedProductTextWrap: {
+      flex: 1,
+      minWidth: 0,
+    },
+    linkedProductName: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: activeOnLightTint,
+    },
+    linkedProductMeta: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    quickAddBtn: {
+      minHeight: TOUCH_TARGET.min,
+      minWidth: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      paddingHorizontal: SPACING.md,
+      borderRadius: BORDER_RADIUS.sm,
+      backgroundColor: solidPrimaryBg,
+    },
+    quickAddText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textOnPrimary,
+    },
+    quickCartCtaWrap: {
+      marginBottom: SPACING.sm,
+    },
+    checklistFooter: {
+      marginTop: SPACING.md,
+      paddingTop: SPACING.md,
+      borderTopWidth: BORDER_WIDTH.hairline,
+      borderTopColor: colors.divider,
+    },
+    checklistActionsCol: {
+      gap: SPACING.sm,
+    },
+    pressedFade: {
+      opacity: OPACITY.pressed,
+    },
+  });
+}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -23,16 +23,17 @@ import {
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import {
   getAdminShops,
   verifyOrToggleShop,
@@ -45,6 +46,8 @@ type ShopFilterKey = 'all' | 'pending' | 'verified' | 'inactive';
 export default function AdminShopsScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { t } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const [filter, setFilter] = useState<ShopFilterKey>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -167,12 +170,12 @@ export default function AdminShopsScreen({ navigation }: any) {
     <View style={styles.controlsBlock}>
       {/* Search Bar */}
       <View style={styles.searchBar}>
-        <AppIcon name="search" size={ICON_SIZES.sm} color={COLORS.textSecondary} />
+        <AppIcon name="search" size={ICON_SIZES.sm} color={colors.textSecondary} />
         <RNTextInput
           value={searchQuery}
           onChangeText={setSearchQuery}
           placeholder={t.admin.searchShopsPlaceholder}
-          placeholderTextColor={COLORS.textMuted}
+          placeholderTextColor={colors.textMuted}
           returnKeyType="search"
           accessibilityLabel={t.admin.searchShopsPlaceholder}
           style={styles.searchInput}
@@ -187,7 +190,7 @@ export default function AdminShopsScreen({ navigation }: any) {
               pressed && styles.pressedFade,
             ]}
           >
-            <AppIcon name="close" size={ICON_SIZES.sm} color={COLORS.textSecondary} />
+            <AppIcon name="close" size={ICON_SIZES.sm} color={colors.textSecondary} />
           </Pressable>
         ) : null}
       </View>
@@ -256,8 +259,8 @@ export default function AdminShopsScreen({ navigation }: any) {
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          colors={[COLORS.primary]}
-          tintColor={COLORS.primary}
+          colors={[colors.primary]}
+          tintColor={colors.primary}
         />
       }
       renderItem={({ item }) => {
@@ -280,8 +283,8 @@ export default function AdminShopsScreen({ navigation }: any) {
                     styles.statusPill,
                     {
                       backgroundColor: item.is_verified
-                        ? COLORS.successLight
-                        : COLORS.warningLight,
+                        ? colors.successLight
+                        : colors.warningLight,
                     },
                   ]}
                 >
@@ -289,7 +292,7 @@ export default function AdminShopsScreen({ navigation }: any) {
                     style={[
                       styles.statusPillText,
                       {
-                        color: item.is_verified ? COLORS.success : COLORS.warning,
+                        color: item.is_verified ? colors.success : colors.warning,
                       },
                     ]}
                   >
@@ -304,8 +307,8 @@ export default function AdminShopsScreen({ navigation }: any) {
                     styles.statusPill,
                     {
                       backgroundColor: item.is_active
-                        ? COLORS.surfaceElevated
-                        : COLORS.errorLight,
+                        ? colors.surfaceElevated
+                        : colors.errorLight,
                     },
                   ]}
                 >
@@ -314,8 +317,8 @@ export default function AdminShopsScreen({ navigation }: any) {
                       styles.statusPillText,
                       {
                         color: item.is_active
-                          ? COLORS.textSecondary
-                          : COLORS.errorDark,
+                          ? colors.textSecondary
+                          : colors.errorDark,
                       },
                     ]}
                   >
@@ -329,14 +332,14 @@ export default function AdminShopsScreen({ navigation }: any) {
 
             <View style={styles.metaList}>
               <View style={styles.metaRow}>
-                <AppIcon name="pin" size={ICON_SIZES.xs} color={COLORS.secondary} />
+                <AppIcon name="pin" size={ICON_SIZES.xs} color={colors.secondary} />
                 <Text style={styles.metaText}>
                   {item.city} · {productCountLabel}
                 </Text>
               </View>
 
               <View style={styles.metaRow}>
-                <AppIcon name="user" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
+                <AppIcon name="user" size={ICON_SIZES.xs} color={colors.textSecondary} />
                 <Text numberOfLines={2} style={styles.metaText}>
                   {t.admin.ownerLabel}: {item.owner_username} ({item.owner_email})
                 </Text>
@@ -399,134 +402,137 @@ export default function AdminShopsScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  skeletonWrap: {
-    padding: SPACING.md,
-    gap: SPACING.sm,
-  },
-  listContent: {
-    padding: SPACING.md,
-    flexGrow: 1,
-  },
-  controlsBlock: {
-    marginBottom: SPACING.sm,
-    gap: SPACING.sm,
-  },
-  searchBar: {
-    minHeight: COMPONENT_SIZES.inputMinHeight,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingLeft: SPACING.md,
-    paddingRight: SPACING.xs,
-    gap: SPACING.sm,
-  },
-  searchInput: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: TOUCH_TARGET.min,
-    ...TYPOGRAPHY.bodyLarge,
-    color: COLORS.textPrimary,
-  },
-  clearBtn: {
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  chipsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-  },
-  filterChip: {
-    minHeight: TOUCH_TARGET.min,
-    justifyContent: 'center',
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-  },
-  filterChipActive: {
-    backgroundColor: COLORS.primaryLight,
-    borderColor: COLORS.primary,
-    borderWidth: BORDER_WIDTH.medium,
-  },
-  filterChipText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  filterChipTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  pressedFade: {
-    opacity: OPACITY.pressed,
-  },
-  shopCard: {
-    marginBottom: SPACING.md,
-  },
-  topRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: SPACING.sm,
-    marginBottom: SPACING.sm,
-  },
-  shopName: {
-    flex: 1,
-    minWidth: COMPONENT_SIZES.dayBadgeSize * 3,
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-  },
-  badgesWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.xs,
-  },
-  statusPill: {
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-  },
-  statusPillText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  metaList: {
-    gap: SPACING.xs,
-    marginBottom: SPACING.md,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: SPACING.xs,
-  },
-  metaText: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-  },
-  actionFlex: {
-    flex: 1,
-    minWidth: COMPONENT_SIZES.halfInputMinWidth,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    skeletonWrap: {
+      padding: SPACING.md,
+      gap: SPACING.sm,
+    },
+    listContent: {
+      padding: SPACING.md,
+      flexGrow: 1,
+    },
+    controlsBlock: {
+      marginBottom: SPACING.sm,
+      gap: SPACING.sm,
+    },
+    searchBar: {
+      minHeight: COMPONENT_SIZES.inputMinHeight,
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingLeft: SPACING.md,
+      paddingRight: SPACING.xs,
+      gap: SPACING.sm,
+    },
+    searchInput: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: TOUCH_TARGET.min,
+      ...TYPOGRAPHY.bodyLarge,
+      color: colors.textPrimary,
+    },
+    clearBtn: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    chipsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+    },
+    filterChip: {
+      minHeight: TOUCH_TARGET.min,
+      justifyContent: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.xs,
+    },
+    filterChipActive: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+      borderWidth: BORDER_WIDTH.medium,
+    },
+    filterChipText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    filterChipTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    pressedFade: {
+      opacity: OPACITY.pressed,
+    },
+    shopCard: {
+      marginBottom: SPACING.md,
+    },
+    topRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      gap: SPACING.sm,
+      marginBottom: SPACING.sm,
+    },
+    shopName: {
+      flex: 1,
+      minWidth: COMPONENT_SIZES.dayBadgeSize * 3,
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+    },
+    badgesWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.xs,
+    },
+    statusPill: {
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+    },
+    statusPillText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    metaList: {
+      gap: SPACING.xs,
+      marginBottom: SPACING.md,
+    },
+    metaRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: SPACING.xs,
+    },
+    metaText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    actionsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+    },
+    actionFlex: {
+      flex: 1,
+      minWidth: COMPONENT_SIZES.halfInputMinWidth,
+    },
+  });
+}

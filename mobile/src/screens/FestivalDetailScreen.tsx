@@ -1,4 +1,11 @@
-import React, { memo, useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -26,16 +33,17 @@ import {
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import {
   getFestivalChecklist,
   getFestivalDetail,
@@ -56,6 +64,8 @@ import { formatCurrencyNPR, formatQuantity } from '../utils/marketplaceUtils';
 const CHECKLIST_STORAGE_PREFIX = 'festival_checklist_ticks_';
 const FULL_PERCENT = 100;
 
+type FestivalDetailStyles = ReturnType<typeof createStyles>;
+
 interface MemoChecklistItemProps {
   item: PujaItem;
   language: string;
@@ -66,6 +76,9 @@ interface MemoChecklistItemProps {
   badgeLabel: string;
   quantityLabel: string;
   isLast: boolean;
+  colors: ThemeColors;
+  isDark: boolean;
+  styles: FestivalDetailStyles;
   onToggleId: (id: number) => void;
   onPressProduct: (productId: number) => void;
   onQuickAddProduct: (productId: number, productName: string) => void;
@@ -81,10 +94,14 @@ const FestivalChecklistItem = memo(function FestivalChecklistItem({
   badgeLabel,
   quantityLabel,
   isLast,
+  colors,
+  isDark,
+  styles,
   onToggleId,
   onPressProduct,
   onQuickAddProduct,
 }: MemoChecklistItemProps) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
   const handleToggle = useCallback(() => {
     onToggleId(item.id);
   }, [item.id, onToggleId]);
@@ -129,7 +146,7 @@ const FestivalChecklistItem = memo(function FestivalChecklistItem({
               pressed && styles.linkedProductChipPressed,
             ]}
           >
-            <AppIcon name="storefront" size={ICON_SIZES.xs} color={COLORS.primaryDark} />
+            <AppIcon name="storefront" size={ICON_SIZES.xs} color={activeOnLightTint} />
             <View style={styles.linkedProductTextWrap}>
               <Text numberOfLines={2} style={styles.linkedProductName}>
                 {localizedProductName}
@@ -139,7 +156,7 @@ const FestivalChecklistItem = memo(function FestivalChecklistItem({
                 {item.shop_name ? ` · ${item.shop_name}` : ''}
               </Text>
             </View>
-            <AppIcon name="chevron-right" size={ICON_SIZES.sm} color={COLORS.primaryDark} />
+            <AppIcon name="chevron-right" size={ICON_SIZES.sm} color={activeOnLightTint} />
           </Pressable>
 
           <Pressable
@@ -153,7 +170,7 @@ const FestivalChecklistItem = memo(function FestivalChecklistItem({
               pressed && styles.linkedProductChipPressed,
             ]}
           >
-            <AppIcon name="cart" size={ICON_SIZES.xs} color={COLORS.textOnPrimary} />
+            <AppIcon name="cart" size={ICON_SIZES.xs} color={colors.textOnPrimary} />
             <Text style={styles.quickAddText} maxFontSizeMultiplier={1.3}>
               {quickAddLabel}
             </Text>
@@ -168,6 +185,8 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const { slug } = route.params;
   const { t, language } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const [festival, setFestival] = useState<FestivalDetail | null>(null);
   const [rituals, setRituals] = useState<RitualStep[]>([]);
@@ -206,11 +225,20 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
             pressed && styles.linkedProductChipPressed,
           ]}
         >
-          <AppIcon name="sparkle" size={ICON_SIZES.md} color={COLORS.primary} />
+          <AppIcon name="sparkle" size={ICON_SIZES.md} color={colors.primary} />
         </Pressable>
       ),
     });
-  }, [festival, language, navigation, slug, t.ai.headerButtonLabel]);
+  }, [
+    colors.primary,
+    festival,
+    language,
+    navigation,
+    slug,
+    styles.headerSparkleBtn,
+    styles.linkedProductChipPressed,
+    t.ai.headerButtonLabel,
+  ]);
 
   const loadStoredTicks = useCallback(async () => {
     try {
@@ -420,6 +448,9 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
       badgeLabel={isEssential ? t.festivals.essential : t.festivals.optional}
       quantityLabel={t.festivals.quantity}
       isLast={isLast}
+      colors={colors}
+      isDark={isDark}
+      styles={styles}
       onToggleId={toggleChecklistItem}
       onPressProduct={handleOpenLinkedProduct}
       onQuickAddProduct={handleQuickAddProduct}
@@ -438,8 +469,8 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          colors={[COLORS.primary]}
-          tintColor={COLORS.primary}
+          colors={[colors.primary]}
+          tintColor={colors.primary}
         />
       }
     >
@@ -457,7 +488,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
             <AppIcon
               name="calendar"
               size={ICON_SIZES.sm}
-              color={COLORS.secondary}
+              color={colors.secondary}
             />
             <Text style={styles.bsDateText}>
               {t.festivals.bsDateLabel}: {bsDate}
@@ -468,7 +499,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
             <AppIcon
               name="calendar"
               size={ICON_SIZES.sm}
-              color={COLORS.textSecondary}
+              color={colors.textSecondary}
             />
             <Text style={styles.adDateText}>
               {t.festivals.adDateLabel}: {festival.date_ad}
@@ -499,7 +530,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
               <AppIcon
                 name="book"
                 size={ICON_SIZES.md}
-                color={COLORS.secondary}
+                color={colors.secondary}
               />
             }
           />
@@ -515,7 +546,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
             <AppIcon
               name="flame"
               size={ICON_SIZES.md}
-              color={COLORS.secondary}
+              color={colors.secondary}
             />
           }
         />
@@ -554,7 +585,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
             <AppIcon
               name="check"
               size={ICON_SIZES.md}
-              color={COLORS.secondary}
+              color={colors.secondary}
             />
           }
         />
@@ -669,7 +700,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
                   <AppIcon
                     name="cart"
                     size={ICON_SIZES.sm}
-                    color={COLORS.textOnPrimary}
+                    color={colors.textOnPrimary}
                   />
                 }
                 fullWidth
@@ -683,7 +714,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
                   <AppIcon
                     name="storefront"
                     size={ICON_SIZES.sm}
-                    color={COLORS.secondary}
+                    color={colors.secondary}
                   />
                 }
                 fullWidth
@@ -697,7 +728,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
                 <AppIcon
                   name="storefront"
                   size={ICON_SIZES.sm}
-                  color={COLORS.textOnPrimary}
+                  color={colors.textOnPrimary}
                 />
               }
               fullWidth
@@ -709,201 +740,205 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  content: {
-    padding: SPACING.md,
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    backgroundColor: COLORS.background,
-  },
-  sectionCard: {
-    marginBottom: SPACING.md,
-  },
-  headerTopRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: SPACING.sm,
-    marginBottom: SPACING.sm,
-  },
-  festivalName: {
-    flexGrow: 1,
-    flexShrink: 1,
-    minWidth: COMPONENT_SIZES.detailTitleMinWidth,
-    ...TYPOGRAPHY.heading,
-    color: COLORS.primary,
-  },
-  datesList: {
-    gap: SPACING.xs,
-  },
-  dateRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  bsDateText: {
-    flex: 1,
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.secondary,
-  },
-  adDateText: {
-    flex: 1,
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-  badgesRow: {
-    marginTop: SPACING.sm,
-  },
-  description: {
-    ...TYPOGRAPHY.bodyLarge,
-    color: COLORS.textPrimary,
-    marginTop: SPACING.md,
-  },
-  sectionBody: {
-    ...TYPOGRAPHY.bodyLarge,
-    color: COLORS.textSecondary,
-  },
-  inlineEmptyState: {
-    paddingVertical: SPACING.md,
-    paddingHorizontal: SPACING.sm,
-  },
-  progressWrap: {
-    marginBottom: SPACING.md,
-    padding: SPACING.sm,
-    borderRadius: BORDER_RADIUS.md,
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  progressLabelRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    marginBottom: SPACING.xs,
-  },
-  progressText: {
-    flexGrow: 1,
-    flexShrink: 1,
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.medium,
-    color: COLORS.textSecondary,
-  },
-  progressCount: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.textSecondary,
-  },
-  progressTextComplete: {
-    color: COLORS.success,
-  },
-  progressTrack: {
-    height: COMPONENT_SIZES.progressBarHeight,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.border,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primary,
-  },
-  progressFillComplete: {
-    backgroundColor: COLORS.success,
-  },
-  subsectionBlock: {
-    marginBottom: SPACING.md,
-  },
-  subsectionBlockLast: {
-    marginBottom: 0,
-  },
-  subsectionTitle: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.xs,
-  },
-  linkedGroupDivider: {
-    borderBottomWidth: BORDER_WIDTH.hairline,
-    borderBottomColor: COLORS.divider,
-    paddingBottom: SPACING.sm,
-  },
-  linkedProductRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    marginLeft: COMPONENT_SIZES.checkboxSize + SPACING.md,
-    marginBottom: SPACING.xs,
-  },
-  linkedProductChip: {
-    flex: 1,
-    minWidth: COMPONENT_SIZES.dayBadgeSize * 3,
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.sm,
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-  },
-  quickAddBtn: {
-    minHeight: TOUCH_TARGET.min,
-    minWidth: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.md,
-    borderRadius: BORDER_RADIUS.sm,
-    backgroundColor: COLORS.primary,
-  },
-  quickAddText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textOnPrimary,
-  },
-  quickCartCtaWrap: {
-    marginBottom: SPACING.sm,
-  },
-  linkedProductChipPressed: {
-    opacity: OPACITY.pressed,
-  },
-  linkedProductTextWrap: {
-    flex: 1,
-    minWidth: 0,
-  },
-  linkedProductName: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.primaryDark,
-  },
-  linkedProductMeta: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  checklistFooter: {
-    marginTop: SPACING.md,
-    paddingTop: SPACING.md,
-    borderTopWidth: BORDER_WIDTH.hairline,
-    borderTopColor: COLORS.divider,
-  },
-  checklistActionsCol: {
-    gap: SPACING.sm,
-  },
-  headerSparkleBtn: {
-    minWidth: TOUCH_TARGET.min,
-    minHeight: TOUCH_TARGET.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  const solidPrimaryBg = isDark ? colors.primaryDark : colors.primary;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    content: {
+      padding: SPACING.md,
+    },
+    centerContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      backgroundColor: colors.background,
+    },
+    sectionCard: {
+      marginBottom: SPACING.md,
+    },
+    headerTopRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      gap: SPACING.sm,
+      marginBottom: SPACING.sm,
+    },
+    festivalName: {
+      flexGrow: 1,
+      flexShrink: 1,
+      minWidth: COMPONENT_SIZES.detailTitleMinWidth,
+      ...TYPOGRAPHY.heading,
+      color: colors.primary,
+    },
+    datesList: {
+      gap: SPACING.xs,
+    },
+    dateRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+    },
+    bsDateText: {
+      flex: 1,
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.secondary,
+    },
+    adDateText: {
+      flex: 1,
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    badgesRow: {
+      marginTop: SPACING.sm,
+    },
+    description: {
+      ...TYPOGRAPHY.bodyLarge,
+      color: colors.textPrimary,
+      marginTop: SPACING.md,
+    },
+    sectionBody: {
+      ...TYPOGRAPHY.bodyLarge,
+      color: colors.textSecondary,
+    },
+    inlineEmptyState: {
+      paddingVertical: SPACING.md,
+      paddingHorizontal: SPACING.sm,
+    },
+    progressWrap: {
+      marginBottom: SPACING.md,
+      padding: SPACING.sm,
+      borderRadius: BORDER_RADIUS.md,
+      backgroundColor: colors.surfaceElevated,
+    },
+    progressLabelRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      marginBottom: SPACING.xs,
+    },
+    progressText: {
+      flexGrow: 1,
+      flexShrink: 1,
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.medium,
+      color: colors.textSecondary,
+    },
+    progressCount: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textSecondary,
+    },
+    progressTextComplete: {
+      color: colors.success,
+    },
+    progressTrack: {
+      height: COMPONENT_SIZES.progressBarHeight,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.border,
+      overflow: 'hidden',
+    },
+    progressFill: {
+      height: '100%',
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primary,
+    },
+    progressFillComplete: {
+      backgroundColor: colors.success,
+    },
+    subsectionBlock: {
+      marginBottom: SPACING.md,
+    },
+    subsectionBlockLast: {
+      marginBottom: 0,
+    },
+    subsectionTitle: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+      marginBottom: SPACING.xs,
+    },
+    linkedGroupDivider: {
+      borderBottomWidth: BORDER_WIDTH.hairline,
+      borderBottomColor: colors.divider,
+      paddingBottom: SPACING.sm,
+    },
+    linkedProductRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      marginLeft: COMPONENT_SIZES.checkboxSize + SPACING.md,
+      marginBottom: SPACING.xs,
+    },
+    linkedProductChip: {
+      flex: 1,
+      minWidth: COMPONENT_SIZES.dayBadgeSize * 3,
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      borderRadius: BORDER_RADIUS.sm,
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+    },
+    quickAddBtn: {
+      minHeight: TOUCH_TARGET.min,
+      minWidth: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      paddingHorizontal: SPACING.md,
+      borderRadius: BORDER_RADIUS.sm,
+      backgroundColor: solidPrimaryBg,
+    },
+    quickAddText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textOnPrimary,
+    },
+    quickCartCtaWrap: {
+      marginBottom: SPACING.sm,
+    },
+    linkedProductChipPressed: {
+      opacity: OPACITY.pressed,
+    },
+    linkedProductTextWrap: {
+      flex: 1,
+      minWidth: 0,
+    },
+    linkedProductName: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: activeOnLightTint,
+    },
+    linkedProductMeta: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    checklistFooter: {
+      marginTop: SPACING.md,
+      paddingTop: SPACING.md,
+      borderTopWidth: BORDER_WIDTH.hairline,
+      borderTopColor: colors.divider,
+    },
+    checklistActionsCol: {
+      gap: SPACING.sm,
+    },
+    headerSparkleBtn: {
+      minWidth: TOUCH_TARGET.min,
+      minHeight: TOUCH_TARGET.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+  });
+}
