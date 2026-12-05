@@ -20,6 +20,7 @@ from apps.authentication.models import DeliveryPartnerProfile
 from apps.authentication.permissions import IsAdminUser, IsDeliveryPartner, IsSeller
 from apps.festivals.models import Festival
 from apps.marketplace.models import Product, Shop
+from apps.pandits.models import PanditBooking, PanditProfile
 from .models import Order, OrderItem, OrderTrackingEvent, CartItem, PaymentTransaction
 from .payments import (
     PaymentConfigurationError,
@@ -790,6 +791,30 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             for row in top_shops_qs
         ]
 
+        pandit_profile_agg = PanditProfile.objects.aggregate(
+            total_pandits=Count('id'),
+            verified_pandits=Count('id', filter=Q(is_verified=True)),
+        )
+        pandit_booking_agg = PanditBooking.objects.aggregate(
+            total_bookings=Count('id'),
+            completed_bookings=Count('id', filter=Q(status=PanditBooking.Status.COMPLETED)),
+            gross_booking_volume=Coalesce(
+                Sum('quoted_fee', filter=Q(status=PanditBooking.Status.COMPLETED)),
+                Decimal('0.00'),
+            ),
+            pandit_commission_earned=Coalesce(
+                Sum(
+                    'platform_commission_amount',
+                    filter=Q(status=PanditBooking.Status.COMPLETED),
+                ),
+                Decimal('0.00'),
+            ),
+            total_pandit_payouts=Coalesce(
+                Sum('pandit_payout_amount', filter=Q(status=PanditBooking.Status.COMPLETED)),
+                Decimal('0.00'),
+            ),
+        )
+
         return Response({
             'users': user_stats,
             'shops': shop_stats,
@@ -810,6 +835,15 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 'estimated_commission_10pct': f'{commission_10:.2f}',
             },
             'top_shops': top_shops,
+            'pandit_mediation': {
+                'total_pandits': pandit_profile_agg['total_pandits'],
+                'verified_pandits': pandit_profile_agg['verified_pandits'],
+                'total_bookings': pandit_booking_agg['total_bookings'],
+                'completed_bookings': pandit_booking_agg['completed_bookings'],
+                'gross_booking_volume': f"{pandit_booking_agg['gross_booking_volume']:.2f}",
+                'pandit_commission_earned': f"{pandit_booking_agg['pandit_commission_earned']:.2f}",
+                'total_pandit_payouts': f"{pandit_booking_agg['total_pandit_payouts']:.2f}",
+            },
         })
 
     @action(

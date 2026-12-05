@@ -59,6 +59,7 @@ INSTALLED_APPS = [
     'apps.marketplace',
     'apps.orders',
     'apps.ai_assistant',
+    'apps.pandits',
 ]
 
 MIDDLEWARE = [

@@ -53,6 +53,19 @@ class IsDeliveryPartner(BasePermission):
         )
 
 
+class IsPandit(BasePermission):
+    """Allow access only to users with the 'pandit' role."""
+
+    message = 'Only Pandits / religious priests can perform this action.'
+
+    def has_permission(self, request, view):
+        return (
+            request.user
+            and request.user.is_authenticated
+            and request.user.role == 'pandit'
+        )
+
+
 class IsVerifiedShopSeller(BasePermission):
     """Allow access only to sellers with an active, verified shop."""
 
@@ -90,6 +103,10 @@ ROLE_PERMISSIONS = {
     'delivery': [
         'profile.view', 'profile.update', 'password.change',
         'deliveries.view', 'deliveries.update',
+    ],
+    'pandit': [
+        'profile.view', 'profile.update', 'password.change',
+        'pandit.profile.manage', 'pandit.bookings.manage',
     ],
     'admin': [
         'profile.view', 'profile.update', 'password.change',
