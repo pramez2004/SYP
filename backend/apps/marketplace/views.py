@@ -1,5 +1,6 @@
 from rest_framework import viewsets, permissions, filters, status
 from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.exceptions import PermissionDenied
 from django.db.models import Count, Q
@@ -80,6 +81,7 @@ class ShopViewSet(viewsets.ModelViewSet):
     PATCH  /api/marketplace/shops/{id}/verify/  — Verify/activate shop (admin only)
     """
 
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['name', 'city']
     ordering_fields = ['created_at', 'rating', 'name', 'is_verified']
@@ -162,6 +164,7 @@ class ShopViewSet(viewsets.ModelViewSet):
         shops = (
             Shop.objects.filter(owner=request.user)
             .select_related('owner')
+            .annotate(product_count=Count('products'))
             .prefetch_related('products__category', 'products__shop')
         )
         serializer = ShopDetailSerializer(shops, many=True, context={'request': request})
@@ -227,6 +230,7 @@ class ProductViewSet(viewsets.ModelViewSet):
     DELETE /api/marketplace/products/{id}/         — Delete product (shop owner only)
     """
 
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['name_en', 'name_ne', 'description_en', 'description_ne']
     ordering_fields = ['price', 'created_at', 'name_en']

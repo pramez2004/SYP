@@ -14,6 +14,10 @@ import {
 } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { AppIcon } from '../ui';
+export {
+  ChaadBaadBrandHero,
+  type ChaadBaadBrandHeroProps,
+} from './ChaadBaadBrandHero';
 
 export function getAuthTopPadding(insetTop: number): number {
   return Math.max(insetTop, StatusBar.currentHeight ?? 0) + SPACING.md;
@@ -164,7 +168,8 @@ function createStyles(colors: ThemeColors) {
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: SPACING.sm,
-      marginBottom: SPACING.md,
+      marginBottom: SPACING.sm,
+      zIndex: 2,
     },
     backButton: {
       minHeight: TOUCH_TARGET.min,

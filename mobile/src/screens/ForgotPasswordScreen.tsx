@@ -12,6 +12,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AuthTopBar,
+  ChaadBaadBrandHero,
   FeedbackBanner,
   getAuthTopPadding,
   PasswordToggle,
@@ -187,19 +188,10 @@ export default function ForgotPasswordScreen({ navigation }: any) {
             onToggleLanguage={toggleLanguage}
           />
 
-          <View style={styles.header}>
-            <View style={styles.brandBadge}>
-              <AppIcon
-                name="lock-reset"
-                size={ICON_SIZES.brand}
-                color={activeOnLightTint}
-              />
-            </View>
-            <Text style={styles.appTitle}>{t.app.name}</Text>
-            <Text accessibilityRole="header" style={styles.subtitle}>
-              {t.auth.resetPassword}
-            </Text>
-          </View>
+          <ChaadBaadBrandHero
+            variant="compact"
+            subtitle={t.auth.resetPassword}
+          />
 
           {/* Connected-circle step indicator */}
           <View style={styles.stepperWrap}>
@@ -489,29 +481,6 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       width: '100%',
       maxWidth: COMPONENT_SIZES.authCardMaxWidth,
       alignSelf: 'center',
-    },
-    header: {
-      alignItems: 'center',
-      marginBottom: SPACING.md,
-    },
-    brandBadge: {
-      width: COMPONENT_SIZES.authBadgeSize,
-      height: COMPONENT_SIZES.authBadgeSize,
-      borderRadius: BORDER_RADIUS.full,
-      backgroundColor: colors.primaryLight,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: SPACING.sm,
-    },
-    appTitle: {
-      ...TYPOGRAPHY.title,
-      fontWeight: FONT_WEIGHTS.bold,
-      color: colors.primary,
-    },
-    subtitle: {
-      ...TYPOGRAPHY.body,
-      color: colors.textSecondary,
-      marginTop: SPACING.xxs,
     },
     stepperWrap: {
       marginBottom: SPACING.md,

@@ -39,6 +39,8 @@ class Shop(models.Model):
     address = models.TextField(blank=True)
     logo = models.ImageField(upload_to='shops/logos/', blank=True, null=True)
     banner = models.ImageField(upload_to='shops/banners/', blank=True, null=True)
+    banner_image = models.ImageField(upload_to='shops/', blank=True, null=True)
+    banner_url = models.URLField(max_length=500, blank=True, default='')
 
     is_verified = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
@@ -68,6 +70,8 @@ class Product(models.Model):
 
     name_en = models.CharField(max_length=200)
     name_ne = models.CharField(max_length=200, blank=True)
+    short_description = models.CharField(max_length=160, blank=True, default='')
+    short_description_ne = models.CharField(max_length=200, blank=True, default='')
     description_en = models.TextField(blank=True)
     description_ne = models.TextField(blank=True)
 
@@ -78,6 +82,7 @@ class Product(models.Model):
     unit = models.CharField(max_length=50, blank=True)  # e.g., "per piece", "per bundle"
 
     image = models.ImageField(upload_to='products/', blank=True, null=True)
+    image_url = models.URLField(max_length=500, blank=True, default='')
     stock = models.PositiveIntegerField(default=0)
     is_available = models.BooleanField(default=True)
 
@@ -94,6 +99,18 @@ class Product(models.Model):
     def effective_price(self):
         """Return discount price if set, else regular price."""
         return self.discount_price if self.discount_price else self.price
+
+    @property
+    def discount_percent(self) -> int:
+        """Return integer discount percentage when discount_price is lower than price."""
+        if (
+            self.discount_price is not None
+            and self.price is not None
+            and self.price > 0
+            and 0 < self.discount_price < self.price
+        ):
+            return int(round(((self.price - self.discount_price) / self.price) * 100))
+        return 0
 
     @property
     def in_stock(self):

@@ -11,9 +11,11 @@ import {
   Text,
   View,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import { ProductCard } from '../components/marketplace/MarketplaceCards';
+import { MarketplaceImage } from '../components/marketplace/MarketplaceImage';
 import {
   AppIcon,
   Button,
@@ -86,6 +88,11 @@ export default function MyProductsScreen({ navigation }: any) {
   const [unit, setUnit] = useState('');
   const [stock, setStock] = useState('10');
   const [isAvailable, setIsAvailable] = useState(true);
+  const [pickedImage, setPickedImage] = useState<{
+    uri: string;
+    name: string;
+    type: string;
+  } | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
@@ -147,6 +154,7 @@ export default function MyProductsScreen({ navigation }: any) {
     setUnit('');
     setStock('10');
     setIsAvailable(true);
+    setPickedImage(null);
     setFormError('');
     setAiFillNotice('');
   };
@@ -169,10 +177,51 @@ export default function MyProductsScreen({ navigation }: any) {
     setUnit(product.unit || '');
     setStock(String(product.stock));
     setIsAvailable(product.is_available);
+    setPickedImage(null);
     setFormError('');
     setAiFillNotice('');
     setStatusMessage('');
     setShowForm(true);
+  };
+
+  const handleChoosePhoto = async () => {
+    setFormError('');
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setFormError(t.seller.photoPermissionDenied);
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.75,
+      });
+      if (result.canceled || !result.assets?.length) {
+        return;
+      }
+      const asset = result.assets[0];
+      const fallbackName = asset.uri.split('/').pop() || 'product-photo.jpg';
+      const fileName = asset.fileName?.trim() || fallbackName;
+      const ext = fileName.split('.').pop()?.toLowerCase();
+      const mimeType =
+        asset.mimeType ||
+        (ext === 'png'
+          ? 'image/png'
+          : ext === 'webp'
+            ? 'image/webp'
+            : 'image/jpeg');
+      setPickedImage({
+        uri: asset.uri,
+        name: fileName,
+        type: mimeType,
+      });
+    } catch (error) {
+      setFormError(
+        extractReadableError(error, t.common.error, t.common.networkError),
+      );
+    }
   };
 
   const handleAutoFillWithAI = async () => {
@@ -280,15 +329,46 @@ export default function MyProductsScreen({ navigation }: any) {
       payload.shop = verifiedActiveShop.id;
     }
 
+    let requestBody: ProductPayload | FormData = payload;
+    if (pickedImage) {
+      const formData = new FormData();
+      formData.append('name_en', payload.name_en);
+      formData.append('name_ne', payload.name_ne || '');
+      formData.append('description_en', payload.description_en || '');
+      formData.append('description_ne', payload.description_ne || '');
+      formData.append('price', payload.price);
+      formData.append('unit', payload.unit || '');
+      formData.append('stock', String(payload.stock));
+      formData.append('is_available', isAvailable ? 'true' : 'false');
+      if (normalizedDiscount !== null) {
+        formData.append('discount_price', normalizedDiscount);
+      } else if (editingProduct) {
+        formData.append('discount_price', '');
+      }
+      if (categoryId !== null) {
+        formData.append('category', String(categoryId));
+      }
+      if (!editingProduct && verifiedActiveShop) {
+        formData.append('shop', String(verifiedActiveShop.id));
+      }
+      formData.append('image', {
+        uri: pickedImage.uri,
+        name: pickedImage.name,
+        type: pickedImage.type,
+      } as any);
+      requestBody = formData;
+    }
+
     setSaving(true);
     try {
       if (editingProduct) {
-        await updateProduct(editingProduct.id, payload);
+        await updateProduct(editingProduct.id, requestBody);
         setStatusMessage(t.seller.productUpdatedSuccess);
       } else {
-        await createProduct(payload);
+        await createProduct(requestBody);
         setStatusMessage(t.seller.productCreatedSuccess);
       }
+      setPickedImage(null);
       setShowForm(false);
       await loadAll();
     } catch (error) {
@@ -659,6 +739,61 @@ export default function MyProductsScreen({ navigation }: any) {
               editable={!saving}
             />
 
+            {/* Product Photo Picker */}
+            <View style={styles.photoPickerSection}>
+              <Text style={styles.fieldLabel}>{t.seller.productPhotoLabel}</Text>
+              <View style={styles.photoPreviewBox}>
+                <MarketplaceImage
+                  uri={
+                    pickedImage?.uri ||
+                    editingProduct?.resolved_image_url ||
+                    editingProduct?.image_url ||
+                    editingProduct?.image ||
+                    null
+                  }
+                  iconSize={ICON_SIZES.xl}
+                  style={StyleSheet.absoluteFill}
+                />
+              </View>
+              <Text style={styles.photoHintText}>{t.seller.photoHint}</Text>
+              <View style={styles.photoBtnRow}>
+                <View style={styles.formButtonHalf}>
+                  <Button
+                    title={
+                      pickedImage ||
+                      editingProduct?.resolved_image_url ||
+                      editingProduct?.image_url ||
+                      editingProduct?.image
+                        ? t.seller.changePhoto
+                        : t.seller.choosePhoto
+                    }
+                    onPress={handleChoosePhoto}
+                    variant="secondary"
+                    fullWidth
+                    disabled={saving}
+                    icon={
+                      <AppIcon
+                        name="image"
+                        size={ICON_SIZES.sm}
+                        color={colors.secondary}
+                      />
+                    }
+                  />
+                </View>
+                {pickedImage ? (
+                  <View style={styles.formButtonHalf}>
+                    <Button
+                      title={t.seller.removeSelectedPhoto}
+                      onPress={() => setPickedImage(null)}
+                      variant="ghost"
+                      fullWidth
+                      disabled={saving}
+                    />
+                  </View>
+                ) : null}
+              </View>
+            </View>
+
             <View style={styles.switchRow}>
               <Text style={styles.switchLabel}>{t.seller.availableLabel}</Text>
               <Switch
@@ -708,8 +843,10 @@ export default function MyProductsScreen({ navigation }: any) {
                 language={language}
                 currencyPrefix={t.marketplace.currencyPrefix}
                 inStockLabel={t.marketplace.inStock}
+                lowStockLabel={t.marketplace.lowStock}
                 outOfStockLabel={t.marketplace.outOfStock}
                 unavailableLabel={t.marketplace.unavailable}
+                layout="full"
                 onPress={() => navigation.navigate('ProductDetail', { productId: item.id })}
               />
               <View style={styles.itemActionsRow}>
@@ -990,6 +1127,29 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     },
     autoFillWrap: {
       marginBottom: SPACING.md,
+    },
+    photoPickerSection: {
+      marginBottom: SPACING.md,
+      gap: SPACING.xs,
+    },
+    photoPreviewBox: {
+      height: 160,
+      width: '100%',
+      borderRadius: BORDER_RADIUS.md,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      overflow: 'hidden',
+      backgroundColor: colors.surfaceElevated,
+    },
+    photoHintText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    photoBtnRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+      marginTop: SPACING.xxs,
     },
   });
 }
