@@ -1173,3 +1173,58 @@ class TrackedCelebrationAPITests(APITestCase):
         sagun_cart = CartItem.objects.get(user=self.user_a, product=self.prod_sagun)
         self.assertEqual(kalash_cart.quantity, 1)
         self.assertEqual(sagun_cart.quantity, 4)
+
+
+    def test_toggling_priest_arranged_and_final_check_done_reaches_100_readiness(self):
+        self.client.force_authenticate(user=self.user_a)
+        list_url = reverse('festivals:tracked-celebration-list-create')
+        create_res = self.client.post(
+            list_url,
+            {
+                'festival': self.fest_19.id,
+                'guest_count': 12,
+                'planned_items': [
+                    {
+                        'product_id': self.prod_kalash.id,
+                        'name': 'Brass Kalash',
+                        'quantity': 1,
+                    }
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(create_res.data['readiness_percent'], 25)
+        self.assertFalse(create_res.data['priest_arranged'])
+        self.assertFalse(create_res.data['final_check_done'])
+
+        detail_url = reverse(
+            'festivals:tracked-celebration-detail',
+            kwargs={'pk': create_res.data['id']},
+        )
+        res_step2 = self.client.patch(
+            detail_url,
+            {'priest_arranged': True},
+            format='json',
+        )
+        self.assertEqual(res_step2.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_step2.data['readiness_percent'], 50)
+
+        res_step3 = self.client.patch(
+            detail_url,
+            {'is_package_ordered': True},
+            format='json',
+        )
+        self.assertEqual(res_step3.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_step3.data['readiness_percent'], 75)
+
+        res_step4 = self.client.patch(
+            detail_url,
+            {'final_check_done': True},
+            format='json',
+        )
+        self.assertEqual(res_step4.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_step4.data['priest_arranged'])
+        self.assertTrue(res_step4.data['final_check_done'])
+        self.assertEqual(res_step4.data['readiness_percent'], 100)
+        self.assertTrue(all(m['completed'] for m in res_step4.data['milestones']))

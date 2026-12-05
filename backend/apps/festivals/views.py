@@ -677,6 +677,10 @@ class TrackedCelebrationAddPackageToCartView(APIView):
                     added_count += 1
                     total_units_added += capped_qty
 
+            if added_count > 0 and not celebration.is_package_ordered:
+                celebration.is_package_ordered = True
+                celebration.save(update_fields=['is_package_ordered', 'updated_at'])
+
         cart_qs = (
             CartItem.objects.filter(user=request.user)
             .select_related('product', 'product__shop', 'product__category')

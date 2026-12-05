@@ -399,6 +399,8 @@ class TrackedCelebrationSerializer(serializers.ModelSerializer):
             'planned_total_amount',
             'is_package_ordered',
             'pandit_booking_id',
+            'priest_arranged',
+            'final_check_done',
             'notes',
             'readiness_percent',
             'milestones',

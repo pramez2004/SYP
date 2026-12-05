@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -99,11 +99,18 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
     Partial<Record<CelebrationTier, SmartPackageItem[]>>
   >({});
 
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const configSectionY = useRef(0);
+  const packageSectionY = useRef(0);
+
   const [hydrating, setHydrating] = useState(true);
   const [calculating, setCalculating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [ordering, setOrdering] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [togglingMilestoneKey, setTogglingMilestoneKey] = useState<string | null>(
+    null,
+  );
 
   const [notice, setNotice] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -404,6 +411,14 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
         return;
       }
       const cartRes = await addTrackedPackageToCart(saved.id);
+      if (cartRes.added_count > 0) {
+        try {
+          const refreshed = await fetchTrackedCelebrationDetail(saved.id);
+          setTracked(refreshed);
+        } catch {
+          // Non-fatal if detail refresh fails
+        }
+      }
       const countDisplay =
         language === 'ne'
           ? toNepaliDigits(cartRes.added_count)
@@ -430,6 +445,35 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
     } finally {
       setOrdering(false);
     }
+  };
+
+  const handleToggleMilestoneField = async (
+    field: 'priest_arranged' | 'final_check_done',
+    nextVal: boolean,
+  ) => {
+    setTogglingMilestoneKey(field);
+    setErrorMessage('');
+    try {
+      let targetTracked = tracked;
+      if (!targetTracked) {
+        targetTracked = await persistCelebrationPlan();
+      }
+      if (!targetTracked) return;
+      const updated = await updateTrackedCelebration(targetTracked.id, {
+        [field]: nextVal,
+      });
+      setTracked(updated);
+    } catch (err) {
+      setErrorMessage(
+        extractReadableError(err, t.common.error, t.common.networkError),
+      );
+    } finally {
+      setTogglingMilestoneKey(null);
+    }
+  };
+
+  const scrollToY = (y: number) => {
+    scrollViewRef.current?.scrollTo({ y: Math.max(0, y - SPACING.sm), animated: true });
   };
 
   const handleConfirmUntrack = () => {
@@ -560,6 +604,7 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
   return (
     <View style={styles.root}>
       <ScrollView
+        ref={scrollViewRef}
         style={styles.container}
         contentContainerStyle={[
           styles.content,
@@ -676,32 +721,271 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
                   language === 'ne'
                     ? milestone.description_ne
                     : milestone.description_en;
+                const isPriestBusy = togglingMilestoneKey === 'priest_arranged';
+                const isFinalBusy = togglingMilestoneKey === 'final_check_done';
+
+                const handlePrimaryMilestoneTap = () => {
+                  if (milestone.key === 'plan_scale') {
+                    scrollToY(configSectionY.current);
+                    return;
+                  }
+                  if (milestone.key === 'book_pandit') {
+                    if (tracked?.pandit_booking_id) {
+                      navigation.navigate('PanditBookingDetail', {
+                        bookingId: tracked.pandit_booking_id,
+                      });
+                    } else {
+                      navigation.navigate('Pandits');
+                    }
+                    return;
+                  }
+                  if (milestone.key === 'order_package') {
+                    if (tracked?.is_package_ordered) {
+                      navigation.navigate('Cart');
+                    } else {
+                      scrollToY(packageSectionY.current);
+                    }
+                    return;
+                  }
+                  if (milestone.key === 'final_fresh_check') {
+                    handleToggleMilestoneField(
+                      'final_check_done',
+                      !Boolean(tracked?.final_check_done),
+                    );
+                  }
+                };
 
                 return (
-                  <View key={milestone.key} style={styles.milestoneRow}>
-                    <AppIcon
-                      name={milestone.completed ? 'check-circle' : 'clock'}
-                      size={ICON_SIZES.sm}
-                      color={
-                        milestone.completed ? colors.success : colors.secondary
-                      }
-                      style={styles.milestoneIcon}
-                    />
-                    <View style={styles.milestoneTextCol}>
-                      <Text style={styles.milestoneTitle}>{mTitle}</Text>
-                      <Text style={styles.milestoneDesc}>{mDesc}</Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.milestoneStatusPill,
-                        { backgroundColor: badge.bg },
+                  <View
+                    key={milestone.key}
+                    style={[
+                      styles.milestoneCard,
+                      milestone.completed && styles.milestoneCardDone,
+                    ]}
+                  >
+                    <Pressable
+                      onPress={handlePrimaryMilestoneTap}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${mTitle}. ${mDesc}`}
+                      style={({ pressed }) => [
+                        styles.milestoneMainRow,
+                        pressed && styles.pressedFade,
                       ]}
                     >
-                      <Text
-                        style={[styles.milestoneStatusText, { color: badge.fg }]}
+                      <AppIcon
+                        name={milestone.completed ? 'check-circle' : 'clock'}
+                        size={ICON_SIZES.md}
+                        color={
+                          milestone.completed ? colors.success : colors.secondary
+                        }
+                        style={styles.milestoneIcon}
+                      />
+                      <View style={styles.milestoneTextCol}>
+                        <Text style={styles.milestoneTitle}>{mTitle}</Text>
+                        <Text style={styles.milestoneDesc}>{mDesc}</Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.milestoneStatusPill,
+                          { backgroundColor: badge.bg },
+                        ]}
                       >
-                        {badge.label}
-                      </Text>
+                        <Text
+                          style={[styles.milestoneStatusText, { color: badge.fg }]}
+                        >
+                          {badge.label}
+                        </Text>
+                      </View>
+                      <AppIcon
+                        name="chevron-right"
+                        size={ICON_SIZES.sm}
+                        color={colors.textSecondary}
+                      />
+                    </Pressable>
+
+                    {/* Contextual Interactive Action Pills */}
+                    <View style={styles.milestoneActionsRow}>
+                      {milestone.key === 'plan_scale' ? (
+                        <Pressable
+                          onPress={() => scrollToY(configSectionY.current)}
+                          accessibilityRole="button"
+                          style={({ pressed }) => [
+                            styles.milestoneActionPill,
+                            pressed && styles.pressedFade,
+                          ]}
+                        >
+                          <Text style={styles.milestoneActionText}>
+                            {t.planner.editConfigAction}
+                          </Text>
+                          <AppIcon
+                            name="chevron-right"
+                            size={ICON_SIZES.xs}
+                            color={activeOnLightTint}
+                          />
+                        </Pressable>
+                      ) : null}
+
+                      {milestone.key === 'book_pandit' ? (
+                        <>
+                          <Pressable
+                            onPress={() => {
+                              if (tracked?.pandit_booking_id) {
+                                navigation.navigate('PanditBookingDetail', {
+                                  bookingId: tracked.pandit_booking_id,
+                                });
+                              } else {
+                                navigation.navigate('Pandits');
+                              }
+                            }}
+                            accessibilityRole="button"
+                            style={({ pressed }) => [
+                              styles.milestoneActionPill,
+                              pressed && styles.pressedFade,
+                            ]}
+                          >
+                            <Text style={styles.milestoneActionText}>
+                              {tracked?.pandit_booking_id
+                                ? t.planner.viewBookingAction
+                                : t.planner.bookPanditAction}
+                            </Text>
+                            <AppIcon
+                              name="chevron-right"
+                              size={ICON_SIZES.xs}
+                              color={activeOnLightTint}
+                            />
+                          </Pressable>
+
+                          <Pressable
+                            onPress={() =>
+                              handleToggleMilestoneField(
+                                'priest_arranged',
+                                !Boolean(tracked?.priest_arranged),
+                              )
+                            }
+                            disabled={isPriestBusy}
+                            accessibilityRole="button"
+                            style={({ pressed }) => [
+                              styles.milestoneTogglePill,
+                              tracked?.priest_arranged &&
+                                styles.milestoneTogglePillActive,
+                              pressed && styles.pressedFade,
+                            ]}
+                          >
+                            <AppIcon
+                              name={tracked?.priest_arranged ? 'check' : 'plus'}
+                              size={ICON_SIZES.xs}
+                              color={
+                                tracked?.priest_arranged
+                                  ? colors.textOnPrimary
+                                  : colors.textPrimary
+                              }
+                            />
+                            <Text
+                              style={[
+                                styles.milestoneToggleText,
+                                tracked?.priest_arranged &&
+                                  styles.milestoneToggleTextActive,
+                              ]}
+                            >
+                              {tracked?.priest_arranged
+                                ? t.planner.arrangedAction
+                                : t.planner.markArrangedAction}
+                            </Text>
+                          </Pressable>
+                        </>
+                      ) : null}
+
+                      {milestone.key === 'order_package' ? (
+                        <Pressable
+                          onPress={() => {
+                            if (tracked?.is_package_ordered) {
+                              navigation.navigate('Cart');
+                            } else {
+                              scrollToY(packageSectionY.current);
+                            }
+                          }}
+                          accessibilityRole="button"
+                          style={({ pressed }) => [
+                            styles.milestoneActionPill,
+                            pressed && styles.pressedFade,
+                          ]}
+                        >
+                          <Text style={styles.milestoneActionText}>
+                            {tracked?.is_package_ordered
+                              ? t.planner.viewCartAction
+                              : t.planner.orderPackageAction}
+                          </Text>
+                          <AppIcon
+                            name="chevron-right"
+                            size={ICON_SIZES.xs}
+                            color={activeOnLightTint}
+                          />
+                        </Pressable>
+                      ) : null}
+
+                      {milestone.key === 'final_fresh_check' ? (
+                        <>
+                          <Pressable
+                            onPress={() =>
+                              handleToggleMilestoneField(
+                                'final_check_done',
+                                !Boolean(tracked?.final_check_done),
+                              )
+                            }
+                            disabled={isFinalBusy}
+                            accessibilityRole="button"
+                            style={({ pressed }) => [
+                              styles.milestoneTogglePill,
+                              tracked?.final_check_done &&
+                                styles.milestoneTogglePillActive,
+                              pressed && styles.pressedFade,
+                            ]}
+                          >
+                            <AppIcon
+                              name={tracked?.final_check_done ? 'check' : 'plus'}
+                              size={ICON_SIZES.xs}
+                              color={
+                                tracked?.final_check_done
+                                  ? colors.textOnPrimary
+                                  : colors.textPrimary
+                              }
+                            />
+                            <Text
+                              style={[
+                                styles.milestoneToggleText,
+                                tracked?.final_check_done &&
+                                  styles.milestoneToggleTextActive,
+                              ]}
+                            >
+                              {tracked?.final_check_done
+                                ? t.planner.doneAction
+                                : t.planner.markDoneAction}
+                            </Text>
+                          </Pressable>
+
+                          <Pressable
+                            onPress={() =>
+                              navigation.navigate('MainTabs', {
+                                screen: 'MarketplaceTab',
+                              })
+                            }
+                            accessibilityRole="button"
+                            style={({ pressed }) => [
+                              styles.milestoneActionPill,
+                              pressed && styles.pressedFade,
+                            ]}
+                          >
+                            <Text style={styles.milestoneActionText}>
+                              {t.planner.browseShopAction}
+                            </Text>
+                            <AppIcon
+                              name="chevron-right"
+                              size={ICON_SIZES.xs}
+                              color={activeOnLightTint}
+                            />
+                          </Pressable>
+                        </>
+                      ) : null}
                     </View>
                   </View>
                 );
@@ -729,7 +1013,12 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
         </Card>
 
         {/* 2. Smart Questions Configurator Card */}
-        <Card variant="default" padding="lg" style={styles.sectionCard}>
+        <View
+          onLayout={(event) => {
+            configSectionY.current = event.nativeEvent.layout.y;
+          }}
+        >
+          <Card variant="default" padding="lg" style={styles.sectionCard}>
           <SectionHeader
             title={t.planner.configTitle}
             icon={
@@ -900,7 +1189,8 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
               />
             }
           />
-        </Card>
+          </Card>
+        </View>
 
         {/* 3. Saathi AI Tailored Advice Card */}
         {packageData?.ai_advice ? (
@@ -1025,7 +1315,12 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
         ) : null}
 
         {/* 5. Itemized Smart Quantity Breakdown */}
-        <Card variant="default" padding="lg" style={styles.sectionCard}>
+        <View
+          onLayout={(event) => {
+            packageSectionY.current = event.nativeEvent.layout.y;
+          }}
+        >
+          <Card variant="default" padding="lg" style={styles.sectionCard}>
           <SectionHeader
             title={t.planner.itemsTitle}
             icon={
@@ -1162,7 +1457,8 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
               })}
             </View>
           )}
-        </Card>
+          </Card>
+        </View>
       </ScrollView>
 
       {/* Sticky Bottom Action Bar */}
@@ -1188,7 +1484,7 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
         </View>
 
         <View style={styles.stickyButtonsRow}>
-          <View style={styles.stickyBtnHalf}>
+          <View style={styles.stickyBtnSaveWrap}>
             <Button
               title={t.planner.savePlanCta}
               variant="secondary"
@@ -1196,16 +1492,20 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
               loading={saving}
               disabled={ordering}
               fullWidth
+              style={styles.stickyBtn}
+              textStyle={styles.stickyBtnText}
             />
           </View>
-          <View style={styles.stickyBtnHalf}>
+          <View style={styles.stickyBtnCartWrap}>
             <Button
-              title={t.planner.addToCartCta}
+              title={t.planner.addToCartShortCta}
               variant="primary"
               onPress={handleAddPackageToCart}
               loading={ordering}
               disabled={saving || !activePackage || activePackage.items.length === 0}
               fullWidth
+              style={styles.stickyBtn}
+              textStyle={styles.stickyBtnText}
               icon={
                 <AppIcon
                   name="cart"
@@ -1360,13 +1660,25 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       color: colors.textPrimary,
       marginBottom: SPACING.xs,
     },
-    milestoneRow: {
+    milestoneCard: {
+      borderRadius: BORDER_RADIUS.md,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      padding: SPACING.sm,
+      gap: SPACING.xs,
+    },
+    milestoneCardDone: {
+      borderColor: colors.success,
+    },
+    milestoneMainRow: {
+      minHeight: TOUCH_TARGET.min,
       flexDirection: 'row',
-      alignItems: 'flex-start',
+      alignItems: 'center',
       gap: SPACING.sm,
     },
     milestoneIcon: {
-      marginTop: 2,
+      flexShrink: 0,
     },
     milestoneTextCol: {
       flex: 1,
@@ -1386,10 +1698,56 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       paddingHorizontal: SPACING.sm,
       paddingVertical: 3,
       borderRadius: BORDER_RADIUS.full,
+      flexShrink: 0,
     },
     milestoneStatusText: {
       ...TYPOGRAPHY.caption,
       fontWeight: FONT_WEIGHTS.bold,
+    },
+    milestoneActionsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.xs,
+      paddingLeft: ICON_SIZES.md + SPACING.sm,
+    },
+    milestoneActionPill: {
+      minHeight: 44,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: SPACING.md,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionRing,
+    },
+    milestoneActionText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: activeOnLightTint,
+    },
+    milestoneTogglePill: {
+      minHeight: 44,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: SPACING.md,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+    },
+    milestoneTogglePillActive: {
+      backgroundColor: colors.success,
+      borderColor: colors.success,
+    },
+    milestoneToggleText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textPrimary,
+    },
+    milestoneToggleTextActive: {
+      color: colors.textOnPrimary,
     },
     untrackRow: {
       marginTop: SPACING.md,
@@ -1719,11 +2077,24 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     },
     stickyButtonsRow: {
       flexDirection: 'row',
+      alignItems: 'center',
       gap: SPACING.sm,
     },
-    stickyBtnHalf: {
-      flex: 1,
+    stickyBtnSaveWrap: {
+      flex: 0.9,
+    },
+    stickyBtnCartWrap: {
+      flex: 1.35,
+    },
+    stickyBtn: {
+      height: TOUCH_TARGET.min,
       minHeight: TOUCH_TARGET.min,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: 0,
+    },
+    stickyBtnText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.bold,
     },
     pressedFade: {
       opacity: OPACITY.pressed,

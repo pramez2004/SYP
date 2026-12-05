@@ -366,6 +366,8 @@ class TrackedCelebration(models.Model):
     planned_items = models.JSONField(default=list, blank=True)
     is_package_ordered = models.BooleanField(default=False)
     pandit_booking_id = models.PositiveIntegerField(null=True, blank=True)
+    priest_arranged = models.BooleanField(default=False)
+    final_check_done = models.BooleanField(default=False)
     notes = models.TextField(blank=True, default='')
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -417,15 +419,16 @@ class TrackedCelebration(models.Model):
     def get_milestones_and_readiness(self):
         """
         Compute preparation milestones and overall readiness score (0-100)
-        from days_remaining (Asia/Kathmandu), saved smart package, pandit booking,
-        and order status.
+        from days_remaining (Asia/Kathmandu), saved smart package, pandit
+        booking or manual priest arrangement, order status, and final fresh check.
         """
         days = self.days_remaining
         has_package = bool(self.planned_items)
-        has_pandit = bool(self.pandit_booking_id)
+        has_pandit_booking = bool(self.pandit_booking_id)
+        has_priest = has_pandit_booking or bool(self.priest_arranged)
         needs_pandit = bool(self.life_ritual and self.life_ritual.needs_pandit)
         package_ordered = bool(self.is_package_ordered)
-        final_fresh_done = package_ordered and days <= 1
+        final_fresh_done = bool(self.final_check_done) or (package_ordered and days <= 1)
 
         def _status(completed, due_days_before):
             if completed:
@@ -435,6 +438,16 @@ class TrackedCelebration(models.Model):
             if days <= due_days_before:
                 return 'due_now'
             return 'upcoming'
+
+        if has_pandit_booking:
+            priest_desc_en = f'Linked consultation booking #{self.pandit_booking_id}'
+            priest_desc_ne = f'बुकिङ #{to_nepali_digits(self.pandit_booking_id)} जोडिएको छ'
+        elif self.priest_arranged:
+            priest_desc_en = 'Family priest / ritual lead confirmed.'
+            priest_desc_ne = 'पारिवारिक पुरोहित वा पण्डित निश्चित गरियो।'
+        else:
+            priest_desc_en = 'Reserve auspicious muhurat slot or confirm your family priest.'
+            priest_desc_ne = 'शुभ साइतका लागि पण्डित बुक वा परिवारको पुरोहित निश्चित गर्नुहोस्।'
 
         milestones = [
             {
@@ -455,22 +468,14 @@ class TrackedCelebration(models.Model):
                 'title_en': (
                     'Book verified Pandit'
                     if needs_pandit
-                    else 'Confirm family priest / ritual lead (optional)'
+                    else 'Confirm family priest / ritual lead'
                 ),
                 'title_ne': 'प्रमाणित पण्डित वा पुरोहित निश्चित गर्नुहोस्',
-                'description_en': (
-                    'Reserve auspicious muhurat slot in advance.'
-                    if not has_pandit
-                    else f'Linked consultation booking #{self.pandit_booking_id}'
-                ),
-                'description_ne': (
-                    'शुभ साइतका लागि समय पहिले नै सुरक्षित गर्नुहोस्।'
-                    if not has_pandit
-                    else f'बुकिङ #{to_nepali_digits(self.pandit_booking_id)} जोडिएको छ'
-                ),
+                'description_en': priest_desc_en,
+                'description_ne': priest_desc_ne,
                 'due_days_before': 7,
-                'completed': has_pandit,
-                'status': _status(has_pandit, 7),
+                'completed': has_priest,
+                'status': _status(has_priest, 7),
             },
             {
                 'key': 'order_package',
@@ -494,17 +499,8 @@ class TrackedCelebration(models.Model):
             },
         ]
 
-        # Weighted readiness score (0..100): scale+package 30, pandit (or optional bonus) 25, order 35, final day 10
-        score = 15  # Baseline for tracking the celebration
-        if has_package or package_ordered:
-            score += 25
-        if has_pandit or not needs_pandit:
-            score += 20 if has_pandit else 10
-        if package_ordered:
-            score += 30
-        if final_fresh_done:
-            score += 10
-        readiness = min(100, max(0, score))
+        completed_count = sum(1 for item in milestones if item['completed'])
+        readiness = min(100, completed_count * 25)
 
         return milestones, readiness
 

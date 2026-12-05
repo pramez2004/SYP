@@ -1091,6 +1091,8 @@ export interface TrackedCelebration {
   planned_total_amount: string;
   is_package_ordered: boolean;
   pandit_booking_id: number | null;
+  priest_arranged: boolean;
+  final_check_done: boolean;
   notes: string;
   readiness_percent: number;
   milestones: CelebrationMilestone[];
@@ -1112,6 +1114,8 @@ export interface TrackedCelebrationPayload {
   planned_items?: SmartPackageItem[];
   is_package_ordered?: boolean;
   pandit_booking_id?: number | null;
+  priest_arranged?: boolean;
+  final_check_done?: boolean;
   notes?: string;
 }
 
