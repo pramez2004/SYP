@@ -4,6 +4,21 @@ from .models import Category, Shop, Product
 from apps.authentication.serializers import UserPublicSerializer
 
 
+def _resolve_media_url(request, *file_fields, fallback_url=''):
+    """Return absolute URI for the first uploaded ImageField, else fallback_url."""
+    for field in file_fields:
+        if field:
+            url = field.url
+            return request.build_absolute_uri(url) if request is not None else url
+    return fallback_url or ''
+
+
+class _APIBooleanField(serializers.BooleanField):
+    """Preserve explicit/default booleans in multipart FormData instead of treating omitted keys as False."""
+
+    default_empty_html = serializers.empty
+
+
 class CategorySerializer(serializers.ModelSerializer):
     product_count = serializers.IntegerField(read_only=True, default=0)
 
@@ -15,27 +30,53 @@ class CategorySerializer(serializers.ModelSerializer):
 class ShopListSerializer(serializers.ModelSerializer):
     owner_name = serializers.CharField(source='owner.get_full_name', read_only=True)
     product_count = serializers.IntegerField(read_only=True, default=0)
+    banner_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Shop
         fields = [
-            'id', 'name', 'city', 'logo', 'is_verified', 'is_active',
-            'rating', 'total_reviews', 'owner_name', 'product_count',
+            'id', 'name', 'description', 'city', 'logo', 'banner_url',
+            'is_verified', 'is_active', 'rating', 'total_reviews',
+            'owner_name', 'product_count',
         ]
+
+    def get_banner_url(self, obj):
+        return _resolve_media_url(
+            self.context.get('request'),
+            obj.banner_image,
+            obj.banner,
+            fallback_url=obj.banner_url,
+        )
 
 
 class ShopDetailSerializer(serializers.ModelSerializer):
     owner = UserPublicSerializer(read_only=True)
     products = serializers.SerializerMethodField()
+    banner_url = serializers.SerializerMethodField()
+    product_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Shop
         fields = [
             'id', 'name', 'description', 'phone', 'city', 'address',
-            'logo', 'banner', 'is_verified', 'is_active',
-            'rating', 'total_reviews', 'owner', 'products',
-            'created_at',
+            'logo', 'banner', 'banner_image', 'banner_url',
+            'is_verified', 'is_active', 'rating', 'total_reviews',
+            'product_count', 'owner', 'products', 'created_at',
         ]
+
+    def get_banner_url(self, obj):
+        return _resolve_media_url(
+            self.context.get('request'),
+            obj.banner_image,
+            obj.banner,
+            fallback_url=obj.banner_url,
+        )
+
+    def get_product_count(self, obj):
+        annotated = getattr(obj, 'product_count', None)
+        if annotated is not None:
+            return int(annotated)
+        return obj.products.filter(is_available=True).count()
 
     def get_products(self, obj):
         request = self.context.get('request')
@@ -53,13 +94,14 @@ class ShopDetailSerializer(serializers.ModelSerializer):
 class ShopCreateSerializer(serializers.ModelSerializer):
     """For sellers to create and update their shop (never self-verifying)."""
 
-    is_active = serializers.BooleanField(required=False, default=True)
+    is_active = _APIBooleanField(required=False, default=True)
 
     class Meta:
         model = Shop
         fields = [
             'id', 'name', 'description', 'phone', 'city', 'address',
-            'logo', 'banner', 'is_active', 'is_verified', 'created_at',
+            'logo', 'banner', 'banner_image', 'banner_url',
+            'is_active', 'is_verified', 'created_at',
         ]
         read_only_fields = ['id', 'is_verified', 'created_at']
 
@@ -99,30 +141,62 @@ class ProductSerializer(serializers.ModelSerializer):
     shop_city = serializers.CharField(source='shop.city', read_only=True)
     category_name = serializers.CharField(source='category.name_en', read_only=True, default=None)
     effective_price = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    discount_percent = serializers.IntegerField(read_only=True)
     in_stock = serializers.BooleanField(read_only=True)
+    short_description = serializers.SerializerMethodField()
+    short_description_ne = serializers.SerializerMethodField()
+    image_url = serializers.SerializerMethodField()
+    resolved_image_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
         fields = [
-            'id', 'name_en', 'name_ne', 'description_en', 'description_ne',
-            'price', 'discount_price', 'effective_price', 'unit',
-            'image', 'stock', 'is_available', 'in_stock',
+            'id', 'name_en', 'name_ne',
+            'short_description', 'short_description_ne',
+            'description_en', 'description_ne',
+            'price', 'discount_price', 'effective_price', 'discount_percent', 'unit',
+            'image', 'image_url', 'resolved_image_url',
+            'stock', 'is_available', 'in_stock',
             'shop', 'shop_name', 'shop_city',
             'category', 'category_name',
             'created_at',
         ]
+
+    def get_short_description(self, obj):
+        if obj.short_description and obj.short_description.strip():
+            return obj.short_description.strip()
+        return (obj.description_en or '').strip()[:160]
+
+    def get_short_description_ne(self, obj):
+        if obj.short_description_ne and obj.short_description_ne.strip():
+            return obj.short_description_ne.strip()
+        return (obj.description_ne or '').strip()[:200]
+
+    def get_image_url(self, obj):
+        return _resolve_media_url(
+            self.context.get('request'),
+            obj.image,
+            fallback_url=obj.image_url,
+        )
+
+    def get_resolved_image_url(self, obj):
+        return self.get_image_url(obj)
 
 
 class ProductCreateSerializer(serializers.ModelSerializer):
     """For verified sellers to create/update their products."""
 
     shop = serializers.PrimaryKeyRelatedField(queryset=Shop.objects.all(), required=False)
+    is_available = _APIBooleanField(required=False, default=True)
 
     class Meta:
         model = Product
         fields = [
-            'id', 'shop', 'name_en', 'name_ne', 'description_en', 'description_ne',
-            'price', 'discount_price', 'unit', 'image', 'stock',
+            'id', 'shop', 'name_en', 'name_ne',
+            'short_description', 'short_description_ne',
+            'description_en', 'description_ne',
+            'price', 'discount_price', 'unit',
+            'image', 'image_url', 'stock',
             'is_available', 'category',
         ]
 

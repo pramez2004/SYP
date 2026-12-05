@@ -1,6 +1,11 @@
 from decimal import Decimal
+import io
+import tempfile
+from PIL import Image
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.contrib.auth import get_user_model
+from django.test import override_settings
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -681,3 +686,174 @@ class MarketplaceSeedTests(APITestCase):
         self.assertEqual(counts_second[3], 3)  # 3 verified shops
         self.assertEqual(counts_second[4], 35)  # 35 products
         self.assertGreaterEqual(counts_second[5], 6)  # PujaItems linked
+
+    def test_seed_marketplace_populates_visual_imagery_and_short_descriptions(self):
+        """All 35 seeded products and 3 seeded shops include photo URLs and brief bilingual copy."""
+        call_command('seed_data')
+        call_command('seed_marketplace')
+
+        shops = Shop.objects.all()
+        self.assertEqual(shops.count(), 3)
+        for shop in shops:
+            self.assertTrue(shop.banner_url.startswith('https://'), f'{shop.name} missing banner_url')
+
+        products = Product.objects.all()
+        self.assertEqual(products.count(), 35)
+        for product in products:
+            self.assertTrue(
+                product.image_url.startswith('https://'),
+                f'{product.name_en} missing image_url',
+            )
+            self.assertTrue(
+                bool(product.short_description.strip()),
+                f'{product.name_en} missing short_description',
+            )
+            self.assertLessEqual(len(product.short_description), 160)
+            self.assertTrue(
+                bool(product.short_description_ne.strip()),
+                f'{product.name_en} missing short_description_ne',
+            )
+            self.assertLessEqual(len(product.short_description_ne), 200)
+
+
+class VisualMarketplaceMetadataTests(APITestCase):
+    """Verify product/shop visual URLs, brief descriptions, discount percent, and multipart uploads."""
+
+    def setUp(self):
+        self.seller = User.objects.create_user(
+            username='visual_seller',
+            email='visual_seller@test.com',
+            password='Password123!',
+            role='seller',
+            city='Damak',
+        )
+        self.category = Category.objects.create(
+            name_en='Puja Samagri',
+            name_ne='पूजा सामग्री',
+            slug='puja-samagri-visual',
+        )
+        self.shop = Shop.objects.create(
+            owner=self.seller,
+            name='Visual Puja Store',
+            description='Storefront with banner image support.',
+            city='Damak',
+            banner_url='https://images.unsplash.com/photo-1577083753695-e010191bacb5?w=1200',
+            is_verified=True,
+            is_active=True,
+        )
+        self.discounted_product = Product.objects.create(
+            shop=self.shop,
+            category=self.category,
+            name_en='Abir Pack',
+            name_ne='अबिर प्याक',
+            short_description='Bright vermilion pack.',
+            short_description_ne='शुद्ध रातो अबिर प्याक।',
+            description_en='Full length description for Abir.',
+            description_ne='विस्तृत विवरण।',
+            image_url='https://images.unsplash.com/photo-1666818398897-381dd5eb9139?w=800',
+            price=Decimal('120.00'),
+            discount_price=Decimal('95.00'),
+            stock=25,
+            is_available=True,
+        )
+        self.fallback_product = Product.objects.create(
+            shop=self.shop,
+            category=self.category,
+            name_en='Incense Sticks',
+            name_ne='अगरबत्ती',
+            description_en='Aromatic hand-rolled temple incense sticks for daily morning prayers.',
+            description_ne='दैनिक बिहानी पूजाको लागि सुगन्धित हस्तनिर्मित अगरबत्ती।',
+            image_url='https://images.unsplash.com/photo-1764013649666-2405bb62b62f?w=800',
+            price=Decimal('100.00'),
+            discount_price=None,
+            stock=50,
+            is_available=True,
+        )
+
+    @staticmethod
+    def _make_png_file(name='sample.png'):
+        buf = io.BytesIO()
+        Image.new('RGB', (4, 4), color=(212, 42, 42)).save(buf, format='PNG')
+        buf.seek(0)
+        return SimpleUploadedFile(name, buf.read(), content_type='image/png')
+
+    def test_product_list_and_detail_expose_imagery_short_desc_and_discount_percent(self):
+        list_res = self.client.get(reverse('marketplace:product-list'))
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        rows = list_res.data.get('results', list_res.data)
+        by_id = {row['id']: row for row in rows}
+
+        disc = by_id[self.discounted_product.id]
+        self.assertEqual(disc['discount_percent'], 21)
+        self.assertEqual(disc['short_description'], 'Bright vermilion pack.')
+        self.assertEqual(disc['short_description_ne'], 'शुद्ध रातो अबिर प्याक।')
+        self.assertEqual(disc['image_url'], self.discounted_product.image_url)
+        self.assertEqual(disc['resolved_image_url'], self.discounted_product.image_url)
+
+        fb = by_id[self.fallback_product.id]
+        self.assertEqual(fb['discount_percent'], 0)
+        self.assertEqual(fb['short_description'], self.fallback_product.description_en)
+        self.assertEqual(fb['short_description_ne'], self.fallback_product.description_ne)
+
+        detail_res = self.client.get(reverse('marketplace:product-detail', args=[self.discounted_product.id]))
+        self.assertEqual(detail_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail_res.data['discount_percent'], 21)
+        self.assertEqual(detail_res.data['resolved_image_url'], self.discounted_product.image_url)
+
+    def test_shop_list_and_detail_expose_banner_url_and_product_count(self):
+        list_res = self.client.get(reverse('marketplace:shop-list'))
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        rows = list_res.data.get('results', list_res.data)
+        shop_row = next(r for r in rows if r['id'] == self.shop.id)
+        self.assertEqual(shop_row['banner_url'], self.shop.banner_url)
+        self.assertEqual(shop_row['product_count'], 2)
+
+        detail_res = self.client.get(reverse('marketplace:shop-detail', args=[self.shop.id]))
+        self.assertEqual(detail_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail_res.data['banner_url'], self.shop.banner_url)
+        self.assertEqual(detail_res.data['product_count'], 2)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with override_settings(MEDIA_ROOT=tmpdir):
+                self.client.force_authenticate(user=self.seller)
+                patch_res = self.client.patch(
+                    reverse('marketplace:shop-detail', args=[self.shop.id]),
+                    data={'banner_image': self._make_png_file('shop_banner.png')},
+                    format='multipart',
+                )
+                self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+
+                updated_detail = self.client.get(reverse('marketplace:shop-detail', args=[self.shop.id]))
+                self.assertEqual(updated_detail.status_code, status.HTTP_200_OK)
+                self.assertIn('/media/shops/', updated_detail.data['banner_url'])
+
+    def test_seller_multipart_image_upload_overrides_fallback_image_url(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with override_settings(MEDIA_ROOT=tmpdir):
+                self.client.force_authenticate(user=self.seller)
+                res = self.client.post(
+                    reverse('marketplace:product-list'),
+                    data={
+                        'shop': self.shop.id,
+                        'category': self.category.id,
+                        'name_en': 'Uploaded Diyo Photo Item',
+                        'short_description': 'Uploaded image test.',
+                        'price': '200.00',
+                        'discount_price': '150.00',
+                        'stock': 10,
+                        'image_url': 'https://images.unsplash.com/photo-1577083753695-e010191bacb5?w=800',
+                        'image': self._make_png_file('product.png'),
+                    },
+                    format='multipart',
+                )
+                self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+                created_id = res.data['id']
+
+                detail_res = self.client.get(reverse('marketplace:product-detail', args=[created_id]))
+                self.assertEqual(detail_res.status_code, status.HTTP_200_OK)
+                self.assertEqual(detail_res.data['discount_percent'], 25)
+                self.assertIn('/media/products/', detail_res.data['image_url'])
+                self.assertEqual(
+                    detail_res.data['resolved_image_url'],
+                    detail_res.data['image_url'],
+                )
