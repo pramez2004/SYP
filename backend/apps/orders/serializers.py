@@ -1,7 +1,8 @@
 import re
 from rest_framework import serializers
-from .models import Order, OrderItem, CartItem
+from apps.authentication.models import DeliveryPartnerProfile
 from apps.marketplace.serializers import ProductSerializer
+from .models import Order, OrderItem, OrderTrackingEvent, CartItem
 
 NEPAL_MOBILE_REGEX = re.compile(r'^(96|97|98)\d{8}$')
 
@@ -22,6 +23,33 @@ def _validate_cart_product_and_stock(product, quantity):
         )
 
 
+def build_delivery_partner_summary(order, include_location=False):
+    """Return lightweight public rider info for an assigned order, or None."""
+    if not order.delivery_partner_id:
+        return None
+    rider = order.delivery_partner
+    profile = getattr(rider, 'delivery_profile', None)
+    data = {
+        'id': rider.id,
+        'name': (rider.get_full_name() or rider.username).strip(),
+        'phone': (profile.phone if profile and profile.phone else rider.phone_number) or '',
+        'vehicle_type': (
+            profile.vehicle_type if profile else DeliveryPartnerProfile.VehicleType.MOTORBIKE
+        ),
+        'vehicle_number': profile.vehicle_number if profile else '',
+    }
+    if include_location:
+        data.update({
+            'city': profile.city if profile else (rider.city or ''),
+            'current_lat': str(profile.current_lat) if profile and profile.current_lat is not None else None,
+            'current_lng': str(profile.current_lng) if profile and profile.current_lng is not None else None,
+            'last_location_updated_at': (
+                profile.last_location_updated_at if profile else None
+            ),
+        })
+    return data
+
+
 class OrderItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = OrderItem
@@ -29,9 +57,26 @@ class OrderItemSerializer(serializers.ModelSerializer):
         read_only_fields = ['product_name', 'unit_price', 'line_total']
 
 
+class OrderTrackingEventSerializer(serializers.ModelSerializer):
+    actor_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = OrderTrackingEvent
+        fields = [
+            'id', 'event_type', 'title', 'description',
+            'actor_name', 'latitude', 'longitude', 'created_at',
+        ]
+
+    def get_actor_name(self, obj):
+        if not obj.actor:
+            return ''
+        return (obj.actor.get_full_name() or obj.actor.username).strip()
+
+
 class OrderListSerializer(serializers.ModelSerializer):
     item_count = serializers.IntegerField(source='items.count', read_only=True)
     shop_name = serializers.CharField(source='shop.name', read_only=True)
+    delivery_partner_summary = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -41,13 +86,18 @@ class OrderListSerializer(serializers.ModelSerializer):
             'recipient_name', 'delivery_province', 'delivery_city',
             'delivery_area', 'delivery_landmark', 'delivery_address',
             'delivery_phone', 'address_label', 'fulfillment_type',
+            'delivery_partner_summary',
         ]
+
+    def get_delivery_partner_summary(self, obj):
+        return build_delivery_partner_summary(obj)
 
 
 class OrderDetailSerializer(serializers.ModelSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     shop_name = serializers.CharField(source='shop.name', read_only=True)
     customer_name = serializers.CharField(source='customer.get_full_name', read_only=True)
+    delivery_partner_summary = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -61,8 +111,110 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             'subtotal', 'delivery_fee', 'total',
             'payment_method', 'payment_status', 'is_paid',
             'customer_note', 'items',
-            'placed_at', 'confirmed_at', 'delivered_at',
+            'delivery_partner_summary',
+            'placed_at', 'confirmed_at', 'assigned_at',
+            'picked_up_at', 'estimated_delivery_at', 'delivered_at',
         ]
+
+    def get_delivery_partner_summary(self, obj):
+        return build_delivery_partner_summary(obj)
+
+
+class DeliveryPartnerListSerializer(serializers.ModelSerializer):
+    id = serializers.IntegerField(source='user.id', read_only=True)
+    username = serializers.CharField(source='user.username', read_only=True)
+    full_name = serializers.SerializerMethodField()
+    active_deliveries_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = DeliveryPartnerProfile
+        fields = [
+            'id', 'username', 'full_name', 'city', 'phone',
+            'vehicle_type', 'vehicle_number', 'is_available',
+            'active_deliveries_count',
+        ]
+
+    def get_full_name(self, obj):
+        return (obj.user.get_full_name() or obj.user.username).strip()
+
+
+class RiderProfileSerializer(serializers.ModelSerializer):
+    id = serializers.IntegerField(source='user.id', read_only=True)
+    username = serializers.CharField(source='user.username', read_only=True)
+    full_name = serializers.SerializerMethodField()
+    active_deliveries_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DeliveryPartnerProfile
+        fields = [
+            'id', 'username', 'full_name', 'city', 'phone',
+            'vehicle_type', 'vehicle_number', 'is_available',
+            'current_lat', 'current_lng', 'last_location_updated_at',
+            'active_deliveries_count',
+        ]
+
+    def get_full_name(self, obj):
+        return (obj.user.get_full_name() or obj.user.username).strip()
+
+    def get_active_deliveries_count(self, obj):
+        return Order.objects.filter(
+            delivery_partner=obj.user,
+            status__in=[Order.Status.PACKED, Order.Status.OUT_FOR_DELIVERY],
+        ).count()
+
+
+class RiderAvailabilityUpdateSerializer(serializers.Serializer):
+    is_available = serializers.BooleanField(required=False)
+    current_lat = serializers.DecimalField(
+        max_digits=9, decimal_places=6, required=False, allow_null=True
+    )
+    current_lng = serializers.DecimalField(
+        max_digits=9, decimal_places=6, required=False, allow_null=True
+    )
+
+
+class RiderOrderSerializer(serializers.ModelSerializer):
+    """Order payload for assigned riders (strictly omits delivery_otp)."""
+
+    items = OrderItemSerializer(many=True, read_only=True)
+    tracking_events = OrderTrackingEventSerializer(many=True, read_only=True)
+    shop_name = serializers.CharField(source='shop.name', read_only=True)
+    shop_city = serializers.CharField(source='shop.city', read_only=True)
+    shop_address = serializers.CharField(source='shop.address', read_only=True)
+    shop_phone = serializers.CharField(source='shop.phone', read_only=True)
+    customer_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Order
+        fields = [
+            'id', 'status', 'shop', 'shop_name', 'shop_city',
+            'shop_address', 'shop_phone', 'customer_name',
+            'recipient_name', 'delivery_province', 'delivery_city',
+            'delivery_area', 'delivery_landmark', 'delivery_address',
+            'delivery_phone', 'address_label', 'fulfillment_type',
+            'customer_note', 'items', 'subtotal', 'delivery_fee',
+            'total', 'payment_method', 'payment_status', 'is_paid',
+            'tracking_events', 'placed_at', 'assigned_at',
+            'picked_up_at', 'estimated_delivery_at', 'delivered_at',
+        ]
+
+    def get_customer_name(self, obj):
+        return (obj.customer.get_full_name() or obj.customer.username).strip()
+
+
+class RiderLocationUpdateSerializer(serializers.Serializer):
+    note = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
+    latitude = serializers.DecimalField(
+        max_digits=9, decimal_places=6, required=False, allow_null=True
+    )
+    longitude = serializers.DecimalField(
+        max_digits=9, decimal_places=6, required=False, allow_null=True
+    )
+
+
+class RiderDeliverSerializer(serializers.Serializer):
+    otp = serializers.CharField(max_length=10, required=True, allow_blank=False)
+    cod_collected = serializers.BooleanField(required=False, default=False)
 
 
 class CartItemSerializer(serializers.ModelSerializer):

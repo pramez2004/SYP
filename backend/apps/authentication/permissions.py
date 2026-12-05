@@ -40,6 +40,19 @@ class IsAdminUser(BasePermission):
         )
 
 
+class IsDeliveryPartner(BasePermission):
+    """Allow access only to users with the 'delivery' role."""
+
+    message = 'Only delivery partners can perform this action.'
+
+    def has_permission(self, request, view):
+        return (
+            request.user
+            and request.user.is_authenticated
+            and request.user.role == 'delivery'
+        )
+
+
 class IsVerifiedShopSeller(BasePermission):
     """Allow access only to sellers with an active, verified shop."""
 
@@ -74,6 +87,10 @@ class IsShopOwner(BasePermission):
 ROLE_PERMISSIONS = {
     'customer': ['profile.view', 'profile.update', 'password.change'],
     'seller': ['profile.view', 'profile.update', 'password.change'],
+    'delivery': [
+        'profile.view', 'profile.update', 'password.change',
+        'deliveries.view', 'deliveries.update',
+    ],
     'admin': [
         'profile.view', 'profile.update', 'password.change',
         'users.list', 'users.view', 'users.change_role', 'users.deactivate',

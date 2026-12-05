@@ -94,6 +94,19 @@ class Order(models.Model):
     # Notes
     customer_note = models.TextField(blank=True)
 
+    # Last-mile delivery dispatch & OTP handoff
+    delivery_partner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='assigned_deliveries',
+    )
+    assigned_at = models.DateTimeField(null=True, blank=True)
+    picked_up_at = models.DateTimeField(null=True, blank=True)
+    estimated_delivery_at = models.DateTimeField(null=True, blank=True)
+    delivery_otp = models.CharField(max_length=6, blank=True, default='')
+
     # Timestamps
     placed_at = models.DateTimeField(auto_now_add=True)
     confirmed_at = models.DateTimeField(null=True, blank=True)
@@ -118,6 +131,45 @@ class Order(models.Model):
 
     def __str__(self):
         return f"Order #{self.pk} — {self.customer.get_full_name()} ({self.status})"
+
+
+class OrderTrackingEvent(models.Model):
+    """Chronological tracking timeline entry for an order's fulfillment lifecycle."""
+
+    class EventType(models.TextChoices):
+        PLACED = 'placed', 'Placed'
+        CONFIRMED = 'confirmed', 'Confirmed'
+        PACKED = 'packed', 'Packed'
+        RIDER_ASSIGNED = 'rider_assigned', 'Rider Assigned'
+        OUT_FOR_DELIVERY = 'out_for_delivery', 'Out for Delivery'
+        LOCATION_UPDATE = 'location_update', 'Location Update'
+        DELIVERED = 'delivered', 'Delivered'
+        CANCELLED = 'cancelled', 'Cancelled'
+
+    order = models.ForeignKey(
+        Order,
+        on_delete=models.CASCADE,
+        related_name='tracking_events',
+    )
+    event_type = models.CharField(max_length=30, choices=EventType.choices)
+    title = models.CharField(max_length=160)
+    description = models.TextField(blank=True, default='')
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='order_tracking_events',
+    )
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+
+    def __str__(self):
+        return f"Order #{self.order_id} · {self.event_type} ({self.title})"
 
 
 class PaymentTransaction(models.Model):
