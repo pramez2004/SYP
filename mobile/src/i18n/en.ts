@@ -4,6 +4,9 @@
 export const en = {
   app: {
     name: 'Chaad Baad',
+    brandEnglish: 'Chaad Baad',
+    brandNepali: 'चाडबाड',
+    logoAlt: 'Chaad Baad Himalayan Diyo emblem',
     tagline: 'Nepali Festivals & Puja Guide',
   },
   tabs: {

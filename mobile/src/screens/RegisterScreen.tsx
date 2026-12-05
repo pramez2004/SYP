@@ -11,6 +11,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AuthTopBar,
+  ChaadBaadBrandHero,
   FeedbackBanner,
   getAuthTopPadding,
   PasswordToggle,
@@ -124,12 +125,7 @@ export default function RegisterScreen({ navigation }: any) {
             onToggleLanguage={toggleLanguage}
           />
 
-          <View style={styles.header}>
-            <Text accessibilityRole="header" style={styles.title}>
-              {t.auth.register}
-            </Text>
-            <Text style={styles.subtitle}>{t.app.tagline}</Text>
-          </View>
+          <ChaadBaadBrandHero variant="compact" subtitle={t.auth.register} />
 
           <FeedbackBanner message={errorMessage} variant="error" />
 
@@ -414,18 +410,6 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       width: '100%',
       maxWidth: COMPONENT_SIZES.authCardMaxWidth,
       alignSelf: 'center',
-    },
-    header: {
-      marginBottom: SPACING.lg,
-    },
-    title: {
-      ...TYPOGRAPHY.heading,
-      color: colors.primary,
-    },
-    subtitle: {
-      ...TYPOGRAPHY.body,
-      color: colors.textSecondary,
-      marginTop: SPACING.xs,
     },
     sectionCard: {
       marginBottom: SPACING.md,

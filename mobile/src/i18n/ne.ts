@@ -4,6 +4,9 @@
 export const ne = {
   app: {
     name: 'चाडबाड',
+    brandEnglish: 'Chaad Baad',
+    brandNepali: 'चाडबाड',
+    logoAlt: 'चाडबाड हिमाली दियो लोगो',
     tagline: 'नेपाली चाडपर्व र पूजा विधि',
   },
   tabs: {
