@@ -1501,7 +1501,9 @@ class AssignRiderView(APIView):
                 )
             )
 
+            previous_rider_id = order.delivery_partner_id
             rider_profile = None
+            should_assign = True
             if rider_id is not None and not auto_assign:
                 try:
                     parsed_rider_id = int(rider_id)
@@ -1510,12 +1512,15 @@ class AssignRiderView(APIView):
                         {'detail': 'Invalid rider_id.'},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-                rider_profile = base_riders.filter(user_id=parsed_rider_id).first()
-                if rider_profile is None:
-                    return Response(
-                        {'detail': 'Selected delivery partner was not found or is unavailable.'},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
+                if previous_rider_id is not None and parsed_rider_id == previous_rider_id:
+                    should_assign = False
+                else:
+                    rider_profile = base_riders.filter(user_id=parsed_rider_id).first()
+                    if rider_profile is None:
+                        return Response(
+                            {'detail': 'Selected delivery partner was not found or is unavailable.'},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
             elif auto_assign:
                 rider_profile = (
                     base_riders.filter(city__iexact=order.shop.city)
@@ -1531,40 +1536,48 @@ class AssignRiderView(APIView):
                         {'detail': 'No available delivery partners found right now.'},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
+                if previous_rider_id is not None and rider_profile.user_id == previous_rider_id:
+                    should_assign = False
             else:
                 return Response(
                     {'detail': 'Provide rider_id or set auto_assign=true.'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            now = timezone.now()
-            otp = f'{secrets.randbelow(10000):04d}'
-            order.delivery_partner = rider_profile.user
-            order.assigned_at = now
-            order.estimated_delivery_at = now + timedelta(minutes=45)
-            order.delivery_otp = otp
-            order.save(
-                update_fields=[
-                    'delivery_partner',
-                    'assigned_at',
-                    'estimated_delivery_at',
-                    'delivery_otp',
-                    'updated_at',
-                ]
-            )
+            if should_assign and rider_profile is not None:
+                is_reassignment = previous_rider_id is not None
+                now = timezone.now()
+                otp = (order.delivery_otp or '').strip() or f'{secrets.randbelow(10000):04d}'
+                order.delivery_partner = rider_profile.user
+                order.assigned_at = now
+                order.estimated_delivery_at = now + timedelta(minutes=45)
+                order.delivery_otp = otp
+                order.save(
+                    update_fields=[
+                        'delivery_partner',
+                        'assigned_at',
+                        'estimated_delivery_at',
+                        'delivery_otp',
+                        'updated_at',
+                    ]
+                )
 
-            rider_name = (
-                rider_profile.user.get_full_name() or rider_profile.user.username
-            ).strip()
-            create_tracking_event(
-                order,
-                OrderTrackingEvent.EventType.RIDER_ASSIGNED,
-                'Rider Assigned',
-                f'{rider_name} ({rider_profile.vehicle_type}) assigned to deliver this order.',
-                actor=request.user,
-                latitude=rider_profile.current_lat,
-                longitude=rider_profile.current_lng,
-            )
+                rider_name = (
+                    rider_profile.user.get_full_name() or rider_profile.user.username
+                ).strip()
+                create_tracking_event(
+                    order,
+                    OrderTrackingEvent.EventType.RIDER_ASSIGNED,
+                    'Delivery Rider Reassigned' if is_reassignment else 'Rider Assigned',
+                    (
+                        f'Delivery reassigned to {rider_name} ({rider_profile.vehicle_type}).'
+                        if is_reassignment
+                        else f'{rider_name} ({rider_profile.vehicle_type}) assigned to deliver this order.'
+                    ),
+                    actor=request.user,
+                    latitude=rider_profile.current_lat,
+                    longitude=rider_profile.current_lng,
+                )
 
         order = (
             Order.objects.select_related(

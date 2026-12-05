@@ -61,7 +61,7 @@ import {
 } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
-import { formatCurrencyNPR } from '../utils/marketplaceUtils';
+import { formatCurrencyNPR, localizeCity } from '../utils/marketplaceUtils';
 
 export default function SellerOrdersScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -82,6 +82,7 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
 
   // Rider dispatch bottom sheet states
   const [dispatchOrder, setDispatchOrder] = useState<OrderDetail | null>(null);
+  const [riderCityScope, setRiderCityScope] = useState<'city' | 'all'>('city');
   const [riders, setRiders] = useState<DeliveryPartnerOption[]>([]);
   const [loadingRiders, setLoadingRiders] = useState(false);
   const [ridersError, setRidersError] = useState('');
@@ -102,13 +103,16 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
     return t.delivery.vehicles.motorbike;
   };
 
-  const openDispatchSheet = async (order: OrderDetail) => {
-    setDispatchOrder(order);
-    setRiders([]);
+  const loadRidersForOrder = async (
+    order: OrderDetail,
+    scope: 'city' | 'all',
+  ) => {
     setRidersError('');
     setLoadingRiders(true);
     try {
-      const list = await fetchDeliveryPartners(order.delivery_city);
+      const list = await fetchDeliveryPartners(
+        scope === 'city' ? order.delivery_city : undefined,
+      );
       setRiders(list);
     } catch (error) {
       setRidersError(
@@ -117,6 +121,21 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
     } finally {
       setLoadingRiders(false);
     }
+  };
+
+  const openDispatchSheet = async (order: OrderDetail) => {
+    setDispatchOrder(order);
+    setRiderCityScope('city');
+    setRiders([]);
+    await loadRidersForOrder(order, 'city');
+  };
+
+  const handleChangeRiderScope = async (nextScope: 'city' | 'all') => {
+    if (!dispatchOrder || riderCityScope === nextScope) {
+      return;
+    }
+    setRiderCityScope(nextScope);
+    await loadRidersForOrder(dispatchOrder, nextScope);
   };
 
   const closeDispatchSheet = () => {
@@ -133,6 +152,7 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
     if (!dispatchOrder) {
       return;
     }
+    const previousRiderId = dispatchOrder.delivery_partner_summary?.id;
     setRidersError('');
     setActionError('');
     setActionFeedback('');
@@ -144,9 +164,15 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
     try {
       const updated = await assignRider(dispatchOrder.id, payload);
       const assignedName = updated.delivery_partner_summary?.name || t.auth.deliveryPartner;
+      const isReassigned =
+        Boolean(previousRiderId) &&
+        updated.delivery_partner_summary?.id !== previousRiderId;
       setDispatchOrder(null);
       setActionFeedback(
-        t.delivery.riderAssignedSuccess
+        (isReassigned
+          ? t.delivery.riderReassignedSuccess
+          : t.delivery.riderAssignedSuccess
+        )
           .replace('{name}', assignedName)
           .replace(
             '{id}',
@@ -426,23 +452,42 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                     </View>
                   </View>
 
-                  {item.delivery_partner_summary.phone ? (
-                    <Pressable
-                      onPress={() => handleCallPhone(item.delivery_partner_summary?.phone)}
-                      accessibilityRole="button"
-                      accessibilityLabel={t.delivery.callRider}
-                      style={({ pressed }) => [
-                        styles.riderCallBtn,
-                        pressed && styles.pressedFade,
-                      ]}
-                    >
-                      <AppIcon
-                        name="phone"
-                        size={ICON_SIZES.sm}
-                        color={colors.primary}
-                      />
-                    </Pressable>
-                  ) : null}
+                  <View style={styles.riderStripActions}>
+                    {item.status === 'packed' &&
+                    (item.fulfillment_type ?? 'delivery') !== 'pickup' ? (
+                      <Pressable
+                        onPress={() => openDispatchSheet(item)}
+                        accessibilityRole="button"
+                        accessibilityLabel={t.delivery.changeRider}
+                        style={({ pressed }) => [
+                          styles.changeRiderBtn,
+                          pressed && styles.pressedFade,
+                        ]}
+                      >
+                        <Text style={styles.changeRiderBtnText}>
+                          {t.delivery.changeRider}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+
+                    {item.delivery_partner_summary.phone ? (
+                      <Pressable
+                        onPress={() => handleCallPhone(item.delivery_partner_summary?.phone)}
+                        accessibilityRole="button"
+                        accessibilityLabel={t.delivery.callRider}
+                        style={({ pressed }) => [
+                          styles.riderCallBtn,
+                          pressed && styles.pressedFade,
+                        ]}
+                      >
+                        <AppIcon
+                          name="phone"
+                          size={ICON_SIZES.sm}
+                          color={colors.primary}
+                        />
+                      </Pressable>
+                    ) : null}
+                  </View>
                 </View>
               ) : null}
 
@@ -652,6 +697,40 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
               }
             />
 
+            <View style={styles.sheetScopeRow}>
+              {(
+                [
+                  { key: 'city' as const, label: t.delivery.filterThisCity },
+                  { key: 'all' as const, label: t.delivery.filterAllCities },
+                ]
+              ).map((tab) => {
+                const selected = riderCityScope === tab.key;
+                return (
+                  <Pressable
+                    key={tab.key}
+                    onPress={() => handleChangeRiderScope(tab.key)}
+                    disabled={loadingRiders || autoAssigning || assigningRiderId !== null}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    style={({ pressed }) => [
+                      styles.sheetScopeChip,
+                      selected && styles.sheetScopeChipActive,
+                      pressed && styles.pressedFade,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.sheetScopeText,
+                        selected && styles.sheetScopeTextActive,
+                      ]}
+                    >
+                      {tab.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
             <Text style={styles.sheetSectionLabel}>
               {t.delivery.availableRidersTitle}
             </Text>
@@ -671,6 +750,8 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                 showsVerticalScrollIndicator={false}
               >
                 {riders.map((rider) => {
+                  const isCurrentRider =
+                    dispatchOrder?.delivery_partner_summary?.id === rider.id;
                   const isBusyRider = assigningRiderId === rider.id;
                   const countText = t.delivery.activeDeliveriesCount.replace(
                     '{count}',
@@ -686,6 +767,7 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                       accessibilityRole="button"
                       style={({ pressed }) => [
                         styles.riderOptionRow,
+                        isCurrentRider && styles.riderOptionRowCurrent,
                         pressed && styles.pressedFade,
                       ]}
                     >
@@ -701,6 +783,7 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                           {rider.full_name}
                         </Text>
                         <Text numberOfLines={1} style={styles.riderOptionMeta}>
+                          {localizeCity(rider.city, language)} ·{' '}
                           {getVehicleLabel(rider.vehicle_type)}
                           {rider.vehicle_number ? ` · ${rider.vehicle_number}` : ''}
                         </Text>
@@ -710,14 +793,23 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                             : rider.phone}
                         </Text>
                       </View>
-                      <View style={styles.riderActiveBadge}>
-                        {isBusyRider ? (
-                          <ActivityIndicator size="small" color={colors.primary} />
-                        ) : (
-                          <Text style={styles.riderActiveBadgeText}>
-                            {countText}
-                          </Text>
-                        )}
+                      <View style={styles.riderRowBadgesCol}>
+                        {isCurrentRider ? (
+                          <View style={styles.riderAssignedBadge}>
+                            <Text style={styles.riderAssignedBadgeText}>
+                              {t.delivery.assignedBadge}
+                            </Text>
+                          </View>
+                        ) : null}
+                        <View style={styles.riderActiveBadge}>
+                          {isBusyRider ? (
+                            <ActivityIndicator size="small" color={colors.primary} />
+                          ) : (
+                            <Text style={styles.riderActiveBadgeText}>
+                              {countText}
+                            </Text>
+                          )}
+                        </View>
                       </View>
                     </Pressable>
                   );
@@ -901,6 +993,27 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       ...TYPOGRAPHY.caption,
       color: colors.textSecondary,
     },
+    riderStripActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      flexShrink: 0,
+    },
+    changeRiderBtn: {
+      minHeight: TOUCH_TARGET.min,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: SPACING.sm,
+      borderRadius: BORDER_RADIUS.md,
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.primary,
+    },
+    changeRiderBtnText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: activeOnLightTint,
+    },
     riderCallBtn: {
       width: TOUCH_TARGET.min,
       height: TOUCH_TARGET.min,
@@ -963,6 +1076,36 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'center',
     },
+    sheetScopeRow: {
+      flexDirection: 'row',
+      gap: SPACING.sm,
+      marginTop: SPACING.md,
+    },
+    sheetScopeChip: {
+      flex: 1,
+      minHeight: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.md,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: SPACING.sm,
+    },
+    sheetScopeChipActive: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+      borderWidth: BORDER_WIDTH.medium,
+    },
+    sheetScopeText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textSecondary,
+    },
+    sheetScopeTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.bold,
+    },
     sheetSectionLabel: {
       ...TYPOGRAPHY.subtitle,
       color: colors.textPrimary,
@@ -997,6 +1140,10 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       borderRadius: BORDER_RADIUS.md,
       padding: SPACING.sm,
     },
+    riderOptionRowCurrent: {
+      borderColor: colors.success,
+      borderWidth: BORDER_WIDTH.medium,
+    },
     riderOptionIconWrap: {
       width: TOUCH_TARGET.min,
       height: TOUCH_TARGET.min,
@@ -1026,6 +1173,22 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       color: colors.secondary,
       fontWeight: FONT_WEIGHTS.medium,
       marginTop: SPACING.xxs,
+    },
+    riderRowBadgesCol: {
+      alignItems: 'flex-end',
+      gap: SPACING.xs,
+      flexShrink: 0,
+    },
+    riderAssignedBadge: {
+      backgroundColor: colors.successLight,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+    },
+    riderAssignedBadgeText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.success,
     },
     riderActiveBadge: {
       backgroundColor: colors.primaryLight,

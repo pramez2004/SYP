@@ -1790,3 +1790,56 @@ class DeliveryTrackingAPITests(APITestCase):
         self.assertEqual(deliver_res.status_code, status.HTTP_200_OK)
         self.assertEqual(deliver_res.data['status'], Order.Status.DELIVERED)
         self.assertTrue(deliver_res.data['is_paid'])
+
+    def test_reassign_rider_while_packed_idempotent_and_blocked_after_pickup(self):
+        """Reassigning while packed logs reassignment and preserves OTP; blocked after pickup."""
+        call_command('seed_riders', stdout=StringIO())
+        damak_rider = User.objects.get(username='rider_damak')
+        birtamod_rider = User.objects.get(username='rider_birtamod')
+        itahari_rider = User.objects.get(username='rider_itahari')
+
+        order = self._create_packed_order(payment_method='cod')
+        assign_url = reverse('orders:order-assign-rider', kwargs={'pk': order.id})
+        self.client.force_authenticate(self.seller)
+
+        res1 = self.client.post(assign_url, {'rider_id': damak_rider.id}, format='json')
+        self.assertEqual(res1.status_code, status.HTTP_200_OK)
+        order.refresh_from_db()
+        original_otp = order.delivery_otp
+        self.assertEqual(
+            order.tracking_events.filter(event_type=OrderTrackingEvent.EventType.RIDER_ASSIGNED).count(),
+            1,
+        )
+
+        # Submitting same rider again returns 200 idempotently with no duplicate event
+        same_res = self.client.post(assign_url, {'rider_id': damak_rider.id}, format='json')
+        self.assertEqual(same_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            order.tracking_events.filter(event_type=OrderTrackingEvent.EventType.RIDER_ASSIGNED).count(),
+            1,
+        )
+
+        # Reassigning to another rider while packed succeeds, preserves OTP, and logs event
+        res2 = self.client.post(assign_url, {'rider_id': birtamod_rider.id}, format='json')
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertEqual(res2.data['delivery_partner']['id'], birtamod_rider.id)
+        order.refresh_from_db()
+        self.assertEqual(order.delivery_partner_id, birtamod_rider.id)
+        self.assertEqual(order.delivery_otp, original_otp)
+        assigned_events = list(
+            order.tracking_events.filter(event_type=OrderTrackingEvent.EventType.RIDER_ASSIGNED)
+        )
+        self.assertEqual(len(assigned_events), 2)
+        self.assertEqual(assigned_events[-1].title, 'Delivery Rider Reassigned')
+
+        # Pickup moves status to out_for_delivery; further reassignment must be rejected (400)
+        self.client.force_authenticate(birtamod_rider)
+        self.assertEqual(
+            self.client.post(
+                reverse('orders:order-rider-pickup', kwargs={'pk': order.id})
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        self.client.force_authenticate(self.seller)
+        blocked_res = self.client.post(assign_url, {'rider_id': itahari_rider.id}, format='json')
+        self.assertEqual(blocked_res.status_code, status.HTTP_400_BAD_REQUEST)
