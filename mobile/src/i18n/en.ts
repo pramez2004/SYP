@@ -410,6 +410,7 @@ export const en = {
     markPacked: 'Mark Packed',
     markOutForDelivery: 'Out for Delivery',
     markDelivered: 'Mark Delivered (COD Paid)',
+    markDeliveredPrepaid: 'Mark Delivered',
     sellerCancelConfirmTitle: 'Cancel Customer Order',
     sellerCancelConfirmMessage: 'Cancel Order #{id} and restore item stock?',
     statusUpdatedSuccess: 'Order #{id} updated to {status}.',

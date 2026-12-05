@@ -349,7 +349,11 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
               {item.status === 'out_for_delivery' ? (
                 <View style={styles.actionsStack}>
                   <Button
-                    title={t.orders.markDelivered}
+                    title={
+                      (item.payment_method ?? 'cod') !== 'cod' || item.is_paid
+                        ? t.orders.markDeliveredPrepaid
+                        : t.orders.markDelivered
+                    }
                     onPress={() => applyTransition(item, 'delivered')}
                     variant="primary"
                     fullWidth

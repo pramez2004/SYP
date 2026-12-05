@@ -411,6 +411,7 @@ export const ne = {
     markPacked: 'प्याक भयो चिन्ह लगाउनुहोस्',
     markOutForDelivery: 'डेलिभरीमा गयो',
     markDelivered: 'डेलिभरी पूरा भयो (नगद प्राप्त)',
+    markDeliveredPrepaid: 'पुर्‍याइएको चिन्ह लगाउनुहोस्',
     sellerCancelConfirmTitle: 'ग्राहकको अर्डर रद्द गर्नुहोस्',
     sellerCancelConfirmMessage: 'अर्डर #{id} रद्द गरी सामग्रीको मौज्दात पुनः थप्ने हो?',
     statusUpdatedSuccess: 'अर्डर #{id} को स्थिति "{status}" मा अपडेट भयो।',
