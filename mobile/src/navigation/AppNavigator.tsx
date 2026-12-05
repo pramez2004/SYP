@@ -32,6 +32,7 @@ import AdminUsersScreen from '../screens/AdminUsersScreen';
 import AiAssistantScreen from '../screens/AiAssistantScreen';
 import CalendarScreen from '../screens/CalendarScreen';
 import CartScreen from '../screens/CartScreen';
+import CelebrationPlannerScreen from '../screens/CelebrationPlannerScreen';
 import FestivalDetailScreen from '../screens/FestivalDetailScreen';
 import ForgotPasswordScreen from '../screens/ForgotPasswordScreen';
 import GlobalSearchScreen from '../screens/GlobalSearchScreen';
@@ -81,6 +82,13 @@ export type AppStackParamList = {
   ProductDetail: { productId: number };
   Cart: undefined;
   GlobalSearch: undefined;
+  CelebrationPlanner:
+    | {
+        festivalId?: number;
+        ritualId?: number;
+        trackedId?: number;
+      }
+    | undefined;
   AiAssistant:
     | {
         festivalSlug?: string;
@@ -390,6 +398,11 @@ export default function AppNavigator() {
           name="GlobalSearch"
           component={GlobalSearchScreen}
           options={{ headerShown: false }}
+        />
+        <AppStack.Screen
+          name="CelebrationPlanner"
+          component={CelebrationPlannerScreen}
+          options={{ title: t.planner.screenTitle }}
         />
         <AppStack.Screen
           name="AiAssistant"

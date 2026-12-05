@@ -29,6 +29,10 @@ export const API_ENDPOINTS = {
   festivalDetail: (slug: string) => `/api/festivals/${slug}/`,
   festivalRituals: (slug: string) => `/api/festivals/${slug}/rituals/`,
   festivalChecklist: (slug: string) => `/api/festivals/${slug}/checklist/`,
+  TRACKED_CELEBRATIONS: '/api/festivals/tracked/',
+  trackedCelebrationDetail: (id: number) => `/api/festivals/tracked/${id}/`,
+  trackedCelebrationAddPackage: (id: number) =>
+    `/api/festivals/tracked/${id}/add-package-to-cart/`,
 
   // Traditional Life Rituals (Occasion-Based)
   RITUALS: '/api/rituals/',
@@ -78,6 +82,7 @@ export const API_ENDPOINTS = {
 
   // AI Suite (Chaad Baad Saathi)
   AI_CHAT: '/api/ai/chat/',
+  AI_CELEBRATION_PACKAGES: '/api/ai/celebration-packages/',
   AI_SELLER_HELPER: '/api/ai/seller-helper/',
   AI_RECOMMENDATIONS: '/api/ai/recommendations/',
   AI_SEARCH: '/api/ai/search/',

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   FlatList,
   Pressable,
@@ -38,13 +39,20 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import {
+  fetchTrackedCelebrations,
   getFestivalDetail,
   getTodayFestivals,
   getUpcomingFestivals,
 } from '../services/festivalService';
-import { FestivalDetail, FestivalSummary } from '../types/api';
+import { FestivalDetail, FestivalSummary, TrackedCelebration } from '../types/api';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { formatDaysUntilLabel } from '../utils/dateUtils';
 import { extractReadableError } from '../utils/errorMessages';
+import {
+  formatCountdownBadgeLabel,
+  getLocalizedTierShortLabel,
+  getLocalizedTrackedTitle,
+} from '../utils/plannerUtils';
 
 export default function HomeScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -60,6 +68,7 @@ export default function HomeScreen({ navigation }: any) {
     useState<FestivalSummary | null>(null);
   const [todayFestival, setTodayFestival] = useState<FestivalSummary | null>(null);
   const [heroDetail, setHeroDetail] = useState<FestivalDetail | null>(null);
+  const [trackedCelebrations, setTrackedCelebrations] = useState<TrackedCelebration[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -103,13 +112,33 @@ export default function HomeScreen({ navigation }: any) {
     }
   }, [selectedTradition, t.common.loadFailed, t.common.networkError]);
 
+  const loadTracked = useCallback(async () => {
+    if (!user) {
+      setTrackedCelebrations([]);
+      return;
+    }
+    try {
+      const list = await fetchTrackedCelebrations();
+      setTrackedCelebrations(list);
+    } catch {
+      // Keep Home responsive if tracked fetch fails
+    }
+  }, [user]);
+
   useEffect(() => {
     loadData();
   }, [loadData]);
 
+  useFocusEffect(
+    useCallback(() => {
+      loadTracked();
+    }, [loadTracked]),
+  );
+
   const onRefresh = () => {
     setRefreshing(true);
     loadData();
+    loadTracked();
   };
 
   const getFestivalName = (f: FestivalSummary) =>
@@ -319,6 +348,110 @@ export default function HomeScreen({ navigation }: any) {
       />
 
       {!loading && !errorMessage ? renderRoyalCrimsonHero() : null}
+
+      {!loading && !errorMessage && trackedCelebrations.length > 0 ? (
+        <View style={styles.trackedSection}>
+          <View style={styles.trackedSectionHeader}>
+            <SectionHeader
+              title={t.planner.homeSectionTitle}
+              subtitle={t.planner.homeSectionSubtitle}
+              icon={
+                <AppIcon
+                  name="clock"
+                  size={ICON_SIZES.md}
+                  color={colors.primary}
+                />
+              }
+            />
+          </View>
+
+          {trackedCelebrations.map((trackedItem) => {
+            const title = getLocalizedTrackedTitle(trackedItem, language);
+            const countdownLabel = formatCountdownBadgeLabel(
+              trackedItem.days_remaining,
+              t.planner,
+              language,
+            );
+            const guestsDisplay =
+              language === 'ne'
+                ? toNepaliDigits(trackedItem.guest_count)
+                : String(trackedItem.guest_count);
+            const tierDisplay = getLocalizedTierShortLabel(
+              trackedItem.tier,
+              language,
+            );
+            const summaryLine = t.planner.guestTierSummary
+              .replace('{guests}', guestsDisplay)
+              .replace('{tier}', tierDisplay);
+            const readinessText =
+              language === 'ne'
+                ? `${toNepaliDigits(trackedItem.readiness_percent)}%`
+                : `${trackedItem.readiness_percent}%`;
+
+            return (
+              <Pressable
+                key={trackedItem.id}
+                onPress={() =>
+                  navigation.navigate('CelebrationPlanner', {
+                    trackedId: trackedItem.id,
+                    festivalId: trackedItem.festival ?? undefined,
+                    ritualId: trackedItem.life_ritual ?? undefined,
+                  })
+                }
+                accessibilityRole="button"
+                accessibilityLabel={`${title}, ${countdownLabel}, ${summaryLine}`}
+                style={({ pressed }) => [
+                  styles.trackedCard,
+                  pressed && styles.saathiBannerPressed,
+                ]}
+              >
+                <View style={styles.trackedTopRow}>
+                  <View style={styles.trackedTitleWrap}>
+                    <Text numberOfLines={1} style={styles.trackedTitle}>
+                      {title}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.trackedMeta}>
+                      {summaryLine}
+                    </Text>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.trackedBadge,
+                      trackedItem.days_remaining === 0 && styles.trackedBadgeToday,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.trackedBadgeText,
+                        trackedItem.days_remaining === 0 &&
+                          styles.trackedBadgeTextToday,
+                      ]}
+                    >
+                      {countdownLabel}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.trackedProgressRow}>
+                  <Text style={styles.trackedReadinessLabel}>
+                    {t.planner.readinessLabel}
+                  </Text>
+                  <Text style={styles.trackedReadinessPct}>{readinessText}</Text>
+                </View>
+                <View style={styles.trackedTrack}>
+                  <View
+                    style={[
+                      styles.trackedFill,
+                      { width: `${trackedItem.readiness_percent}%` },
+                    ]}
+                  />
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
 
       {!loading && !errorMessage ? (
         <Pressable
@@ -742,6 +875,87 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     saathiSubtitle: {
       ...TYPOGRAPHY.body,
       color: colors.textSecondary,
+    },
+    trackedSection: {
+      marginBottom: SPACING.md,
+    },
+    trackedSectionHeader: {
+      paddingHorizontal: SPACING.lg,
+    },
+    trackedCard: {
+      marginHorizontal: SPACING.lg,
+      marginBottom: SPACING.sm,
+      borderRadius: BORDER_RADIUS.lg,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionRing,
+      padding: SPACING.md,
+      ...SHADOWS.sm,
+    },
+    trackedTopRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      gap: SPACING.sm,
+      marginBottom: SPACING.sm,
+    },
+    trackedTitleWrap: {
+      flex: 1,
+      minWidth: 0,
+    },
+    trackedTitle: {
+      ...TYPOGRAPHY.subtitle,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textPrimary,
+    },
+    trackedMeta: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+      marginTop: 2,
+    },
+    trackedBadge: {
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: 4,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.statusUpcomingBg,
+      flexShrink: 0,
+    },
+    trackedBadgeToday: {
+      backgroundColor: colors.statusTodayBg,
+    },
+    trackedBadgeText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.statusUpcomingText,
+    },
+    trackedBadgeTextToday: {
+      color: colors.statusTodayText,
+    },
+    trackedProgressRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 4,
+    },
+    trackedReadinessLabel: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    trackedReadinessPct: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.success,
+    },
+    trackedTrack: {
+      height: 6,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surfaceElevated,
+      overflow: 'hidden',
+    },
+    trackedFill: {
+      height: '100%',
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.success,
     },
   });
 }

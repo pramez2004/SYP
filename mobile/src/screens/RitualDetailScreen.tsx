@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   Pressable,
   RefreshControl,
@@ -18,6 +19,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import { FestivalDetailSkeleton } from '../components/festivals/FestivalSkeletons';
+import { PlanTrackActionCard } from '../components/festivals/PlanTrackActionCard';
 import {
   AppIcon,
   Button,
@@ -43,6 +45,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
+import { fetchTrackedCelebrations } from '../services/festivalService';
 import { addToCart } from '../services/orderService';
 import { fetchRecommendedPandits } from '../services/panditService';
 import {
@@ -54,6 +57,7 @@ import {
   LifeRitualDetail,
   LifeRitualItem,
   PanditSummary,
+  TrackedCelebration,
 } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
@@ -217,6 +221,7 @@ export default function RitualDetailScreen({ route, navigation }: any) {
   const [cartNotice, setCartNotice] = useState('');
   const [cartError, setCartError] = useState('');
   const [orderingChecklist, setOrderingChecklist] = useState(false);
+  const [trackedMatch, setTrackedMatch] = useState<TrackedCelebration | null>(null);
 
   const storageKey = `${RITUAL_TICKS_PREFIX}${slug}`;
 
@@ -301,6 +306,19 @@ export default function RitualDetailScreen({ route, navigation }: any) {
     loadStoredTicks();
     loadDetail();
   }, [loadDetail, loadStoredTicks]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!ritual?.id) return;
+      fetchTrackedCelebrations()
+        .then((list) => {
+          setTrackedMatch(list.find((c) => c.life_ritual === ritual.id) || null);
+        })
+        .catch(() => {
+          setTrackedMatch(null);
+        });
+    }, [ritual?.id]),
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -551,6 +569,16 @@ export default function RitualDetailScreen({ route, navigation }: any) {
           <Text style={styles.description}>{description}</Text>
         ) : null}
       </Card>
+
+      <PlanTrackActionCard
+        trackedMatch={trackedMatch}
+        onPress={() =>
+          navigation.navigate('CelebrationPlanner', {
+            ritualId: ritual.id,
+            trackedId: trackedMatch?.id,
+          })
+        }
+      />
 
       {/* Significance Section */}
       {significance ? (

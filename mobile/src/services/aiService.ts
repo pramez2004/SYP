@@ -10,6 +10,8 @@ import {
   AISellerDemandResponse,
   AISellerHelperPayload,
   AISellerHelperResponse,
+  CelebrationPackagesPayload,
+  CelebrationPackagesResponse,
 } from '../types/api';
 
 export async function askFestivalSaathi(
@@ -81,6 +83,17 @@ export async function scanHandwrittenPujaList(
     API_ENDPOINTS.AI_SCAN_LIST,
     payload,
     { timeout: 35000 },
+  );
+  return data;
+}
+
+export async function generateCelebrationPackages(
+  payload: CelebrationPackagesPayload,
+): Promise<CelebrationPackagesResponse> {
+  const { data } = await apiClient.post<CelebrationPackagesResponse>(
+    API_ENDPOINTS.AI_CELEBRATION_PACKAGES,
+    payload,
+    { timeout: 25000 },
   );
   return data;
 }

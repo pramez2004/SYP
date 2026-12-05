@@ -974,3 +974,155 @@ export interface PanditMyProfileUpdatePayload {
   bio_en?: string;
   bio_ne?: string;
 }
+
+// =============================================================================
+// TRACKED CELEBRATIONS & AI SMART QUANTITY PACKAGE PLANNER
+// =============================================================================
+
+export type SpaceSize = 'puja_room' | 'full_home' | 'courtyard';
+export type CelebrationTier = 'essential' | 'standard' | 'grand';
+export type ScalingType = 'fixed_sacred' | 'decor_lighting' | 'consumable_food';
+
+export interface SmartPackageItem {
+  product_id: number;
+  name: string;
+  name_ne: string;
+  image_url?: string;
+  shop_name?: string;
+  shop_city?: string;
+  unit?: string;
+  unit_price: number;
+  quantity: number;
+  line_total: number;
+  scaling_type: ScalingType;
+  reason_en: string;
+  reason_ne: string;
+}
+
+export interface SmartPackageTier {
+  tier: CelebrationTier;
+  recommended: boolean;
+  title_en: string;
+  title_ne: string;
+  summary_en: string;
+  summary_ne: string;
+  total_amount: number;
+  within_budget: boolean | null;
+  item_count: number;
+  total_units: number;
+  items: SmartPackageItem[];
+}
+
+export interface CelebrationPackagesPayload {
+  festival_id?: number;
+  festival_slug?: string;
+  life_ritual_id?: number;
+  life_ritual_slug?: string;
+  guest_count?: number;
+  space_size?: SpaceSize;
+  city?: string;
+  budget_npr?: number | null;
+  language?: 'en' | 'ne';
+}
+
+export interface CelebrationPackagesResponse {
+  event: {
+    type: 'festival' | 'life_ritual' | 'custom';
+    id: number | null;
+    slug: string | null;
+    name_en: string;
+    name_ne: string;
+    date_ad?: string;
+    date_bs?: DateBS;
+    needs_pandit?: boolean;
+  };
+  inputs: {
+    guest_count: number;
+    space_size: SpaceSize;
+    city: string;
+    budget_npr: number | null;
+    language: 'en' | 'ne';
+  };
+  packages: SmartPackageTier[];
+  ai_advice: {
+    en: string;
+    ne: string;
+    source: 'groq' | 'local_fallback' | string;
+  };
+}
+
+export type MilestoneStatus = 'completed' | 'due_now' | 'upcoming' | 'overdue';
+
+export interface CelebrationMilestone {
+  key: string;
+  title_en: string;
+  title_ne: string;
+  description_en: string;
+  description_ne: string;
+  due_days_before: number;
+  completed: boolean;
+  status: MilestoneStatus;
+}
+
+export interface TrackedCelebration {
+  id: number;
+  festival: number | null;
+  festival_slug: string | null;
+  festival_name_en: string | null;
+  festival_name_ne: string | null;
+  life_ritual: number | null;
+  life_ritual_slug: string | null;
+  life_ritual_name_en: string | null;
+  life_ritual_name_ne: string | null;
+  custom_title: string;
+  title_en: string;
+  title_ne: string;
+  target_date_ad: string;
+  target_date_bs: string;
+  days_remaining: number;
+  is_today: boolean;
+  is_past: boolean;
+  guest_count: number;
+  space_size: SpaceSize;
+  tier: CelebrationTier;
+  city: string;
+  budget_npr: string | null;
+  planned_items: SmartPackageItem[];
+  planned_total_amount: string;
+  is_package_ordered: boolean;
+  pandit_booking_id: number | null;
+  notes: string;
+  readiness_percent: number;
+  milestones: CelebrationMilestone[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TrackedCelebrationPayload {
+  festival?: number | null;
+  life_ritual?: number | null;
+  custom_title?: string;
+  target_date_ad?: string;
+  target_date_bs?: string;
+  guest_count?: number;
+  space_size?: SpaceSize;
+  tier?: CelebrationTier;
+  city?: string;
+  budget_npr?: number | string | null;
+  planned_items?: SmartPackageItem[];
+  is_package_ordered?: boolean;
+  pandit_booking_id?: number | null;
+  notes?: string;
+}
+
+export interface AddTrackedPackageToCartResponse {
+  tracked_celebration_id: number;
+  added_count: number;
+  total_units_added: number;
+  skipped_items: Array<{
+    product_id: number;
+    name: string;
+    reason: string;
+  }>;
+  cart: CartResponse;
+}

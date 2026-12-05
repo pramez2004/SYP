@@ -49,6 +49,7 @@ export type ProfileNavigationTarget =
   | 'Rituals'
   | 'Pandits'
   | 'PanditBookings'
+  | 'CelebrationPlanner'
   | 'AiAssistant'
   | 'MyShop'
   | 'MyProducts'
@@ -285,6 +286,13 @@ export function useProfileController({
             subtitle: t.pandits.myBookingsShortcutSub,
             icon: 'hands-pray',
             onPress: () => onNavigate('PanditBookings'),
+          },
+          {
+            key: 'customer-planner',
+            title: t.planner.profileShortcutTitle,
+            subtitle: t.planner.profileShortcutSub,
+            icon: 'clock',
+            onPress: () => onNavigate('CelebrationPlanner'),
           },
           {
             key: 'customer-rituals',
