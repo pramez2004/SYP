@@ -102,8 +102,10 @@ export interface ShopOwnerPublic {
 export interface ShopSummary {
   id: number;
   name: string;
+  description?: string;
   city: string;
   logo: string | null;
+  banner_url?: string;
   is_verified: boolean;
   is_active: boolean;
   rating: string;
@@ -121,10 +123,13 @@ export interface ShopDetail {
   address: string;
   logo: string | null;
   banner: string | null;
+  banner_image?: string | null;
+  banner_url?: string;
   is_verified: boolean;
   is_active: boolean;
   rating: string;
   total_reviews: number;
+  product_count?: number;
   owner: ShopOwnerPublic;
   products: Product[];
   created_at: string;
@@ -143,13 +148,18 @@ export interface Product {
   id: number;
   name_en: string;
   name_ne: string;
+  short_description?: string;
+  short_description_ne?: string;
   description_en: string;
   description_ne: string;
   price: string;
   discount_price: string | null;
   effective_price: string;
+  discount_percent?: number;
   unit: string;
   image: string | null;
+  image_url?: string;
+  resolved_image_url?: string;
   stock: number;
   is_available: boolean;
   in_stock: boolean;
@@ -165,11 +175,14 @@ export interface ProductPayload {
   shop?: number;
   name_en: string;
   name_ne?: string;
+  short_description?: string;
+  short_description_ne?: string;
   description_en?: string;
   description_ne?: string;
   price: string;
   discount_price?: string | null;
   unit?: string;
+  image_url?: string;
   stock: number;
   is_available?: boolean;
   category?: number | null;

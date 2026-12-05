@@ -22,11 +22,14 @@ import {
 } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Product } from '../../types/api';
+import { toNepaliDigits } from '../../utils/bsCalendar';
 import {
+  computeDiscountPercent,
   formatCurrencyNPR,
   getLocalizedProductName,
   localizeCity,
 } from '../../utils/marketplaceUtils';
+import { MarketplaceImage } from './MarketplaceImage';
 
 interface FrequentlyBoughtTogetherStripProps {
   products: Product[];
@@ -80,6 +83,9 @@ export function FrequentlyBoughtTogetherStrip({
             language,
           );
           const cityLabel = localizeCity(item.shop_city, language);
+          const discountPercent = computeDiscountPercent(item);
+          const discountDigits =
+            language === 'ne' ? toNepaliDigits(discountPercent) : String(discountPercent);
           const isAdding = addingProductId === item.id;
           const canAdd = item.is_available && item.stock > 0;
 
@@ -96,21 +102,29 @@ export function FrequentlyBoughtTogetherStrip({
                   pressedId === item.id && styles.pressedFade,
                 ]}
               >
-                <View style={styles.recHeaderRow}>
-                  <View style={styles.recIconPill}>
-                    <AppIcon
-                      name="package"
-                      size={ICON_SIZES.sm}
-                      color={colors.secondary}
-                    />
-                  </View>
-                  <Text numberOfLines={1} style={styles.recPrice}>
-                    {itemPrice}
-                  </Text>
+                <View style={styles.recImageBox}>
+                  <MarketplaceImage
+                    uri={item.resolved_image_url || item.image_url}
+                    fallbackUri={item.image}
+                    categoryName={item.category_name}
+                    iconSize={ICON_SIZES.md}
+                    style={StyleSheet.absoluteFill}
+                  />
+                  {discountPercent > 0 ? (
+                    <View style={styles.recDiscountBadge}>
+                      <Text maxFontSizeMultiplier={1.2} style={styles.recDiscountText}>
+                        -{discountDigits}%
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
 
                 <Text numberOfLines={2} style={styles.recName}>
                   {itemName}
+                </Text>
+
+                <Text numberOfLines={1} style={styles.recPrice}>
+                  {itemPrice}
                 </Text>
 
                 <Text numberOfLines={1} style={styles.recShop}>
@@ -176,28 +190,32 @@ function createStyles(colors: ThemeColors) {
     recBodyPress: {
       gap: SPACING.xs,
     },
-    recHeaderRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: SPACING.xs,
+    recImageBox: {
+      height: 96,
+      width: '100%',
+      borderRadius: BORDER_RADIUS.sm,
+      overflow: 'hidden',
+      position: 'relative',
+      backgroundColor: colors.surface,
     },
-    recIconPill: {
-      width: 30,
-      height: 30,
-      borderRadius: BORDER_RADIUS.full,
-      backgroundColor: colors.medallionBg,
-      borderWidth: BORDER_WIDTH.hairline,
-      borderColor: colors.medallionRing,
-      alignItems: 'center',
-      justifyContent: 'center',
-      flexShrink: 0,
+    recDiscountBadge: {
+      position: 'absolute',
+      top: SPACING.xs,
+      left: SPACING.xs,
+      backgroundColor: colors.primary,
+      borderRadius: BORDER_RADIUS.sm,
+      paddingHorizontal: SPACING.xs,
+      paddingVertical: 1,
+    },
+    recDiscountText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textOnPrimary,
     },
     recPrice: {
-      ...TYPOGRAPHY.body,
+      ...TYPOGRAPHY.bodyLarge,
       fontWeight: FONT_WEIGHTS.bold,
       color: colors.primary,
-      flexShrink: 0,
     },
     recName: {
       ...TYPOGRAPHY.body,

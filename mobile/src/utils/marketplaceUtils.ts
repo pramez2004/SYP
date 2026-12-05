@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../constants/config';
 import { Category, Product } from '../types/api';
 import { toNepaliDigits } from './bsCalendar';
 
@@ -81,6 +82,56 @@ export function getLocalizedProductDescription(
     return ne;
   }
   return en || ne || '';
+}
+
+export function getLocalizedProductShortDescription(
+  product: Pick<
+    Product,
+    'short_description' | 'short_description_ne' | 'description_en' | 'description_ne'
+  >,
+  language: string,
+): string {
+  const shortNe = product.short_description_ne?.trim();
+  const shortEn = product.short_description?.trim();
+  if (language === 'ne' && shortNe) {
+    return shortNe;
+  }
+  if (shortEn || shortNe) {
+    return shortEn || shortNe || '';
+  }
+  return getLocalizedProductDescription(product, language);
+}
+
+export function resolveMediaUri(uri?: string | null): string | null {
+  const trimmed = uri?.trim() || '';
+  if (!trimmed) {
+    return null;
+  }
+  if (/^(https?:|file:|content:|data:)/i.test(trimmed)) {
+    return trimmed;
+  }
+  const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return `${API_BASE_URL}${normalizedPath}`;
+}
+
+export function computeDiscountPercent(
+  product: Pick<Product, 'price' | 'discount_price' | 'discount_percent'>,
+): number {
+  if (typeof product.discount_percent === 'number' && product.discount_percent > 0) {
+    return Math.round(product.discount_percent);
+  }
+  const price = Number(product.price);
+  const discount = product.discount_price ? Number(product.discount_price) : 0;
+  if (
+    Number.isFinite(price) &&
+    Number.isFinite(discount) &&
+    price > 0 &&
+    discount > 0 &&
+    discount < price
+  ) {
+    return Math.round(((price - discount) / price) * 100);
+  }
+  return 0;
 }
 
 export function getLocalizedCategoryName(

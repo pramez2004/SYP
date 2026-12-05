@@ -101,21 +101,33 @@ export async function getMyProducts(params?: MyProductsQueryParams): Promise<Pro
   return unwrapResults(data);
 }
 
-export async function createProduct(payload: ProductPayload): Promise<Product> {
+export async function createProduct(
+  payload: ProductPayload | FormData,
+): Promise<Product> {
+  const config =
+    payload instanceof FormData
+      ? { headers: { 'Content-Type': 'multipart/form-data' } }
+      : undefined;
   const { data } = await apiClient.post<Product>(
     API_ENDPOINTS.MARKETPLACE_PRODUCTS,
     payload,
+    config,
   );
   return data;
 }
 
 export async function updateProduct(
   id: number,
-  payload: Partial<ProductPayload>,
+  payload: Partial<ProductPayload> | FormData,
 ): Promise<Product> {
+  const config =
+    payload instanceof FormData
+      ? { headers: { 'Content-Type': 'multipart/form-data' } }
+      : undefined;
   const { data } = await apiClient.patch<Product>(
     API_ENDPOINTS.marketplaceProductDetail(id),
     payload,
+    config,
   );
   return data;
 }

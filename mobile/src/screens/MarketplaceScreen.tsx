@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FeedbackBanner } from '../components/auth/AuthChrome';
 import {
   ProductCard,
   ShopCard,
@@ -35,6 +36,7 @@ import {
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
+import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import {
@@ -43,22 +45,27 @@ import {
   getShops,
 } from '../services/marketplaceService';
 import { smartSearchMarketplace } from '../services/aiService';
-import { getCart } from '../services/orderService';
+import { addToCart, getCart } from '../services/orderService';
 import { Category, Product, ShopSummary } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
-import { localizeCity } from '../utils/marketplaceUtils';
-import { getLocalizedCategoryName } from '../utils/marketplaceUtils';
+import {
+  getLocalizedCategoryName,
+  getLocalizedProductName,
+  localizeCity,
+} from '../utils/marketplaceUtils';
 
 type ViewMode = 'products' | 'shops';
 
 export default function MarketplaceScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
   const { t, language } = useLanguage();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
   const activeOnSurfaceTint = isDark ? colors.primary : colors.primaryDark;
+  const isCustomer = user?.role === 'customer';
 
   const [mode, setMode] = useState<ViewMode>('products');
   const [searchQuery, setSearchQuery] = useState('');
@@ -74,6 +81,9 @@ export default function MarketplaceScreen({ navigation }: any) {
   const [errorMessage, setErrorMessage] = useState('');
   const [cartCount, setCartCount] = useState(0);
   const [smartMatchQuery, setSmartMatchQuery] = useState<string | null>(null);
+  const [addingProductId, setAddingProductId] = useState<number | null>(null);
+  const [quickAddSuccess, setQuickAddSuccess] = useState('');
+  const [quickAddError, setQuickAddError] = useState('');
 
   const loadCartCount = useCallback(async () => {
     try {
@@ -219,11 +229,32 @@ export default function MarketplaceScreen({ navigation }: any) {
 
   const formatShopProductCount = (count: number): string => {
     if (count === 1) {
-      return t.marketplace.productCountOne;
+      return t.marketplace.itemsCountOne;
     }
     const countDisplay =
       language === 'ne' ? toNepaliDigits(count) : String(count);
-    return t.marketplace.productCountMany.replace('{count}', countDisplay);
+    return t.marketplace.itemsCountMany.replace('{count}', countDisplay);
+  };
+
+  const handleQuickAdd = async (product: Product) => {
+    if (!isCustomer || !product.is_available || !product.in_stock || addingProductId !== null) {
+      return;
+    }
+    setAddingProductId(product.id);
+    setQuickAddSuccess('');
+    setQuickAddError('');
+    try {
+      await addToCart({ product: product.id, quantity: 1 });
+      await loadCartCount();
+      const localizedName = getLocalizedProductName(product, language);
+      setQuickAddSuccess(t.cart.addedToCart.replace('{name}', localizedName));
+    } catch (error) {
+      setQuickAddError(
+        extractReadableError(error, t.common.error, t.common.networkError),
+      );
+    } finally {
+      setAddingProductId(null);
+    }
   };
 
   const listHeader = (
@@ -445,6 +476,9 @@ export default function MarketplaceScreen({ navigation }: any) {
           </View>
         </View>
       ) : null}
+
+      <FeedbackBanner message={quickAddError} variant="error" />
+      <FeedbackBanner message={quickAddSuccess} variant="success" />
     </View>
   );
 
@@ -475,6 +509,9 @@ export default function MarketplaceScreen({ navigation }: any) {
 
       {mode === 'products' ? (
         <FlatList
+          key="products-grid"
+          numColumns={2}
+          columnWrapperStyle={styles.gridRow}
           data={errorMessage ? [] : products}
           keyExtractor={(item) => `product-${item.id}`}
           ListHeaderComponent={listHeader}
@@ -496,8 +533,13 @@ export default function MarketplaceScreen({ navigation }: any) {
               language={language}
               currencyPrefix={t.marketplace.currencyPrefix}
               inStockLabel={t.marketplace.inStock}
+              lowStockLabel={t.marketplace.lowStock}
               outOfStockLabel={t.marketplace.outOfStock}
               unavailableLabel={t.marketplace.unavailable}
+              quickAddLabel={t.marketplace.quickAddToCart}
+              discountOffTemplate={t.marketplace.discountOff}
+              addingToCart={addingProductId === item.id}
+              onQuickAdd={isCustomer ? () => handleQuickAdd(item) : undefined}
               onPress={() => navigation.navigate('ProductDetail', { productId: item.id })}
             />
           )}
@@ -521,6 +563,7 @@ export default function MarketplaceScreen({ navigation }: any) {
         />
       ) : (
         <FlatList
+          key="shops-list"
           data={errorMessage ? [] : shops}
           keyExtractor={(item) => `shop-${item.id}`}
           ListHeaderComponent={listHeader}
@@ -542,6 +585,7 @@ export default function MarketplaceScreen({ navigation }: any) {
               language={language}
               verifiedLabel={t.marketplace.verifiedShop}
               productCountLabel={formatShopProductCount(item.product_count)}
+              visitShopLabel={t.marketplace.visitShop}
               onPress={() => navigation.navigate('ShopDetail', { shopId: item.id })}
             />
           )}
@@ -584,6 +628,10 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     listContent: {
       paddingHorizontal: SPACING.md,
       flexGrow: 1,
+    },
+    gridRow: {
+      justifyContent: 'space-between',
+      marginBottom: SPACING.sm,
     },
     controlsWrap: {
       marginBottom: SPACING.sm,

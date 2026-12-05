@@ -1,7 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import {
+  Alert,
+  FlatList,
+  Linking,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FeedbackBanner } from '../components/auth/AuthChrome';
 import { ProductCard } from '../components/marketplace/MarketplaceCards';
+import { MarketplaceImage } from '../components/marketplace/MarketplaceImage';
 import {
   AppIcon,
   Card,
@@ -12,32 +23,43 @@ import {
 } from '../components/ui';
 import {
   BORDER_RADIUS,
+  BORDER_WIDTH,
   FONT_WEIGHTS,
   ICON_SIZES,
+  OPACITY,
+  SHADOWS,
   SPACING,
   ThemeColors,
+  TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
+import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { getProducts, getShopDetail } from '../services/marketplaceService';
+import { addToCart } from '../services/orderService';
 import { Product, ShopDetail } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
-import { localizeCity } from '../utils/marketplaceUtils';
+import { getLocalizedProductName, localizeCity } from '../utils/marketplaceUtils';
 
 export default function ShopDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const { shopId } = route.params;
+  const { user } = useAuth();
   const { t, language } = useLanguage();
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const isCustomer = user?.role === 'customer';
 
   const [shop, setShop] = useState<ShopDetail | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [addingProductId, setAddingProductId] = useState<number | null>(null);
+  const [cartSuccess, setCartSuccess] = useState('');
+  const [cartError, setCartError] = useState('');
 
   const loadShop = useCallback(async () => {
     setErrorMessage('');
@@ -64,7 +86,48 @@ export default function ShopDetailScreen({ route, navigation }: any) {
 
   const onRefresh = () => {
     setRefreshing(true);
+    setCartSuccess('');
+    setCartError('');
     loadShop();
+  };
+
+  const handleCallShop = async (phone: string) => {
+    const cleaned = phone.replace(/[^\d+]/g, '');
+    if (!cleaned) {
+      Alert.alert(t.common.error, t.marketplace.callFailed);
+      return;
+    }
+    const url = `tel:${cleaned}`;
+    try {
+      const supported = await Linking.canOpenURL(url);
+      if (!supported) {
+        Alert.alert(t.common.error, t.marketplace.callFailed);
+        return;
+      }
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert(t.common.error, t.marketplace.callFailed);
+    }
+  };
+
+  const handleQuickAdd = async (product: Product) => {
+    if (!isCustomer || !product.is_available || !product.in_stock || addingProductId !== null) {
+      return;
+    }
+    setAddingProductId(product.id);
+    setCartSuccess('');
+    setCartError('');
+    try {
+      await addToCart({ product: product.id, quantity: 1 });
+      const localizedName = getLocalizedProductName(product, language);
+      setCartSuccess(t.cart.addedToCart.replace('{name}', localizedName));
+    } catch (error) {
+      setCartError(
+        extractReadableError(error, t.common.error, t.common.networkError),
+      );
+    } finally {
+      setAddingProductId(null);
+    }
   };
 
   if (loading) {
@@ -92,56 +155,100 @@ export default function ShopDetailScreen({ route, navigation }: any) {
     );
   }
 
+  const totalCount = shop.product_count ?? products.length;
+  const itemCountLabel =
+    totalCount === 1
+      ? t.marketplace.itemsCountOne
+      : t.marketplace.itemsCountMany.replace(
+          '{count}',
+          language === 'ne' ? toNepaliDigits(totalCount) : String(totalCount),
+        );
+
   const headerComponent = (
     <View>
-      <Card variant="default" padding="lg" style={styles.headerCard}>
-        <View style={styles.titleRow}>
-          <Text accessibilityRole="header" style={styles.shopName}>
-            {shop.name}
-          </Text>
+      <Card variant="default" padding="xxs" style={styles.heroCard}>
+        <View style={styles.bannerWrap}>
+          <MarketplaceImage
+            uri={shop.banner_url}
+            fallbackUri={shop.banner_image || shop.banner}
+            fallbackIcon="storefront"
+            iconSize={ICON_SIZES.xl}
+            accessibilityLabel={shop.name}
+            style={StyleSheet.absoluteFill}
+          />
+
           {shop.is_verified ? (
-            <View style={styles.verifiedBadge}>
+            <View style={styles.verifiedOverlay}>
               <AppIcon name="verified" size={ICON_SIZES.xs} color={colors.success} />
               <Text
                 numberOfLines={1}
-                maxFontSizeMultiplier={1.4}
+                maxFontSizeMultiplier={1.25}
                 style={styles.verifiedBadgeText}
               >
                 {t.marketplace.verifiedShop}
               </Text>
             </View>
           ) : null}
+
+          <View style={styles.countOverlay}>
+            <AppIcon name="package" size={ICON_SIZES.xs} color={colors.textPrimary} />
+            <Text
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.25}
+              style={styles.countOverlayText}
+            >
+              {itemCountLabel}
+            </Text>
+          </View>
         </View>
 
-        <View style={styles.metaList}>
-          <View style={styles.metaRow}>
-            <AppIcon name="pin" size={ICON_SIZES.sm} color={colors.secondary} />
-            <Text style={styles.metaText}>{localizeCity(shop.city, language)}</Text>
+        <View style={styles.heroBody}>
+          <Text accessibilityRole="header" style={styles.shopName}>
+            {shop.name}
+          </Text>
+
+          <View style={styles.metaList}>
+            <View style={styles.metaRow}>
+              <AppIcon name="pin" size={ICON_SIZES.sm} color={colors.secondary} />
+              <Text style={styles.metaText}>{localizeCity(shop.city, language)}</Text>
+            </View>
+
+            {shop.address?.trim() ? (
+              <View style={styles.metaRow}>
+                <AppIcon name="info" size={ICON_SIZES.sm} color={colors.textSecondary} />
+                <Text style={styles.metaText}>{shop.address.trim()}</Text>
+              </View>
+            ) : null}
+
+            {shop.phone?.trim() ? (
+              <Pressable
+                onPress={() => handleCallShop(shop.phone)}
+                accessibilityRole="button"
+                accessibilityLabel={`${t.marketplace.callShop}: ${shop.phone.trim()}`}
+                style={({ pressed }) => [
+                  styles.phoneCallRow,
+                  pressed && styles.pressedFade,
+                ]}
+              >
+                <AppIcon name="phone" size={ICON_SIZES.sm} color={colors.primary} />
+                <Text style={styles.phoneCallText}>
+                  {language === 'ne'
+                    ? toNepaliDigits(shop.phone.trim())
+                    : shop.phone.trim()}
+                </Text>
+                <Text style={styles.callLabel}>{t.marketplace.callShop}</Text>
+              </Pressable>
+            ) : null}
           </View>
 
-          {shop.address?.trim() ? (
-            <View style={styles.metaRow}>
-              <AppIcon name="info" size={ICON_SIZES.sm} color={colors.textSecondary} />
-              <Text style={styles.metaText}>{shop.address.trim()}</Text>
-            </View>
-          ) : null}
-
-          {shop.phone?.trim() ? (
-            <View style={styles.metaRow}>
-              <AppIcon name="phone" size={ICON_SIZES.sm} color={colors.textSecondary} />
-              <Text style={styles.metaText}>
-                {language === 'ne'
-                  ? toNepaliDigits(shop.phone.trim())
-                  : shop.phone.trim()}
-              </Text>
-            </View>
+          {shop.description?.trim() ? (
+            <Text style={styles.description}>{shop.description.trim()}</Text>
           ) : null}
         </View>
-
-        {shop.description?.trim() ? (
-          <Text style={styles.description}>{shop.description.trim()}</Text>
-        ) : null}
       </Card>
+
+      <FeedbackBanner message={cartError} variant="error" />
+      <FeedbackBanner message={cartSuccess} variant="success" />
 
       <SectionHeader
         title={t.marketplace.shopProducts}
@@ -152,6 +259,9 @@ export default function ShopDetailScreen({ route, navigation }: any) {
 
   return (
     <FlatList
+      key="shop-products-grid"
+      numColumns={2}
+      columnWrapperStyle={styles.gridRow}
       style={styles.container}
       contentContainerStyle={[
         styles.listContent,
@@ -174,9 +284,14 @@ export default function ShopDetailScreen({ route, navigation }: any) {
           language={language}
           currencyPrefix={t.marketplace.currencyPrefix}
           inStockLabel={t.marketplace.inStock}
+          lowStockLabel={t.marketplace.lowStock}
           outOfStockLabel={t.marketplace.outOfStock}
           unavailableLabel={t.marketplace.unavailable}
           showShopInfo={false}
+          quickAddLabel={t.marketplace.quickAddToCart}
+          discountOffTemplate={t.marketplace.discountOff}
+          addingToCart={addingProductId === item.id}
+          onQuickAdd={isCustomer ? () => handleQuickAdd(item) : undefined}
           onPress={() => navigation.navigate('ProductDetail', { productId: item.id })}
         />
       )}
@@ -190,7 +305,7 @@ export default function ShopDetailScreen({ route, navigation }: any) {
   );
 }
 
-function createStyles(colors: ThemeColors) {
+function createStyles(colors: ThemeColors, isDark: boolean) {
   return StyleSheet.create({
     container: {
       flex: 1,
@@ -209,24 +324,26 @@ function createStyles(colors: ThemeColors) {
       padding: SPACING.md,
       flexGrow: 1,
     },
-    headerCard: {
-      marginBottom: SPACING.md,
-    },
-    titleRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
+    gridRow: {
       justifyContent: 'space-between',
-      alignItems: 'flex-start',
-      gap: SPACING.sm,
       marginBottom: SPACING.sm,
     },
-    shopName: {
-      flex: 1,
-      minWidth: SPACING.xxl * 3,
-      ...TYPOGRAPHY.heading,
-      color: colors.primary,
+    heroCard: {
+      marginBottom: SPACING.md,
+      padding: 0,
+      overflow: 'hidden',
+      ...SHADOWS.md,
     },
-    verifiedBadge: {
+    bannerWrap: {
+      height: 168,
+      width: '100%',
+      position: 'relative',
+      backgroundColor: colors.surfaceElevated,
+    },
+    verifiedOverlay: {
+      position: 'absolute',
+      top: SPACING.sm,
+      left: SPACING.sm,
       flexDirection: 'row',
       alignItems: 'center',
       gap: SPACING.xs,
@@ -234,12 +351,38 @@ function createStyles(colors: ThemeColors) {
       borderRadius: BORDER_RADIUS.full,
       paddingHorizontal: SPACING.sm,
       paddingVertical: SPACING.xs,
-      flexShrink: 0,
     },
     verifiedBadgeText: {
       ...TYPOGRAPHY.caption,
       color: colors.success,
       fontWeight: FONT_WEIGHTS.semibold,
+    },
+    countOverlay: {
+      position: 'absolute',
+      top: SPACING.sm,
+      right: SPACING.sm,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+    },
+    countOverlayText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textPrimary,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    heroBody: {
+      padding: SPACING.lg,
+    },
+    shopName: {
+      ...TYPOGRAPHY.heading,
+      color: colors.primary,
+      marginBottom: SPACING.sm,
     },
     metaList: {
       gap: SPACING.xs,
@@ -255,10 +398,37 @@ function createStyles(colors: ThemeColors) {
       ...TYPOGRAPHY.body,
       color: colors.textSecondary,
     },
+    phoneCallRow: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: SPACING.sm,
+      marginTop: SPACING.xs,
+    },
+    phoneCallText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+    },
+    callLabel: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: isDark ? colors.primary : colors.primaryDark,
+    },
     description: {
       ...TYPOGRAPHY.bodyLarge,
       color: colors.textPrimary,
       marginTop: SPACING.md,
+    },
+    pressedFade: {
+      opacity: OPACITY.pressed,
     },
   });
 }

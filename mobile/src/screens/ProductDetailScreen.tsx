@@ -10,6 +10,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import { FrequentlyBoughtTogetherStrip } from '../components/marketplace/FrequentlyBoughtTogetherStrip';
+import { MarketplaceImage } from '../components/marketplace/MarketplaceImage';
 import {
   AppIcon,
   Button,
@@ -25,6 +26,7 @@ import {
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
+  SHADOWS,
   SPACING,
   ThemeColors,
   TOUCH_TARGET,
@@ -39,6 +41,7 @@ import { Product } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import {
+  computeDiscountPercent,
   formatCurrencyNPR,
   formatQuantity,
   getLocalizedProductDescription,
@@ -196,10 +199,12 @@ export default function ProductDetailScreen({ route, navigation }: any) {
 
   const name = getLocalizedProductName(product, language);
   const description = getLocalizedProductDescription(product, language);
+  const discountPercent = computeDiscountPercent(product);
   const hasDiscount =
-    product.discount_price !== null &&
-    product.discount_price !== '' &&
-    Number(product.discount_price) < Number(product.price);
+    discountPercent > 0 ||
+    (product.discount_price !== null &&
+      product.discount_price !== '' &&
+      Number(product.discount_price) < Number(product.price));
 
   const effectivePriceLabel = formatCurrencyNPR(
     product.effective_price,
@@ -211,6 +216,16 @@ export default function ProductDetailScreen({ route, navigation }: any) {
     t.marketplace.currencyPrefix,
     language,
   );
+  const savingsAmount = hasDiscount
+    ? Math.max(0, Number(product.price) - Number(product.effective_price))
+    : 0;
+  const savingsLabel =
+    savingsAmount > 0
+      ? formatCurrencyNPR(savingsAmount, t.marketplace.currencyPrefix, language)
+      : '';
+  const discountDigits =
+    language === 'ne' ? toNepaliDigits(discountPercent) : String(discountPercent);
+  const discountOffLabel = t.marketplace.discountOff.replace('{percent}', discountDigits);
   const displayUnit = formatQuantity(product.unit, language);
   const displayShopCity = localizeCity(product.shop_city, language);
   const stockCountDisplay =
@@ -260,15 +275,37 @@ export default function ProductDetailScreen({ route, navigation }: any) {
       }
       showsVerticalScrollIndicator={false}
     >
-      {/* Primary Product Card */}
-      <Card variant="default" padding="lg" style={styles.sectionCard}>
-        {product.category_name ? (
-          <View style={styles.categoryChip}>
-            <AppIcon name="tag" size={ICON_SIZES.xs} color={colors.secondary} />
-            <Text style={styles.categoryChipText}>{product.category_name}</Text>
+      {/* Hero Product Photo */}
+      <View style={styles.heroPhotoWrap}>
+        <MarketplaceImage
+          uri={product.resolved_image_url || product.image_url}
+          fallbackUri={product.image}
+          categoryName={product.category_name}
+          iconSize={ICON_SIZES.xl}
+          accessibilityLabel={name}
+          style={StyleSheet.absoluteFill}
+        />
+
+        {discountPercent > 0 ? (
+          <View style={styles.heroDiscountBadge}>
+            <Text maxFontSizeMultiplier={1.2} style={styles.heroDiscountText}>
+              {discountOffLabel}
+            </Text>
           </View>
         ) : null}
 
+        {product.category_name ? (
+          <View style={styles.heroCategoryBadge}>
+            <AppIcon name="tag" size={ICON_SIZES.xs} color={colors.secondary} />
+            <Text numberOfLines={1} style={styles.heroCategoryText}>
+              {product.category_name}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+
+      {/* Primary Product Card */}
+      <Card variant="default" padding="lg" style={styles.sectionCard}>
         <Text accessibilityRole="header" style={styles.productName}>
           {name}
         </Text>
@@ -281,10 +318,43 @@ export default function ProductDetailScreen({ route, navigation }: any) {
           {displayUnit ? (
             <Text style={styles.unitText}>/ {displayUnit}</Text>
           ) : null}
+          {savingsLabel ? (
+            <View style={styles.savingsPill}>
+              <Text style={styles.savingsPillText}>
+                {t.marketplace.saveAmount.replace('{amount}', savingsLabel)}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         <View style={[styles.stockBadge, { backgroundColor: stockBg }]}>
           <Text style={[styles.stockText, { color: stockFg }]}>{stockLabel}</Text>
+        </View>
+      </Card>
+
+      {/* Compact Trust Strip */}
+      <Card variant="outlined" padding="md" style={styles.sectionCard}>
+        <View style={styles.trustStripRow}>
+          <View style={styles.trustItem}>
+            <AppIcon name="cash" size={ICON_SIZES.sm} color={colors.success} />
+            <Text numberOfLines={2} style={styles.trustText}>
+              {t.marketplace.trustCod}
+            </Text>
+          </View>
+          <View style={styles.trustDivider} />
+          <View style={styles.trustItem}>
+            <AppIcon name="wallet" size={ICON_SIZES.sm} color={colors.secondary} />
+            <Text numberOfLines={2} style={styles.trustText}>
+              {t.marketplace.trustDigitalPay}
+            </Text>
+          </View>
+          <View style={styles.trustDivider} />
+          <View style={styles.trustItem}>
+            <AppIcon name="verified" size={ICON_SIZES.sm} color={colors.primary} />
+            <Text numberOfLines={2} style={styles.trustText}>
+              {t.marketplace.trustVerifiedShop}
+            </Text>
+          </View>
         </View>
       </Card>
 
@@ -456,18 +526,47 @@ function createStyles(colors: ThemeColors) {
     sectionCard: {
       marginBottom: SPACING.md,
     },
-    categoryChip: {
-      alignSelf: 'flex-start',
+    heroPhotoWrap: {
+      height: 260,
+      width: '100%',
+      borderRadius: BORDER_RADIUS.lg,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.divider,
+      overflow: 'hidden',
+      position: 'relative',
+      backgroundColor: colors.surfaceElevated,
+      marginBottom: SPACING.md,
+      ...SHADOWS.md,
+    },
+    heroDiscountBadge: {
+      position: 'absolute',
+      top: SPACING.sm,
+      left: SPACING.sm,
+      backgroundColor: colors.primary,
+      borderRadius: BORDER_RADIUS.sm,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs + 1,
+    },
+    heroDiscountText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textOnPrimary,
+    },
+    heroCategoryBadge: {
+      position: 'absolute',
+      bottom: SPACING.sm,
+      left: SPACING.sm,
       flexDirection: 'row',
       alignItems: 'center',
       gap: SPACING.xs,
-      backgroundColor: colors.surfaceElevated,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
       borderRadius: BORDER_RADIUS.full,
       paddingHorizontal: SPACING.sm,
       paddingVertical: SPACING.xs,
-      marginBottom: SPACING.sm,
     },
-    categoryChipText: {
+    heroCategoryText: {
       ...TYPOGRAPHY.caption,
       color: colors.secondary,
       fontWeight: FONT_WEIGHTS.semibold,
@@ -479,7 +578,7 @@ function createStyles(colors: ThemeColors) {
     },
     priceBlock: {
       flexDirection: 'row',
-      alignItems: 'baseline',
+      alignItems: 'center',
       flexWrap: 'wrap',
       gap: SPACING.sm,
       marginBottom: SPACING.md,
@@ -495,6 +594,42 @@ function createStyles(colors: ThemeColors) {
     },
     unitText: {
       ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    savingsPill: {
+      backgroundColor: colors.primaryLight,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs + 1,
+    },
+    savingsPillText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.primary,
+    },
+    trustStripRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.xs,
+    },
+    trustItem: {
+      flex: 1,
+      minWidth: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+    },
+    trustDivider: {
+      width: BORDER_WIDTH.hairline,
+      height: 22,
+      backgroundColor: colors.divider,
+    },
+    trustText: {
+      flexShrink: 1,
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
       color: colors.textSecondary,
     },
     stockBadge: {
