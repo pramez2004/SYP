@@ -2,17 +2,20 @@ import base64
 import json
 from datetime import timedelta
 from decimal import Decimal
+from io import StringIO
 from unittest.mock import patch
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from apps.authentication.models import DeliveryPartnerProfile
 from apps.festivals.models import Festival
 from apps.marketplace.models import Category, Product, Shop
-from apps.orders.models import CartItem, Order, OrderItem, PaymentTransaction
+from apps.orders.models import CartItem, Order, OrderItem, OrderTrackingEvent, PaymentTransaction
 from apps.orders.payments import (
     PaymentGatewayError,
     build_esewa_form_fields,
@@ -1366,3 +1369,477 @@ class PaymentGatewayAPITests(APITestCase):
         self.assertEqual(cancel3.data['status'], 'canceled')
         self.prod1.refresh_from_db()
         self.assertEqual(self.prod1.stock, stock_before)
+
+
+class DeliveryTrackingAPITests(APITestCase):
+    def setUp(self):
+        self.customer = User.objects.create_user(
+            username='trackcust',
+            email='trackcust@test.com',
+            password='Password123!',
+            role='customer',
+            city='Damak',
+            first_name='Sita',
+            last_name='Rai',
+        )
+        self.other_customer = User.objects.create_user(
+            username='othercust',
+            email='othercust@test.com',
+            password='Password123!',
+            role='customer',
+            city='Damak',
+        )
+        self.seller = User.objects.create_user(
+            username='trackseller',
+            email='trackseller@test.com',
+            password='Password123!',
+            role='seller',
+            city='Damak',
+            first_name='Hari',
+            last_name='Shrestha',
+        )
+        self.admin = User.objects.create_user(
+            username='trackadmin',
+            email='trackadmin@test.com',
+            password='Password123!',
+            role='admin',
+            is_staff=True,
+        )
+
+        self.shop = Shop.objects.create(
+            owner=self.seller,
+            name='Damak Samagri Ghar',
+            city='Damak',
+            address='Damak-6, Main Road',
+            phone='9801122334',
+            is_verified=True,
+            is_active=True,
+        )
+        self.category = Category.objects.create(name_en='Dhoop', name_ne='धूप', slug='dhoop')
+        self.product = Product.objects.create(
+            shop=self.shop,
+            category=self.category,
+            name_en='Sandalwood Dhoop',
+            price='150.00',
+            stock=20,
+            is_available=True,
+        )
+
+        self.checkout_url = reverse('orders:cart-checkout')
+        self.partners_url = reverse('orders:delivery-partner-list')
+        self.rider_profile_url = reverse('orders:rider-profile')
+        self.rider_availability_url = reverse('orders:rider-availability')
+        self.rider_deliveries_url = reverse('orders:rider-deliveries')
+
+    def _create_packed_order(self, payment_method='cod', fulfillment_type='delivery'):
+        self.client.force_authenticate(self.customer)
+        CartItem.objects.create(user=self.customer, product=self.product, quantity=2)
+        checkout_res = self.client.post(
+            self.checkout_url,
+            {
+                'recipient_name': 'Sita Rai',
+                'delivery_city': 'Damak',
+                'delivery_area': 'Ward 5',
+                'delivery_landmark': 'Near Bus Park',
+                'delivery_address': 'Ward 5, Near Bus Park',
+                'delivery_phone': '9800002211',
+                'fulfillment_type': fulfillment_type,
+                'payment_method': payment_method,
+            },
+            format='json',
+        )
+        self.assertEqual(checkout_res.status_code, status.HTTP_201_CREATED)
+        order_id = checkout_res.data['orders'][0]['id']
+
+        self.client.force_authenticate(self.seller)
+        update_url = reverse('orders:order-update-status', kwargs={'pk': order_id})
+        self.assertEqual(
+            self.client.post(update_url, {'status': 'confirmed'}, format='json').status_code,
+            status.HTTP_200_OK,
+        )
+        self.assertEqual(
+            self.client.post(update_url, {'status': 'packed'}, format='json').status_code,
+            status.HTTP_200_OK,
+        )
+        return Order.objects.get(id=order_id)
+
+    def test_seed_riders_idempotency_and_register_blocks_delivery_role(self):
+        """seed_riders creates 3 Koshi riders cleanly and registration rejects role=delivery."""
+        out1 = StringIO()
+        call_command('seed_riders', stdout=out1)
+        self.assertEqual(DeliveryPartnerProfile.objects.count(), 3)
+        self.assertTrue(User.objects.get(username='rider_damak').is_delivery_partner)
+        self.assertTrue(User.objects.get(username='rider_damak').check_password('RiderPass123!'))
+
+        out2 = StringIO()
+        call_command('seed_riders', stdout=out2)
+        self.assertEqual(DeliveryPartnerProfile.objects.count(), 3)
+
+        reg_res = self.client.post(
+            reverse('authentication:register'),
+            {
+                'username': 'self_rider',
+                'email': 'self_rider@test.com',
+                'password': 'StrongPassword123!',
+                'password2': 'StrongPassword123!',
+                'role': 'delivery',
+            },
+            format='json',
+        )
+        self.assertEqual(reg_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_list_delivery_partners_by_city_and_permissions(self):
+        """Sellers and admins can filter available riders by city; customers get 403."""
+        call_command('seed_riders', stdout=StringIO())
+
+        self.client.force_authenticate(self.customer)
+        self.assertEqual(self.client.get(self.partners_url).status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(self.seller)
+        all_res = self.client.get(self.partners_url)
+        self.assertEqual(all_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(all_res.data), 3)
+
+        damak_res = self.client.get(self.partners_url, {'city': 'damak'})
+        self.assertEqual(damak_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(damak_res.data), 1)
+        self.assertEqual(damak_res.data[0]['username'], 'rider_damak')
+        self.assertEqual(damak_res.data[0]['active_deliveries_count'], 0)
+
+    def test_assign_rider_validation_manual_and_auto_assign(self):
+        """Reject non-packed/pickup orders; manual and auto-assign select lowest-load rider."""
+        call_command('seed_riders', stdout=StringIO())
+        damak_rider = User.objects.get(username='rider_damak')
+        second_damak_rider = User.objects.create_user(
+            username='rider_damak_2',
+            email='rider_damak_2@test.com',
+            password='RiderPass123!',
+            role='delivery',
+            city='Damak',
+            first_name='Kiran',
+            last_name='Magar',
+        )
+        DeliveryPartnerProfile.objects.create(
+            user=second_damak_rider,
+            city='Damak',
+            phone='9842011199',
+            vehicle_type='scooter',
+            vehicle_number='Pradesh 1-02-099 Pa 4321',
+            is_available=True,
+        )
+
+        # Reject non-packed (placed) order
+        self.client.force_authenticate(self.customer)
+        CartItem.objects.create(user=self.customer, product=self.product, quantity=1)
+        placed_res = self.client.post(
+            self.checkout_url,
+            {
+                'recipient_name': 'Sita Rai',
+                'delivery_city': 'Damak',
+                'delivery_area': 'Ward 5',
+                'delivery_landmark': 'Chowk',
+                'delivery_address': 'Ward 5, Chowk',
+                'delivery_phone': '9800002211',
+                'fulfillment_type': 'delivery',
+            },
+            format='json',
+        )
+        placed_id = placed_res.data['orders'][0]['id']
+        self.client.force_authenticate(self.seller)
+        self.assertEqual(
+            self.client.post(
+                reverse('orders:order-assign-rider', kwargs={'pk': placed_id}),
+                {'auto_assign': True},
+                format='json',
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Reject packed pickup order
+        pickup_order = self._create_packed_order(fulfillment_type='pickup')
+        self.client.force_authenticate(self.seller)
+        self.assertEqual(
+            self.client.post(
+                reverse('orders:order-assign-rider', kwargs={'pk': pickup_order.id}),
+                {'auto_assign': True},
+                format='json',
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Manual assign rider_damak to order1
+        order1 = self._create_packed_order()
+        self.client.force_authenticate(self.seller)
+        res1 = self.client.post(
+            reverse('orders:order-assign-rider', kwargs={'pk': order1.id}),
+            {'rider_id': damak_rider.id},
+            format='json',
+        )
+        self.assertEqual(res1.status_code, status.HTTP_200_OK)
+        self.assertEqual(res1.data['delivery_partner']['id'], damak_rider.id)
+        self.assertEqual(res1.data['delivery_partner_summary']['id'], damak_rider.id)
+        self.assertNotIn('delivery_otp', res1.data)
+
+        order1.refresh_from_db()
+        self.assertEqual(len(order1.delivery_otp), 4)
+        self.assertTrue(order1.delivery_otp.isdigit())
+        self.assertIsNotNone(order1.assigned_at)
+        self.assertIsNotNone(order1.estimated_delivery_at)
+
+        # Auto-assign order2 should choose second_damak_rider (0 active vs 1 active)
+        order2 = self._create_packed_order()
+        self.client.force_authenticate(self.seller)
+        res2 = self.client.post(
+            reverse('orders:order-assign-rider', kwargs={'pk': order2.id}),
+            {'auto_assign': True},
+            format='json',
+        )
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertEqual(res2.data['delivery_partner']['id'], second_damak_rider.id)
+
+        # Fallback when Damak riders are all unavailable -> assigns another city's available rider
+        DeliveryPartnerProfile.objects.filter(city__iexact='Damak').update(is_available=False)
+        order3 = self._create_packed_order()
+        self.client.force_authenticate(self.seller)
+        res3 = self.client.post(
+            reverse('orders:order-assign-rider', kwargs={'pk': order3.id}),
+            {'auto_assign': True},
+            format='json',
+        )
+        self.assertEqual(res3.status_code, status.HTTP_200_OK)
+        self.assertIn(
+            res3.data['delivery_partner']['id'],
+            [
+                User.objects.get(username='rider_birtamod').id,
+                User.objects.get(username='rider_itahari').id,
+            ],
+        )
+
+    def test_otp_visibility_security_and_rider_full_delivery_lifecycle(self):
+        """Customer sees OTP on tracking; rider cannot see OTP; full pickup/location/OTP handoff works."""
+        call_command('seed_riders', stdout=StringIO())
+        damak_rider = User.objects.get(username='rider_damak')
+        other_rider = User.objects.get(username='rider_birtamod')
+
+        order = self._create_packed_order(payment_method='cod')
+        self.client.force_authenticate(self.seller)
+        assign_res = self.client.post(
+            reverse('orders:order-assign-rider', kwargs={'pk': order.id}),
+            {'rider_id': damak_rider.id},
+            format='json',
+        )
+        self.assertEqual(assign_res.status_code, status.HTTP_200_OK)
+        order.refresh_from_db()
+        otp = order.delivery_otp
+
+        tracking_url = reverse('orders:order-tracking', kwargs={'pk': order.id})
+
+        # Unrelated customer gets 403
+        self.client.force_authenticate(self.other_customer)
+        self.assertEqual(self.client.get(tracking_url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Customer owner sees OTP + rider info + events
+        self.client.force_authenticate(self.customer)
+        cust_track = self.client.get(tracking_url)
+        self.assertEqual(cust_track.status_code, status.HTTP_200_OK)
+        self.assertEqual(cust_track.data['delivery_otp'], otp)
+        self.assertEqual(cust_track.data['delivery_partner']['id'], damak_rider.id)
+        self.assertEqual(cust_track.data['fulfillment_method'], 'delivery')
+
+        # Admin sees OTP
+        self.client.force_authenticate(self.admin)
+        admin_track = self.client.get(tracking_url)
+        self.assertEqual(admin_track.status_code, status.HTTP_200_OK)
+        self.assertEqual(admin_track.data['delivery_otp'], otp)
+
+        # Rider profile & availability update
+        self.client.force_authenticate(damak_rider)
+        prof_res = self.client.get(self.rider_profile_url)
+        self.assertEqual(prof_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(prof_res.data['active_deliveries_count'], 1)
+
+        avail_res = self.client.patch(
+            self.rider_availability_url,
+            {'is_available': True, 'current_lat': '26.660100', 'current_lng': '87.701200'},
+            format='json',
+        )
+        self.assertEqual(avail_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(avail_res.data['current_lat'], '26.660100')
+
+        # Rider tracking and deliveries list strictly omit delivery_otp
+        rider_track = self.client.get(tracking_url)
+        self.assertEqual(rider_track.status_code, status.HTTP_200_OK)
+        self.assertIsNone(rider_track.data['delivery_otp'])
+
+        deliveries_res = self.client.get(self.rider_deliveries_url)
+        self.assertEqual(deliveries_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(deliveries_res.data), 1)
+        self.assertNotIn('delivery_otp', deliveries_res.data[0])
+        self.assertEqual(deliveries_res.data[0]['shop_city'], 'Damak')
+
+        # Wrong rider cannot pick up
+        pickup_url = reverse('orders:order-rider-pickup', kwargs={'pk': order.id})
+        self.client.force_authenticate(other_rider)
+        self.assertEqual(self.client.post(pickup_url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Assigned rider picks up (packed -> out_for_delivery)
+        self.client.force_authenticate(damak_rider)
+        pickup_res = self.client.post(pickup_url)
+        self.assertEqual(pickup_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(pickup_res.data['status'], Order.Status.OUT_FOR_DELIVERY)
+        self.assertIsNotNone(pickup_res.data['picked_up_at'])
+
+        # Rider sends live location checkpoint
+        loc_url = reverse('orders:order-rider-location', kwargs={'pk': order.id})
+        loc_res = self.client.post(
+            loc_url,
+            {
+                'note': 'Crossing Damak Chowk, 5 mins away',
+                'latitude': '26.662500',
+                'longitude': '87.705000',
+            },
+            format='json',
+        )
+        self.assertEqual(loc_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(loc_res.data['event_type'], 'location_update')
+
+        # Wrong OTP rejected (400)
+        deliver_url = reverse('orders:order-rider-deliver', kwargs={'pk': order.id})
+        wrong_otp = '9999' if otp != '9999' else '0000'
+        self.assertEqual(
+            self.client.post(
+                deliver_url,
+                {'otp': wrong_otp, 'cod_collected': True},
+                format='json',
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Unpaid COD without cod_collected=True rejected (400)
+        self.assertEqual(
+            self.client.post(
+                deliver_url,
+                {'otp': otp, 'cod_collected': False},
+                format='json',
+            ).status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Valid OTP + cod_collected=True completes delivery and marks paid
+        deliver_res = self.client.post(
+            deliver_url,
+            {'otp': otp, 'cod_collected': True},
+            format='json',
+        )
+        self.assertEqual(deliver_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(deliver_res.data['status'], Order.Status.DELIVERED)
+        self.assertTrue(deliver_res.data['is_paid'])
+        self.assertEqual(deliver_res.data['payment_status'], Order.PaymentStatus.PAID)
+
+        # Check full chronological timeline on /tracking/
+        self.client.force_authenticate(self.customer)
+        final_track = self.client.get(tracking_url)
+        event_types = [e['event_type'] for e in final_track.data['tracking_events']]
+        self.assertEqual(
+            event_types,
+            [
+                'placed',
+                'confirmed',
+                'packed',
+                'rider_assigned',
+                'out_for_delivery',
+                'location_update',
+                'delivered',
+            ],
+        )
+        self.assertEqual(final_track.data['delivery_partner']['current_lat'], '26.662500')
+
+    def test_prepaid_order_delivery_does_not_require_cod_collected(self):
+        """Paid eSewa order completes OTP delivery without requiring cod_collected=True."""
+        call_command('seed_riders', stdout=StringIO())
+        damak_rider = User.objects.get(username='rider_damak')
+
+        order = self._create_packed_order(payment_method='esewa')
+        order.payment_status = Order.PaymentStatus.PAID
+        order.is_paid = True
+        order.save(update_fields=['payment_status', 'is_paid', 'updated_at'])
+
+        self.client.force_authenticate(self.seller)
+        self.assertEqual(
+            self.client.post(
+                reverse('orders:order-assign-rider', kwargs={'pk': order.id}),
+                {'rider_id': damak_rider.id},
+                format='json',
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        order.refresh_from_db()
+
+        self.client.force_authenticate(damak_rider)
+        self.assertEqual(
+            self.client.post(
+                reverse('orders:order-rider-pickup', kwargs={'pk': order.id})
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        deliver_res = self.client.post(
+            reverse('orders:order-rider-deliver', kwargs={'pk': order.id}),
+            {'otp': order.delivery_otp, 'cod_collected': False},
+            format='json',
+        )
+        self.assertEqual(deliver_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(deliver_res.data['status'], Order.Status.DELIVERED)
+        self.assertTrue(deliver_res.data['is_paid'])
+
+    def test_reassign_rider_while_packed_idempotent_and_blocked_after_pickup(self):
+        """Reassigning while packed logs reassignment and preserves OTP; blocked after pickup."""
+        call_command('seed_riders', stdout=StringIO())
+        damak_rider = User.objects.get(username='rider_damak')
+        birtamod_rider = User.objects.get(username='rider_birtamod')
+        itahari_rider = User.objects.get(username='rider_itahari')
+
+        order = self._create_packed_order(payment_method='cod')
+        assign_url = reverse('orders:order-assign-rider', kwargs={'pk': order.id})
+        self.client.force_authenticate(self.seller)
+
+        res1 = self.client.post(assign_url, {'rider_id': damak_rider.id}, format='json')
+        self.assertEqual(res1.status_code, status.HTTP_200_OK)
+        order.refresh_from_db()
+        original_otp = order.delivery_otp
+        self.assertEqual(
+            order.tracking_events.filter(event_type=OrderTrackingEvent.EventType.RIDER_ASSIGNED).count(),
+            1,
+        )
+
+        # Submitting same rider again returns 200 idempotently with no duplicate event
+        same_res = self.client.post(assign_url, {'rider_id': damak_rider.id}, format='json')
+        self.assertEqual(same_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            order.tracking_events.filter(event_type=OrderTrackingEvent.EventType.RIDER_ASSIGNED).count(),
+            1,
+        )
+
+        # Reassigning to another rider while packed succeeds, preserves OTP, and logs event
+        res2 = self.client.post(assign_url, {'rider_id': birtamod_rider.id}, format='json')
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertEqual(res2.data['delivery_partner']['id'], birtamod_rider.id)
+        order.refresh_from_db()
+        self.assertEqual(order.delivery_partner_id, birtamod_rider.id)
+        self.assertEqual(order.delivery_otp, original_otp)
+        assigned_events = list(
+            order.tracking_events.filter(event_type=OrderTrackingEvent.EventType.RIDER_ASSIGNED)
+        )
+        self.assertEqual(len(assigned_events), 2)
+        self.assertEqual(assigned_events[-1].title, 'Delivery Rider Reassigned')
+
+        # Pickup moves status to out_for_delivery; further reassignment must be rejected (400)
+        self.client.force_authenticate(birtamod_rider)
+        self.assertEqual(
+            self.client.post(
+                reverse('orders:order-rider-pickup', kwargs={'pk': order.id})
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        self.client.force_authenticate(self.seller)
+        blocked_res = self.client.post(assign_url, {'rider_id': itahari_rider.id}, format='json')
+        self.assertEqual(blocked_res.status_code, status.HTTP_400_BAD_REQUEST)

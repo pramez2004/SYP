@@ -341,6 +341,50 @@ export default function OrdersScreen({ navigation, route }: any) {
                 statusLabels={t.orders.statuses}
               />
 
+              {item.delivery_partner_summary ? (
+                <View style={styles.riderStrip}>
+                  <AppIcon
+                    name={
+                      item.delivery_partner_summary.vehicle_type === 'scooter'
+                        ? 'scooter'
+                        : item.delivery_partner_summary.vehicle_type === 'bicycle'
+                          ? 'bicycle'
+                          : item.delivery_partner_summary.vehicle_type === 'van'
+                            ? 'van'
+                            : 'motorbike'
+                    }
+                    size={ICON_SIZES.sm}
+                    color={colors.primary}
+                  />
+                  <Text numberOfLines={1} style={styles.riderStripText}>
+                    {t.delivery.assignedRiderLabel}: {item.delivery_partner_summary.name}
+                    {item.delivery_partner_summary.vehicle_number
+                      ? ` (${item.delivery_partner_summary.vehicle_number})`
+                      : ''}
+                  </Text>
+                </View>
+              ) : null}
+
+              {item.status !== 'cancelled' ? (
+                <View style={styles.trackWrap}>
+                  <Button
+                    title={t.delivery.trackOrder}
+                    onPress={() =>
+                      navigation.navigate('OrderTracking', { orderId: item.id })
+                    }
+                    variant="secondary"
+                    fullWidth
+                    icon={
+                      <AppIcon
+                        name="map-marker-path"
+                        size={ICON_SIZES.sm}
+                        color={colors.secondary}
+                      />
+                    }
+                  />
+                </View>
+              ) : null}
+
               {item.status === 'placed' ? (
                 <View style={styles.cancelWrap}>
                   <Button
@@ -486,6 +530,26 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     },
     cancelWrap: {
       marginTop: SPACING.md,
+    },
+    trackWrap: {
+      marginTop: SPACING.md,
+    },
+    riderStrip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      marginTop: SPACING.sm,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      borderRadius: BORDER_RADIUS.sm,
+      backgroundColor: colors.surfaceElevated,
+    },
+    riderStripText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
     },
   });
 }

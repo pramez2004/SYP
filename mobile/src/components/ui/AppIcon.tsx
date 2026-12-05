@@ -71,7 +71,15 @@ export type AppIconName =
   | 'wallet'
   | 'cash'
   | 'credit-card'
-  | 'open-in-new';
+  | 'open-in-new'
+  | 'motorbike'
+  | 'scooter'
+  | 'bicycle'
+  | 'van'
+  | 'map-marker-path'
+  | 'navigation'
+  | 'key-variant'
+  | 'refresh';
 
 export interface AppIconProps {
   name: AppIconName;
@@ -150,6 +158,14 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
   cash: 'cash',
   'credit-card': 'credit-card-outline',
   'open-in-new': 'open-in-new',
+  motorbike: 'motorbike',
+  scooter: 'scooter',
+  bicycle: 'bicycle',
+  van: 'van-utility',
+  'map-marker-path': 'map-marker-path',
+  navigation: 'navigation-variant-outline',
+  'key-variant': 'key-variant',
+  refresh: 'refresh',
 };
 
 /**

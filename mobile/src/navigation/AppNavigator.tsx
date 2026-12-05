@@ -39,9 +39,11 @@ import LoginScreen from '../screens/LoginScreen';
 import MarketplaceScreen from '../screens/MarketplaceScreen';
 import MyProductsScreen from '../screens/MyProductsScreen';
 import MyShopScreen from '../screens/MyShopScreen';
+import OrderTrackingScreen from '../screens/OrderTrackingScreen';
 import OrdersScreen from '../screens/OrdersScreen';
 import ProductDetailScreen from '../screens/ProductDetailScreen';
 import RegisterScreen from '../screens/RegisterScreen';
+import RiderDashboardScreen from '../screens/RiderDashboardScreen';
 import RitualDetailScreen from '../screens/RitualDetailScreen';
 import RitualsScreen from '../screens/RitualsScreen';
 import SellerOrdersScreen from '../screens/SellerOrdersScreen';
@@ -76,6 +78,7 @@ export type AppStackParamList = {
       }
     | undefined;
   SellerOrders: undefined;
+  OrderTracking: { orderId: number };
   MyShop: undefined;
   MyProducts: undefined;
   AdminDashboard: undefined;
@@ -119,6 +122,7 @@ function MainTabNavigator() {
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const isSeller = user?.role === 'seller';
+  const isDelivery = user?.role === 'delivery';
   const bottomPadding = Math.max(insets.bottom, SPACING.sm);
   const clampedFontScale = Math.min(Math.max(PixelRatio.getFontScale(), 1), TAB_LABEL_MAX_SCALE);
   const labelExtraHeight = Math.ceil((clampedFontScale - 1) * TYPOGRAPHY.caption.lineHeight);
@@ -126,6 +130,7 @@ function MainTabNavigator() {
 
   return (
     <Tab.Navigator
+      initialRouteName={isDelivery ? 'OrdersTab' : 'HomeTab'}
       screenOptions={{
         headerShown: false,
         animation: 'none',
@@ -199,15 +204,33 @@ function MainTabNavigator() {
       />
       <Tab.Screen
         name="OrdersTab"
-        component={isSeller ? SellerOrdersScreen : OrdersScreen}
+        component={
+          isDelivery
+            ? RiderDashboardScreen
+            : isSeller
+              ? SellerOrdersScreen
+              : OrdersScreen
+        }
         options={{
-          tabBarAccessibilityLabel: t.tabs.orders,
+          tabBarAccessibilityLabel: isDelivery
+            ? t.tabs.deliveries
+            : t.tabs.orders,
           tabBarLabel: ({ color }) => (
-            <TabBarLabel label={t.tabs.orders} color={color} style={styles.tabLabel} />
+            <TabBarLabel
+              label={isDelivery ? t.tabs.deliveries : t.tabs.orders}
+              color={color}
+              style={styles.tabLabel}
+            />
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
-              name={focused ? 'orders-filled' : 'orders'}
+              name={
+                isDelivery
+                  ? 'motorbike'
+                  : focused
+                    ? 'orders-filled'
+                    : 'orders'
+              }
               size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
               color={color}
             />
@@ -327,6 +350,11 @@ export default function AppNavigator() {
           name="SellerOrders"
           component={SellerOrdersScreen}
           options={{ title: t.orders.incomingOrders }}
+        />
+        <AppStack.Screen
+          name="OrderTracking"
+          component={OrderTrackingScreen}
+          options={{ title: t.delivery.trackOrderTitle }}
         />
         <AppStack.Screen
           name="MyShop"

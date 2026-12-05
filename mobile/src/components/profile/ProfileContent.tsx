@@ -128,6 +128,7 @@ export function useProfileController({
 
   const isSeller = user?.role === 'seller';
   const isAdmin = user?.role === 'admin';
+  const isDelivery = user?.role === 'delivery';
   const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
 
   const roleConfig = isAdmin
@@ -144,12 +145,19 @@ export function useProfileController({
           bg: colors.primaryLight,
           fg: activeOnLightTint,
         }
-      : {
-          label: t.auth.customer,
-          icon: 'user' as const,
-          bg: colors.successLight,
-          fg: colors.success,
-        };
+      : isDelivery
+        ? {
+            label: t.auth.deliveryPartner,
+            icon: 'motorbike' as const,
+            bg: colors.warningLight,
+            fg: colors.warning,
+          }
+        : {
+            label: t.auth.customer,
+            icon: 'user' as const,
+            bg: colors.successLight,
+            fg: colors.success,
+          };
 
   const fullName = [user?.first_name?.trim(), user?.last_name?.trim()]
     .filter(Boolean)
@@ -172,7 +180,9 @@ export function useProfileController({
     ? t.admin.portalTitle
     : isSeller
       ? t.seller.portalTitle
-      : t.profile.quickShortcuts;
+      : isDelivery
+        ? t.delivery.riderPortalTitle
+        : t.profile.quickShortcuts;
 
   const shortcutItems: ShortcutRowItem[] = isAdmin
     ? [
@@ -222,7 +232,17 @@ export function useProfileController({
             onPress: () => onNavigate('SellerOrders'),
           },
         ]
-      : [
+      : isDelivery
+        ? [
+            {
+              key: 'rider-deliveries',
+              title: t.delivery.riderDashboardTitle,
+              subtitle: t.delivery.myDeliveriesSubtitle,
+              icon: 'motorbike',
+              onPress: () => onNavigate('OrdersTab'),
+            },
+          ]
+        : [
           {
             key: 'customer-cart',
             title: t.cart.title,

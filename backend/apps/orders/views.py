@@ -1,8 +1,11 @@
+import hmac
+import secrets
+from datetime import timedelta
 from decimal import Decimal
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Count, Q, Sum
+from django.db.models import Case, Count, IntegerField, Q, Sum, When
 from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from django.urls import reverse
@@ -13,10 +16,11 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.authentication.permissions import IsAdminUser, IsSeller
+from apps.authentication.models import DeliveryPartnerProfile
+from apps.authentication.permissions import IsAdminUser, IsDeliveryPartner, IsSeller
 from apps.festivals.models import Festival
 from apps.marketplace.models import Product, Shop
-from .models import Order, OrderItem, CartItem, PaymentTransaction
+from .models import Order, OrderItem, OrderTrackingEvent, CartItem, PaymentTransaction
 from .payments import (
     PaymentConfigurationError,
     PaymentGatewayError,
@@ -33,10 +37,18 @@ from .payments import (
 from .serializers import (
     OrderListSerializer,
     OrderDetailSerializer,
+    OrderTrackingEventSerializer,
     CartItemSerializer,
     CartItemCreateSerializer,
     CartItemUpdateSerializer,
     CheckoutSerializer,
+    DeliveryPartnerListSerializer,
+    RiderProfileSerializer,
+    RiderAvailabilityUpdateSerializer,
+    RiderOrderSerializer,
+    RiderLocationUpdateSerializer,
+    RiderDeliverSerializer,
+    build_delivery_partner_summary,
 )
 
 
@@ -48,6 +60,55 @@ SELLER_ALLOWED_TRANSITIONS = {
     Order.Status.DELIVERED: [],
     Order.Status.CANCELLED: [],
 }
+
+STATUS_EVENT_METADATA = {
+    Order.Status.CONFIRMED: (
+        OrderTrackingEvent.EventType.CONFIRMED,
+        'Order Confirmed',
+        'Seller confirmed your order and is preparing items.',
+    ),
+    Order.Status.PACKED: (
+        OrderTrackingEvent.EventType.PACKED,
+        'Order Packed',
+        'Order is packed and ready for dispatch.',
+    ),
+    Order.Status.OUT_FOR_DELIVERY: (
+        OrderTrackingEvent.EventType.OUT_FOR_DELIVERY,
+        'Out for Delivery',
+        'Order is on the way to the customer.',
+    ),
+    Order.Status.DELIVERED: (
+        OrderTrackingEvent.EventType.DELIVERED,
+        'Delivered',
+        'Order has been delivered successfully.',
+    ),
+    Order.Status.CANCELLED: (
+        OrderTrackingEvent.EventType.CANCELLED,
+        'Order Cancelled',
+        'Order was cancelled.',
+    ),
+}
+
+
+def create_tracking_event(
+    order,
+    event_type,
+    title,
+    description='',
+    actor=None,
+    latitude=None,
+    longitude=None,
+):
+    """Append an OrderTrackingEvent to the order's chronological timeline."""
+    return OrderTrackingEvent.objects.create(
+        order=order,
+        event_type=event_type,
+        title=title,
+        description=description,
+        actor=actor,
+        latitude=latitude,
+        longitude=longitude,
+    )
 
 
 def restore_order_stock(order):
@@ -140,6 +201,13 @@ def cancel_payment_transaction(tx_id):
                     order.payment_status = Order.PaymentStatus.FAILED
                     order.save(update_fields=['status', 'payment_status', 'updated_at'])
                     restore_order_stock(order)
+                    create_tracking_event(
+                        order,
+                        OrderTrackingEvent.EventType.CANCELLED,
+                        'Order Cancelled',
+                        'Unpaid payment session cancelled.',
+                        actor=tx.user,
+                    )
 
             tx.status = PaymentTransaction.Status.CANCELED
             tx.save(update_fields=['status', 'updated_at'])
@@ -496,6 +564,13 @@ class CartViewSet(viewsets.GenericViewSet):
                     product.stock -= item.quantity
                     product.save(update_fields=['stock'])
 
+                create_tracking_event(
+                    order,
+                    OrderTrackingEvent.EventType.PLACED,
+                    'Order Placed',
+                    f'Order placed at {shop.name} ({payment_method.upper()}).',
+                    actor=request.user,
+                )
                 created_orders.append(order)
 
             CartItem.objects.filter(user=request.user).delete()
@@ -616,7 +691,9 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         if not user.is_authenticated:
             return Order.objects.none()
 
-        base_qs = Order.objects.select_related('shop', 'customer').prefetch_related('items')
+        base_qs = Order.objects.select_related(
+            'shop', 'customer', 'delivery_partner', 'delivery_partner__delivery_profile'
+        ).prefetch_related('items')
 
         if self.action in ('update_status', 'cancel'):
             return base_qs.order_by('-placed_at', '-id')
@@ -626,6 +703,9 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
 
         if self.action == 'seller_orders' or user.is_seller:
             return self._apply_filters(base_qs.filter(shop__owner=user))
+
+        if getattr(user, 'role', '') == 'delivery':
+            return self._apply_filters(base_qs.filter(delivery_partner=user))
 
         return self._apply_filters(base_qs.filter(customer=user))
 
@@ -800,6 +880,16 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 restore_order_stock(order)
 
             order.save(update_fields=update_fields)
+            event_meta = STATUS_EVENT_METADATA.get(new_status)
+            if event_meta:
+                event_type, title, desc = event_meta
+                create_tracking_event(
+                    order,
+                    event_type,
+                    title,
+                    desc,
+                    actor=request.user,
+                )
 
         return Response(OrderDetailSerializer(order).data)
 
@@ -841,6 +931,13 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             order.status = Order.Status.CANCELLED
             order.save(update_fields=['status', 'updated_at'])
             restore_order_stock(order)
+            create_tracking_event(
+                order,
+                OrderTrackingEvent.EventType.CANCELLED,
+                'Order Cancelled',
+                'Order cancelled by customer before confirmation.',
+                actor=request.user,
+            )
 
         return Response(OrderDetailSerializer(order).data)
 
@@ -1277,4 +1374,544 @@ class PaymentCancelView(APIView):
                 'orders': OrderListSerializer(orders, many=True).data,
             },
             status=status.HTTP_200_OK,
+        )
+
+
+def _is_admin_user(user):
+    return getattr(user, 'role', '') == 'admin' or bool(user.is_staff)
+
+
+def _get_or_create_rider_profile(user):
+    profile, _ = DeliveryPartnerProfile.objects.get_or_create(
+        user=user,
+        defaults={
+            'city': (user.city or 'Damak').strip() or 'Damak',
+            'phone': user.phone_number or '',
+        },
+    )
+    return profile
+
+
+class DeliveryPartnerListView(APIView):
+    """
+    GET /api/orders/delivery-partners/?city=<city>
+    List available delivery partners (Seller or Admin only).
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        if getattr(user, 'role', '') not in ('seller', 'admin') and not user.is_staff:
+            return Response(
+                {'detail': 'Only sellers and admins can view available delivery partners.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        qs = (
+            DeliveryPartnerProfile.objects.select_related('user')
+            .filter(
+                user__role='delivery',
+                user__is_active=True,
+                is_available=True,
+            )
+            .annotate(
+                active_deliveries_count=Count(
+                    'user__assigned_deliveries',
+                    filter=Q(
+                        user__assigned_deliveries__status__in=[
+                            Order.Status.PACKED,
+                            Order.Status.OUT_FOR_DELIVERY,
+                        ]
+                    ),
+                )
+            )
+        )
+
+        city = (request.query_params.get('city') or '').strip()
+        if city:
+            qs = qs.filter(city__iexact=city)
+
+        qs = qs.order_by('active_deliveries_count', 'user_id')
+        return Response(DeliveryPartnerListSerializer(qs, many=True).data)
+
+
+class AssignRiderView(APIView):
+    """
+    POST /api/orders/<id>/assign-rider/
+    Assign an available rider (manual rider_id or auto_assign=true) to a packed delivery order.
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            order_ref = Order.objects.select_related('shop').get(pk=pk)
+        except Order.DoesNotExist:
+            return Response(
+                {'detail': 'Order not found.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if order_ref.shop.owner_id != request.user.id and not _is_admin_user(request.user):
+            return Response(
+                {'detail': 'Only the shop owner or an admin can assign a delivery partner.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        rider_id = request.data.get('rider_id')
+        auto_assign = bool(request.data.get('auto_assign'))
+
+        with transaction.atomic():
+            order = (
+                Order.objects.select_for_update()
+                .select_related('shop', 'customer')
+                .get(pk=order_ref.pk)
+            )
+
+            if order.status != Order.Status.PACKED:
+                return Response(
+                    {'detail': 'Delivery partner can only be assigned when order status is packed.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if order.fulfillment_type != Order.FulfillmentType.DELIVERY:
+                return Response(
+                    {'detail': 'Shop pickup orders cannot be assigned to a delivery rider.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            base_riders = (
+                DeliveryPartnerProfile.objects.select_related('user')
+                .filter(
+                    user__role='delivery',
+                    user__is_active=True,
+                    is_available=True,
+                )
+                .annotate(
+                    active_deliveries_count=Count(
+                        'user__assigned_deliveries',
+                        filter=Q(
+                            user__assigned_deliveries__status__in=[
+                                Order.Status.PACKED,
+                                Order.Status.OUT_FOR_DELIVERY,
+                            ]
+                        ),
+                    )
+                )
+            )
+
+            previous_rider_id = order.delivery_partner_id
+            rider_profile = None
+            should_assign = True
+            if rider_id is not None and not auto_assign:
+                try:
+                    parsed_rider_id = int(rider_id)
+                except (TypeError, ValueError):
+                    return Response(
+                        {'detail': 'Invalid rider_id.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if previous_rider_id is not None and parsed_rider_id == previous_rider_id:
+                    should_assign = False
+                else:
+                    rider_profile = base_riders.filter(user_id=parsed_rider_id).first()
+                    if rider_profile is None:
+                        return Response(
+                            {'detail': 'Selected delivery partner was not found or is unavailable.'},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+            elif auto_assign:
+                rider_profile = (
+                    base_riders.filter(city__iexact=order.shop.city)
+                    .order_by('active_deliveries_count', 'user_id')
+                    .first()
+                )
+                if rider_profile is None:
+                    rider_profile = base_riders.order_by(
+                        'active_deliveries_count', 'user_id'
+                    ).first()
+                if rider_profile is None:
+                    return Response(
+                        {'detail': 'No available delivery partners found right now.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if previous_rider_id is not None and rider_profile.user_id == previous_rider_id:
+                    should_assign = False
+            else:
+                return Response(
+                    {'detail': 'Provide rider_id or set auto_assign=true.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if should_assign and rider_profile is not None:
+                is_reassignment = previous_rider_id is not None
+                now = timezone.now()
+                otp = (order.delivery_otp or '').strip() or f'{secrets.randbelow(10000):04d}'
+                order.delivery_partner = rider_profile.user
+                order.assigned_at = now
+                order.estimated_delivery_at = now + timedelta(minutes=45)
+                order.delivery_otp = otp
+                order.save(
+                    update_fields=[
+                        'delivery_partner',
+                        'assigned_at',
+                        'estimated_delivery_at',
+                        'delivery_otp',
+                        'updated_at',
+                    ]
+                )
+
+                rider_name = (
+                    rider_profile.user.get_full_name() or rider_profile.user.username
+                ).strip()
+                create_tracking_event(
+                    order,
+                    OrderTrackingEvent.EventType.RIDER_ASSIGNED,
+                    'Delivery Rider Reassigned' if is_reassignment else 'Rider Assigned',
+                    (
+                        f'Delivery reassigned to {rider_name} ({rider_profile.vehicle_type}).'
+                        if is_reassignment
+                        else f'{rider_name} ({rider_profile.vehicle_type}) assigned to deliver this order.'
+                    ),
+                    actor=request.user,
+                    latitude=rider_profile.current_lat,
+                    longitude=rider_profile.current_lng,
+                )
+
+        order = (
+            Order.objects.select_related(
+                'shop',
+                'customer',
+                'delivery_partner',
+                'delivery_partner__delivery_profile',
+            )
+            .prefetch_related('items')
+            .get(pk=order_ref.pk)
+        )
+        payload = OrderDetailSerializer(order).data
+        payload['delivery_partner'] = build_delivery_partner_summary(order)
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class RiderProfileView(APIView):
+    """GET /api/orders/rider/profile/ — Authenticated delivery partner profile."""
+
+    permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
+
+    def get(self, request):
+        profile = _get_or_create_rider_profile(request.user)
+        return Response(RiderProfileSerializer(profile).data)
+
+
+class RiderAvailabilityView(APIView):
+    """PATCH /api/orders/rider/availability/ — Update availability and coordinates."""
+
+    permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
+
+    def patch(self, request):
+        serializer = RiderAvailabilityUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        profile = _get_or_create_rider_profile(request.user)
+
+        update_fields = ['updated_at']
+        if 'is_available' in serializer.validated_data:
+            profile.is_available = serializer.validated_data['is_available']
+            update_fields.append('is_available')
+        coords_updated = False
+        if 'current_lat' in serializer.validated_data:
+            profile.current_lat = serializer.validated_data['current_lat']
+            update_fields.append('current_lat')
+            coords_updated = True
+        if 'current_lng' in serializer.validated_data:
+            profile.current_lng = serializer.validated_data['current_lng']
+            update_fields.append('current_lng')
+            coords_updated = True
+        if coords_updated:
+            profile.last_location_updated_at = timezone.now()
+            update_fields.append('last_location_updated_at')
+
+        profile.save(update_fields=update_fields)
+        return Response(RiderProfileSerializer(profile).data)
+
+
+class RiderDeliveriesView(APIView):
+    """GET /api/orders/rider/deliveries/ — Assigned deliveries for authenticated rider."""
+
+    permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
+
+    def get(self, request):
+        orders = (
+            Order.objects.filter(delivery_partner=request.user)
+            .select_related('shop', 'customer')
+            .prefetch_related('items', 'tracking_events', 'tracking_events__actor')
+            .annotate(
+                active_priority=Case(
+                    When(
+                        status__in=[Order.Status.PACKED, Order.Status.OUT_FOR_DELIVERY],
+                        then=0,
+                    ),
+                    default=1,
+                    output_field=IntegerField(),
+                )
+            )
+            .order_by('active_priority', '-assigned_at', '-id')
+        )
+        return Response(RiderOrderSerializer(orders, many=True).data)
+
+
+class RiderPickupView(APIView):
+    """POST /api/orders/<id>/rider-pickup/ — Assigned rider picks up packed order."""
+
+    permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
+
+    def post(self, request, pk):
+        with transaction.atomic():
+            try:
+                order = (
+                    Order.objects.select_for_update()
+                    .select_related('shop', 'customer')
+                    .get(pk=pk)
+                )
+            except Order.DoesNotExist:
+                return Response(
+                    {'detail': 'Order not found.'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            if order.delivery_partner_id != request.user.id:
+                return Response(
+                    {'detail': 'You are not assigned to this order.'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if order.status != Order.Status.PACKED:
+                return Response(
+                    {'detail': 'Only packed orders can be picked up for delivery.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            profile = getattr(request.user, 'delivery_profile', None)
+            now = timezone.now()
+            order.status = Order.Status.OUT_FOR_DELIVERY
+            order.picked_up_at = now
+            order.save(update_fields=['status', 'picked_up_at', 'updated_at'])
+
+            rider_name = (request.user.get_full_name() or request.user.username).strip()
+            create_tracking_event(
+                order,
+                OrderTrackingEvent.EventType.OUT_FOR_DELIVERY,
+                'Out for Delivery',
+                f'{rider_name} picked up the order from {order.shop.name}.',
+                actor=request.user,
+                latitude=profile.current_lat if profile else None,
+                longitude=profile.current_lng if profile else None,
+            )
+
+        order = (
+            Order.objects.select_related('shop', 'customer')
+            .prefetch_related('items', 'tracking_events', 'tracking_events__actor')
+            .get(pk=pk)
+        )
+        return Response(RiderOrderSerializer(order).data)
+
+
+class RiderLocationView(APIView):
+    """POST /api/orders/<id>/rider-location/ — Log live checkpoint / GPS update."""
+
+    permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
+
+    def post(self, request, pk):
+        try:
+            order = Order.objects.select_related('shop').get(pk=pk)
+        except Order.DoesNotExist:
+            return Response(
+                {'detail': 'Order not found.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if order.delivery_partner_id != request.user.id:
+            return Response(
+                {'detail': 'You are not assigned to this order.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if order.status != Order.Status.OUT_FOR_DELIVERY:
+            return Response(
+                {'detail': 'Location updates are only allowed while order is out for delivery.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = RiderLocationUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        note = serializer.validated_data.get('note', '').strip()
+        lat = serializer.validated_data.get('latitude')
+        lng = serializer.validated_data.get('longitude')
+
+        if lat is not None and lng is not None:
+            profile = _get_or_create_rider_profile(request.user)
+            profile.current_lat = lat
+            profile.current_lng = lng
+            profile.last_location_updated_at = timezone.now()
+            profile.save(update_fields=['current_lat', 'current_lng', 'last_location_updated_at', 'updated_at'])
+
+        event = create_tracking_event(
+            order,
+            OrderTrackingEvent.EventType.LOCATION_UPDATE,
+            'Location Update',
+            note or 'Rider shared a delivery checkpoint update.',
+            actor=request.user,
+            latitude=lat,
+            longitude=lng,
+        )
+        return Response(OrderTrackingEventSerializer(event).data, status=status.HTTP_201_CREATED)
+
+
+class RiderDeliverView(APIView):
+    """POST /api/orders/<id>/rider-deliver/ — Complete delivery with 4-digit customer OTP."""
+
+    permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
+
+    def post(self, request, pk):
+        serializer = RiderDeliverSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        submitted_otp = serializer.validated_data['otp'].strip()
+        cod_collected = bool(serializer.validated_data.get('cod_collected'))
+
+        with transaction.atomic():
+            try:
+                order = (
+                    Order.objects.select_for_update()
+                    .select_related('shop', 'customer')
+                    .get(pk=pk)
+                )
+            except Order.DoesNotExist:
+                return Response(
+                    {'detail': 'Order not found.'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            if order.delivery_partner_id != request.user.id:
+                return Response(
+                    {'detail': 'You are not assigned to this order.'},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if order.status != Order.Status.OUT_FOR_DELIVERY:
+                return Response(
+                    {'detail': 'Order must be out for delivery before completing handoff.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            expected_otp = (order.delivery_otp or '').strip()
+            if not expected_otp or not hmac.compare_digest(submitted_otp, expected_otp):
+                return Response(
+                    {'detail': 'Invalid delivery OTP. Please ask the customer for their 4-digit code.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if (
+                order.payment_method == Order.PaymentMethod.COD
+                and not order.is_paid
+                and not cod_collected
+            ):
+                return Response(
+                    {'detail': 'Confirm Cash on Delivery collection before completing this order.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            profile = getattr(request.user, 'delivery_profile', None)
+            now = timezone.now()
+            order.status = Order.Status.DELIVERED
+            order.delivered_at = now
+            order.payment_status = Order.PaymentStatus.PAID
+            order.is_paid = True
+            order.save(
+                update_fields=[
+                    'status',
+                    'delivered_at',
+                    'payment_status',
+                    'is_paid',
+                    'updated_at',
+                ]
+            )
+
+            rider_name = (request.user.get_full_name() or request.user.username).strip()
+            create_tracking_event(
+                order,
+                OrderTrackingEvent.EventType.DELIVERED,
+                'Delivered',
+                f'Verified with 4-digit OTP and handed over by {rider_name}.',
+                actor=request.user,
+                latitude=profile.current_lat if profile else None,
+                longitude=profile.current_lng if profile else None,
+            )
+
+        order = (
+            Order.objects.select_related('shop', 'customer')
+            .prefetch_related('items', 'tracking_events', 'tracking_events__actor')
+            .get(pk=pk)
+        )
+        return Response(RiderOrderSerializer(order).data)
+
+
+class OrderTrackingView(APIView):
+    """
+    GET /api/orders/<id>/tracking/
+    Full tracking timeline, ETA, assigned rider info, and OTP (for customer/admin only).
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        try:
+            order = (
+                Order.objects.select_related(
+                    'shop',
+                    'customer',
+                    'delivery_partner',
+                    'delivery_partner__delivery_profile',
+                )
+                .prefetch_related('tracking_events', 'tracking_events__actor')
+                .get(pk=pk)
+            )
+        except Order.DoesNotExist:
+            return Response(
+                {'detail': 'Order not found.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        user = request.user
+        is_authorized = (
+            user.id in (order.customer_id, order.shop.owner_id, order.delivery_partner_id)
+            or _is_admin_user(user)
+        )
+        if not is_authorized:
+            return Response(
+                {'detail': 'You do not have permission to track this order.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        can_view_otp = (order.customer_id == user.id) or _is_admin_user(user)
+        return Response(
+            {
+                'order_id': order.id,
+                'status': order.status,
+                'fulfillment_type': order.fulfillment_type,
+                'fulfillment_method': order.fulfillment_type,
+                'payment_method': order.payment_method,
+                'payment_status': order.payment_status,
+                'is_paid': order.is_paid,
+                'estimated_delivery_at': order.estimated_delivery_at,
+                'assigned_at': order.assigned_at,
+                'picked_up_at': order.picked_up_at,
+                'delivered_at': order.delivered_at,
+                'delivery_partner': build_delivery_partner_summary(
+                    order, include_location=True
+                ),
+                'tracking_events': OrderTrackingEventSerializer(
+                    order.tracking_events.all(), many=True
+                ).data,
+                'delivery_otp': (order.delivery_otp or None) if can_view_otp else None,
+            }
         )

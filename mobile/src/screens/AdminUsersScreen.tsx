@@ -131,6 +131,13 @@ export default function AdminUsersScreen({ navigation }: any) {
         fg: activeOnLightTint,
       };
     }
+    if (role === 'delivery') {
+      return {
+        label: t.auth.deliveryPartner,
+        bg: colors.warningLight,
+        fg: colors.warning,
+      };
+    }
     return {
       label: t.auth.customer,
       bg: colors.successLight,
