@@ -284,7 +284,10 @@ class AuthenticationTests(APITestCase):
         self.assertNotEqual(first_record.code_hash, first_otp)
         self.assertFalse(first_record.is_used)
 
-        # 3. Requesting another OTP invalidates previous unused OTP
+        # 3. Requesting another OTP after 60s cooldown invalidates previous unused OTP
+        PasswordResetOTP.objects.filter(user=user).update(
+            created_at=timezone.now() - timedelta(seconds=61)
+        )
         res2 = self.client.post(self.password_reset_url, {'email': 'resetme@test.com'})
         self.assertEqual(res2.status_code, status.HTTP_200_OK)
         self.assertEqual(len(mail.outbox), 2)
@@ -456,7 +459,10 @@ class AuthenticationTests(APITestCase):
         self.assertTrue(len(sent.alternatives) >= 1)
         self.assertIn(otp, sent.alternatives[0][0])
 
-        # SMTP outage should log an error and still return 200 OK cleanly
+        # SMTP outage after cooldown should log an error and still return 200 OK cleanly
+        PasswordResetOTP.objects.filter(user=user).update(
+            created_at=timezone.now() - timedelta(seconds=61)
+        )
         with patch('apps.authentication.views.send_mail', side_effect=OSError('SMTP connection timed out')):
             with self.assertLogs('apps.authentication.views', level='ERROR') as cm:
                 err_res = self.client.post(self.password_reset_url, {'email': 'sita.reset@test.com'})
@@ -651,3 +657,70 @@ class RoleBasedAccessTests(APITestCase):
     def test_superuser_gets_admin_role(self):
         su = User.objects.create_superuser(username='root', email='root@example.com', password='Fest!val2083x')
         self.assertEqual(su.role, 'admin')
+
+
+class SecurityHardeningAuthTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='sec_user',
+            email='sec@test.com',
+            password='StrongPassword123!',
+            role='customer',
+        )
+        self.reset_url = reverse('authentication:password-reset')
+        self.confirm_url = reverse('authentication:password-reset-confirm')
+
+    def test_otp_60s_cooldown_and_no_enumeration_for_unknown_email(self):
+        # First request succeeds
+        res1 = self.client.post(self.reset_url, {'email': 'sec@test.com'})
+        self.assertEqual(res1.status_code, status.HTTP_200_OK)
+
+        # Immediate second request within 60s returns 429 and logs security warning
+        with self.assertLogs('security', level='WARNING') as sec_logs:
+            res_cool = self.client.post(self.reset_url, {'email': 'sec@test.com'})
+        self.assertEqual(res_cool.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertTrue(any('OTP cooldown' in line for line in sec_logs.output))
+
+        # Unknown email always returns 200 (never leaks account existence)
+        res_unknown1 = self.client.post(self.reset_url, {'email': 'missing@test.com'})
+        res_unknown2 = self.client.post(self.reset_url, {'email': 'missing@test.com'})
+        self.assertEqual(res_unknown1.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_unknown2.status_code, status.HTTP_200_OK)
+
+        # After 60 seconds, resend is allowed again
+        PasswordResetOTP.objects.filter(user=self.user).update(
+            created_at=timezone.now() - timedelta(seconds=61)
+        )
+        res_after = self.client.post(self.reset_url, {'email': 'sec@test.com'})
+        self.assertEqual(res_after.status_code, status.HTTP_200_OK)
+
+    def test_otp_lockout_logs_to_security_without_exposing_otp(self):
+        self.client.post(self.reset_url, {'email': 'sec@test.com'})
+        valid_otp = _extract_otp(mail.outbox[-1].body)
+        wrong_otp = '000000' if valid_otp != '000000' else '111111'
+
+        for _ in range(4):
+            self.client.post(
+                self.confirm_url,
+                {
+                    'email': 'sec@test.com',
+                    'otp': wrong_otp,
+                    'new_password': 'AnotherPassword123!',
+                    'new_password2': 'AnotherPassword123!',
+                },
+            )
+
+        with self.assertLogs('security', level='WARNING') as sec_logs:
+            res_lock = self.client.post(
+                self.confirm_url,
+                {
+                    'email': 'sec@test.com',
+                    'otp': wrong_otp,
+                    'new_password': 'AnotherPassword123!',
+                    'new_password2': 'AnotherPassword123!',
+                },
+            )
+        self.assertEqual(res_lock.status_code, status.HTTP_400_BAD_REQUEST)
+        joined = '\n'.join(sec_logs.output)
+        self.assertIn('OTP lockout triggered', joined)
+        self.assertNotIn(valid_otp, joined)

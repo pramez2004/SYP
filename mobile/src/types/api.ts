@@ -254,7 +254,7 @@ export type AddressLabel = 'home' | 'office';
 export type FulfillmentType = 'delivery' | 'pickup';
 export type PaymentMethod = 'cod' | 'esewa' | 'khalti';
 export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
-export type UserRole = 'customer' | 'seller' | 'delivery' | 'admin';
+export type UserRole = 'customer' | 'seller' | 'delivery' | 'pandit' | 'admin';
 export type VehicleType = 'motorbike' | 'scooter' | 'bicycle' | 'van';
 
 export interface DeliveryPartnerSummary {
@@ -565,6 +565,15 @@ export interface AdminSummaryResponse {
     estimated_commission_10pct: string;
   };
   top_shops: AdminTopShop[];
+  pandit_mediation?: {
+    total_pandits: number;
+    verified_pandits: number;
+    total_bookings: number;
+    completed_bookings: number;
+    gross_booking_volume: string;
+    pandit_commission_earned: string;
+    total_pandit_payouts: string;
+  };
 }
 
 export type AISource = 'groq' | 'local_fallback';
@@ -752,4 +761,372 @@ export interface PasswordResetConfirmPayload {
   otp: string;
   new_password: string;
   new_password2: string;
+}
+
+export interface PanditSpecialty {
+  id: number;
+  slug: string;
+  name_en: string;
+  name_ne: string;
+  category: string;
+  tradition: string;
+}
+
+export interface PanditFestivalRef {
+  id: number;
+  slug: string;
+  name_en: string;
+  name_ne: string;
+  tradition: string;
+  date_start: string;
+}
+
+export interface PanditReview {
+  id: number;
+  booking: number;
+  customer: number;
+  customer_name: string;
+  rating: number;
+  comment: string;
+  created_at: string;
+}
+
+export interface PanditSummary {
+  id: number;
+  display_name: string;
+  display_name_ne: string;
+  tradition: string;
+  city: string;
+  address: string;
+  service_areas: string[];
+  latitude: string | null;
+  longitude: string | null;
+  phone: string;
+  years_experience: number;
+  qualification: string;
+  languages: string[];
+  bio_en: string;
+  bio_ne: string;
+  specialties: PanditSpecialty[];
+  consultation_fee: string;
+  ceremony_base_fee: string;
+  is_verified: boolean;
+  is_available: boolean;
+  average_rating: string;
+  total_reviews: number;
+  distance_km: number | null;
+  match_reason: string;
+}
+
+export interface PanditDetail extends PanditSummary {
+  reviews: PanditReview[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PanditEarningsSummary {
+  total_bookings: number;
+  pending_bookings: number;
+  confirmed_bookings: number;
+  completed_bookings: number;
+  gross_booking_volume: string;
+  total_payout: string;
+  platform_commission_total: string;
+}
+
+export interface PanditMyProfile extends PanditDetail {
+  earnings_summary: PanditEarningsSummary;
+}
+
+export type PanditBookingType = 'consultation' | 'ceremony';
+export type PanditServiceMode = 'home_visit' | 'online';
+export type PanditTimeSlot = 'morning' | 'midday' | 'evening';
+export type PanditBookingStatus =
+  | 'requested'
+  | 'consulted'
+  | 'confirmed'
+  | 'completed'
+  | 'cancelled'
+  | 'declined';
+
+export interface BookingMessage {
+  id: number;
+  booking: number;
+  sender: number;
+  sender_name: string;
+  sender_role: UserRole | string;
+  message: string;
+  created_at: string;
+}
+
+export interface PanditBookingSummary {
+  id: number;
+  booking_code: string;
+  status: PanditBookingStatus;
+  booking_type: PanditBookingType;
+  service_mode: PanditServiceMode;
+  preferred_date_ad: string;
+  preferred_date_bs: string;
+  time_slot: PanditTimeSlot;
+  confirmed_date_ad: string | null;
+  confirmed_sait_note: string;
+  city: string;
+  address: string;
+  customer_phone: string;
+  custom_ritual_name: string;
+  notes: string;
+  quoted_fee: string;
+  platform_commission_rate: string;
+  platform_commission_amount: string;
+  pandit_payout_amount: string;
+  advance_amount: string;
+  payment_method: PaymentMethod;
+  is_paid: boolean;
+  has_review: boolean;
+  pandit: number;
+  pandit_summary: {
+    id: number;
+    display_name: string;
+    display_name_ne: string;
+    tradition: string;
+    city: string;
+    phone: string;
+    qualification: string;
+    average_rating: string;
+    total_reviews: number;
+    is_verified: boolean;
+  };
+  customer: number;
+  customer_summary: {
+    id: number;
+    username: string;
+    full_name: string;
+    phone_number: string;
+    city: string;
+  };
+  life_ritual: number | null;
+  life_ritual_summary: PanditSpecialty | null;
+  festival: number | null;
+  festival_summary: PanditFestivalRef | null;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+}
+
+export interface PanditBookingDetail extends PanditBookingSummary {
+  messages: BookingMessage[];
+  review: PanditReview | null;
+}
+
+export interface PanditQueryParams {
+  city?: string;
+  tradition?: string;
+  ritual_id?: number | string;
+  search?: string;
+  available?: boolean;
+  lat?: number;
+  lng?: number;
+}
+
+export interface PanditRecommendedParams {
+  ritual_id?: number | string;
+  city?: string;
+  tradition?: string;
+  lat?: number;
+  lng?: number;
+}
+
+export interface PanditBookingCreatePayload {
+  pandit: number;
+  life_ritual?: number | null;
+  festival?: number | null;
+  custom_ritual_name?: string;
+  booking_type: PanditBookingType;
+  service_mode: PanditServiceMode;
+  preferred_date_ad: string;
+  preferred_date_bs?: string;
+  time_slot: PanditTimeSlot;
+  city?: string;
+  address?: string;
+  customer_phone?: string;
+  notes?: string;
+  payment_method?: PaymentMethod;
+}
+
+export interface PanditProposePayload {
+  confirmed_date_ad?: string;
+  confirmed_sait_note?: string;
+  quoted_fee?: string;
+  message?: string;
+}
+
+export interface PanditReviewPayload {
+  rating: number;
+  comment?: string;
+}
+
+export interface PanditMyProfileUpdatePayload {
+  is_available?: boolean;
+  consultation_fee?: string;
+  ceremony_base_fee?: string;
+  phone?: string;
+  address?: string;
+  bio_en?: string;
+  bio_ne?: string;
+}
+
+// =============================================================================
+// TRACKED CELEBRATIONS & AI SMART QUANTITY PACKAGE PLANNER
+// =============================================================================
+
+export type SpaceSize = 'puja_room' | 'full_home' | 'courtyard';
+export type CelebrationTier = 'essential' | 'standard' | 'grand';
+export type ScalingType = 'fixed_sacred' | 'decor_lighting' | 'consumable_food';
+
+export interface SmartPackageItem {
+  product_id: number;
+  name: string;
+  name_ne: string;
+  image_url?: string;
+  shop_name?: string;
+  shop_city?: string;
+  unit?: string;
+  unit_price: number;
+  quantity: number;
+  line_total: number;
+  scaling_type: ScalingType;
+  reason_en: string;
+  reason_ne: string;
+}
+
+export interface SmartPackageTier {
+  tier: CelebrationTier;
+  recommended: boolean;
+  title_en: string;
+  title_ne: string;
+  summary_en: string;
+  summary_ne: string;
+  total_amount: number;
+  within_budget: boolean | null;
+  item_count: number;
+  total_units: number;
+  items: SmartPackageItem[];
+}
+
+export interface CelebrationPackagesPayload {
+  festival_id?: number;
+  festival_slug?: string;
+  life_ritual_id?: number;
+  life_ritual_slug?: string;
+  guest_count?: number;
+  space_size?: SpaceSize;
+  city?: string;
+  budget_npr?: number | null;
+  language?: 'en' | 'ne';
+}
+
+export interface CelebrationPackagesResponse {
+  event: {
+    type: 'festival' | 'life_ritual' | 'custom';
+    id: number | null;
+    slug: string | null;
+    name_en: string;
+    name_ne: string;
+    date_ad?: string;
+    date_bs?: DateBS;
+    needs_pandit?: boolean;
+  };
+  inputs: {
+    guest_count: number;
+    space_size: SpaceSize;
+    city: string;
+    budget_npr: number | null;
+    language: 'en' | 'ne';
+  };
+  packages: SmartPackageTier[];
+  ai_advice: {
+    en: string;
+    ne: string;
+    source: 'groq' | 'local_fallback' | string;
+  };
+}
+
+export type MilestoneStatus = 'completed' | 'due_now' | 'upcoming' | 'overdue';
+
+export interface CelebrationMilestone {
+  key: string;
+  title_en: string;
+  title_ne: string;
+  description_en: string;
+  description_ne: string;
+  due_days_before: number;
+  completed: boolean;
+  status: MilestoneStatus;
+}
+
+export interface TrackedCelebration {
+  id: number;
+  festival: number | null;
+  festival_slug: string | null;
+  festival_name_en: string | null;
+  festival_name_ne: string | null;
+  life_ritual: number | null;
+  life_ritual_slug: string | null;
+  life_ritual_name_en: string | null;
+  life_ritual_name_ne: string | null;
+  custom_title: string;
+  title_en: string;
+  title_ne: string;
+  target_date_ad: string;
+  target_date_bs: string;
+  days_remaining: number;
+  is_today: boolean;
+  is_past: boolean;
+  guest_count: number;
+  space_size: SpaceSize;
+  tier: CelebrationTier;
+  city: string;
+  budget_npr: string | null;
+  planned_items: SmartPackageItem[];
+  planned_total_amount: string;
+  is_package_ordered: boolean;
+  pandit_booking_id: number | null;
+  priest_arranged: boolean;
+  final_check_done: boolean;
+  notes: string;
+  readiness_percent: number;
+  milestones: CelebrationMilestone[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TrackedCelebrationPayload {
+  festival?: number | null;
+  life_ritual?: number | null;
+  custom_title?: string;
+  target_date_ad?: string;
+  target_date_bs?: string;
+  guest_count?: number;
+  space_size?: SpaceSize;
+  tier?: CelebrationTier;
+  city?: string;
+  budget_npr?: number | string | null;
+  planned_items?: SmartPackageItem[];
+  is_package_ordered?: boolean;
+  pandit_booking_id?: number | null;
+  priest_arranged?: boolean;
+  final_check_done?: boolean;
+  notes?: string;
+}
+
+export interface AddTrackedPackageToCartResponse {
+  tracked_celebration_id: number;
+  added_count: number;
+  total_units_added: number;
+  skipped_items: Array<{
+    product_id: number;
+    name: string;
+    reason: string;
+  }>;
+  cart: CartResponse;
 }

@@ -5,13 +5,14 @@ from django.db import models
 class User(AbstractUser):
     """
     Custom User model for Chaad Baad.
-    Supports four roles: Customer, Seller, Delivery Partner, and Admin.
+    Supports five roles: Customer, Seller, Delivery Partner, Pandit, and Admin.
     """
 
     class Role(models.TextChoices):
         CUSTOMER = 'customer', 'Customer'
         SELLER = 'seller', 'Seller'
         DELIVERY = 'delivery', 'Delivery Partner'
+        PANDIT = 'pandit', 'Pandit / Priest'
         ADMIN = 'admin', 'Admin'
 
     email = models.EmailField(unique=True)
@@ -53,6 +54,10 @@ class User(AbstractUser):
     @property
     def is_delivery_partner(self):
         return self.role == self.Role.DELIVERY
+
+    @property
+    def is_pandit(self):
+        return self.role == self.Role.PANDIT
 
 
 class DeliveryPartnerProfile(models.Model):

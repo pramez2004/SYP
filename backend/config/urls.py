@@ -11,6 +11,7 @@ from drf_spectacular.views import (
     SpectacularSwaggerView,
     SpectacularRedocView,
 )
+from apps.authentication.permissions import IsAdminUser
 from apps.authentication.views import LoginView
 from apps.festivals.views import (
     LifeRitualItemViewSet,
@@ -41,6 +42,10 @@ festivals_extra_router.register('festival-items', PujaItemViewSet, basename='fes
 festivals_extra_router.register('ritual-steps', LifeRitualStepViewSet, basename='ritual-step')
 festivals_extra_router.register('ritual-items', LifeRitualItemViewSet, basename='ritual-item')
 
+schema_permission_classes = (
+    [drf_permissions.AllowAny] if settings.DEBUG else [IsAdminUser]
+)
+
 urlpatterns = [
     # Admin
     path('admin/', admin.site.urls),
@@ -59,12 +64,31 @@ urlpatterns = [
     path('api/marketplace/', include('apps.marketplace.urls')),
     path('api/orders/', include('apps.orders.urls')),
     path('api/ai/', include('apps.ai_assistant.urls')),
+    path('api/pandits/', include('apps.pandits.urls')),
     path('api/', include(festivals_extra_router.urls)),
 
-    # API Documentation
-    path('api/schema/', SpectacularAPIView.as_view(), name='schema'),
-    path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
-    path('api/redoc/', SpectacularRedocView.as_view(url_name='schema'), name='redoc'),
+    # API Documentation (admin-only when DEBUG=False)
+    path(
+        'api/schema/',
+        SpectacularAPIView.as_view(permission_classes=schema_permission_classes),
+        name='schema',
+    ),
+    path(
+        'api/docs/',
+        SpectacularSwaggerView.as_view(
+            url_name='schema',
+            permission_classes=schema_permission_classes,
+        ),
+        name='swagger-ui',
+    ),
+    path(
+        'api/redoc/',
+        SpectacularRedocView.as_view(
+            url_name='schema',
+            permission_classes=schema_permission_classes,
+        ),
+        name='redoc',
+    ),
 ]
 
 # Serve media files in development

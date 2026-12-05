@@ -1174,6 +1174,77 @@ class PaymentGatewayAPITests(APITestCase):
         self.client.force_authenticate(self.customer1)
         self.assertEqual(self.client.post(cancel_url).status_code, status.HTTP_400_BAD_REQUEST)
 
+    @override_settings(
+        ESEWA_SECRET_KEY='8gBm/:&EnhH.1/q',
+        ESEWA_PRODUCT_CODE='EPAYTEST',
+    )
+    def test_esewa_callback_rejects_mismatched_product_code_and_amount(self):
+        """Callback rejects tampered signature, wrong product_code, or mismatched amount."""
+        self.client.force_authenticate(self.customer1)
+        self._add_two_shop_items()
+        res = self.client.post(
+            self.checkout_url,
+            self._checkout_payload(payment_method='esewa'),
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        tx_uuid = res.data['payment']['transaction_uuid']
+        tx = PaymentTransaction.objects.get(transaction_uuid=tx_uuid)
+        signed_names = 'transaction_code,status,total_amount,transaction_uuid,product_code,signed_field_names'
+
+        # 1. Valid HMAC signature but wrong product_code -> rejected with 400
+        wrong_prod_msg = (
+            f'transaction_code=ESW901,status=COMPLETE,total_amount=700.00,'
+            f'transaction_uuid={tx_uuid},product_code=EVILCODE,signed_field_names={signed_names}'
+        )
+        wrong_prod_payload = {
+            'transaction_code': 'ESW901',
+            'status': 'COMPLETE',
+            'total_amount': '700.00',
+            'transaction_uuid': tx_uuid,
+            'product_code': 'EVILCODE',
+            'signed_field_names': signed_names,
+            'signature': generate_esewa_signature(wrong_prod_msg),
+        }
+        wrong_prod_b64 = base64.b64encode(
+            json.dumps(wrong_prod_payload).encode('utf-8')
+        ).decode('utf-8')
+        with self.assertLogs('security', level='WARNING') as sec_logs:
+            bad_prod_res = self.client.get(
+                reverse('orders:esewa-callback'),
+                {'data': wrong_prod_b64},
+            )
+        self.assertEqual(bad_prod_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(any('signature or product_code mismatch' in l for l in sec_logs.output))
+
+        # 2. Valid HMAC + product_code but wrong total_amount -> rejected with 400
+        wrong_amt_msg = (
+            f'transaction_code=ESW902,status=COMPLETE,total_amount=1.00,'
+            f'transaction_uuid={tx_uuid},product_code=EPAYTEST,signed_field_names={signed_names}'
+        )
+        wrong_amt_payload = {
+            'transaction_code': 'ESW902',
+            'status': 'COMPLETE',
+            'total_amount': '1.00',
+            'transaction_uuid': tx_uuid,
+            'product_code': 'EPAYTEST',
+            'signed_field_names': signed_names,
+            'signature': generate_esewa_signature(wrong_amt_msg),
+        }
+        wrong_amt_b64 = base64.b64encode(
+            json.dumps(wrong_amt_payload).encode('utf-8')
+        ).decode('utf-8')
+        with self.assertLogs('security', level='WARNING') as amt_logs:
+            bad_amt_res = self.client.get(
+                reverse('orders:esewa-callback'),
+                {'data': wrong_amt_b64},
+            )
+        self.assertEqual(bad_amt_res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(any('amount mismatch' in l for l in amt_logs.output))
+
+        tx.refresh_from_db()
+        self.assertEqual(tx.status, PaymentTransaction.Status.INITIATED)
+
     def test_esewa_verify_failed_and_cancel_restores_stock(self):
         """Unpaid eSewa verification failure + cancel endpoint restores product stock atomically."""
         self.client.force_authenticate(self.customer1)

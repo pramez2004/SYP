@@ -47,6 +47,9 @@ export type ProfileNavigationTarget =
   | 'Cart'
   | 'OrdersTab'
   | 'Rituals'
+  | 'Pandits'
+  | 'PanditBookings'
+  | 'CelebrationPlanner'
   | 'AiAssistant'
   | 'MyShop'
   | 'MyProducts'
@@ -129,6 +132,7 @@ export function useProfileController({
   const isSeller = user?.role === 'seller';
   const isAdmin = user?.role === 'admin';
   const isDelivery = user?.role === 'delivery';
+  const isPandit = user?.role === 'pandit';
   const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
 
   const roleConfig = isAdmin
@@ -152,12 +156,19 @@ export function useProfileController({
             bg: colors.warningLight,
             fg: colors.warning,
           }
-        : {
-            label: t.auth.customer,
-            icon: 'user' as const,
-            bg: colors.successLight,
-            fg: colors.success,
-          };
+        : isPandit
+          ? {
+              label: t.auth.pandit,
+              icon: 'hands-pray' as const,
+              bg: colors.medallionBg,
+              fg: isDark ? colors.accent : colors.secondary,
+            }
+          : {
+              label: t.auth.customer,
+              icon: 'user' as const,
+              bg: colors.successLight,
+              fg: colors.success,
+            };
 
   const fullName = [user?.first_name?.trim(), user?.last_name?.trim()]
     .filter(Boolean)
@@ -182,7 +193,9 @@ export function useProfileController({
       ? t.seller.portalTitle
       : isDelivery
         ? t.delivery.riderPortalTitle
-        : t.profile.quickShortcuts;
+        : isPandit
+          ? t.pandits.portalTitle
+          : t.profile.quickShortcuts;
 
   const shortcutItems: ShortcutRowItem[] = isAdmin
     ? [
@@ -242,7 +255,17 @@ export function useProfileController({
               onPress: () => onNavigate('OrdersTab'),
             },
           ]
-        : [
+        : isPandit
+          ? [
+              {
+                key: 'pandit-portal',
+                title: t.pandits.portalShortcut,
+                subtitle: t.pandits.portalShortcutSub,
+                icon: 'hands-pray',
+                onPress: () => onNavigate('OrdersTab'),
+              },
+            ]
+          : [
           {
             key: 'customer-cart',
             title: t.cart.title,
@@ -256,6 +279,20 @@ export function useProfileController({
             subtitle: t.profile.myOrdersSubtitle,
             icon: 'orders',
             onPress: () => onNavigate('OrdersTab'),
+          },
+          {
+            key: 'customer-pandit-bookings',
+            title: t.pandits.myBookingsShortcut,
+            subtitle: t.pandits.myBookingsShortcutSub,
+            icon: 'hands-pray',
+            onPress: () => onNavigate('PanditBookings'),
+          },
+          {
+            key: 'customer-planner',
+            title: t.planner.profileShortcutTitle,
+            subtitle: t.planner.profileShortcutSub,
+            icon: 'clock',
+            onPress: () => onNavigate('CelebrationPlanner'),
           },
           {
             key: 'customer-rituals',

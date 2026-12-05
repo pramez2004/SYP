@@ -4,8 +4,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.authentication.permissions import IsSeller
+from apps.festivals.models import Festival, LifeRitual
 from apps.marketplace.models import Product
 
+from .planner import generate_celebration_packages
 from .rag import (
     answer_festival_chat,
     fuzzy_search,
@@ -15,6 +17,7 @@ from .rag import (
     scan_handwritten_list,
 )
 from .serializers import (
+    AICelebrationPackagesInputSerializer,
     AIChatInputSerializer,
     AIScanListInputSerializer,
     AISellerHelperInputSerializer,
@@ -25,7 +28,7 @@ class AIChatView(APIView):
     """POST /api/ai/chat/ — Grounded RAG festival & puja kit assistant."""
 
     permission_classes = [permissions.IsAuthenticated]
-    throttle_scope = 'ai'
+    throttle_scope = 'ai_chat'
 
     def post(self, request):
         serializer = AIChatInputSerializer(data=request.data)
@@ -117,7 +120,7 @@ class AIScanListView(APIView):
     """POST /api/ai/scan-list/ — Multimodal vision scan of handwritten puja lists."""
 
     permission_classes = [permissions.IsAuthenticated]
-    throttle_scope = 'ai'
+    throttle_scope = 'ai_vision'
 
     def post(self, request):
         serializer = AIScanListInputSerializer(data=request.data)
@@ -126,6 +129,41 @@ class AIScanListView(APIView):
             image_base64=serializer.validated_data['image_base64'],
             mime_type=serializer.validated_data.get('mime_type', 'image/jpeg'),
             city=serializer.validated_data.get('city', ''),
+            request=request,
+        )
+        return Response(result, status=status.HTTP_200_OK)
+
+
+class AICelebrationPackagesView(APIView):
+    """POST /api/ai/celebration-packages/ — Generate 3 guest/space-scaled smart puja packages."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        serializer = AICelebrationPackagesInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        festival = None
+        if data.get('festival_id'):
+            festival = get_object_or_404(Festival, id=data['festival_id'])
+        elif data.get('festival_slug'):
+            festival = get_object_or_404(Festival, slug=data['festival_slug'].strip())
+
+        life_ritual = None
+        if data.get('life_ritual_id'):
+            life_ritual = get_object_or_404(LifeRitual, id=data['life_ritual_id'])
+        elif data.get('life_ritual_slug'):
+            life_ritual = get_object_or_404(LifeRitual, slug=data['life_ritual_slug'].strip())
+
+        result = generate_celebration_packages(
+            festival=festival,
+            life_ritual=life_ritual,
+            guest_count=data.get('guest_count', 8),
+            space_size=data.get('space_size', 'full_home'),
+            city=data.get('city', ''),
+            budget_npr=data.get('budget_npr'),
+            language=data.get('language', 'en'),
             request=request,
         )
         return Response(result, status=status.HTTP_200_OK)

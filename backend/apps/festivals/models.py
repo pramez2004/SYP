@@ -1,6 +1,8 @@
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 
 BS_MONTHS = {
@@ -301,3 +303,206 @@ class LifeRitualItem(models.Model):
 
     def __str__(self):
         return f'{self.name_en} for {self.ritual.name_en}'
+
+
+class TrackedCelebration(models.Model):
+    """
+    A user's tracked festival, life ritual, or custom family celebration with
+    Nepal-time countdown, celebration scale settings, and saved smart package.
+    """
+
+    class SpaceSize(models.TextChoices):
+        PUJA_ROOM = 'puja_room', 'Puja Room'
+        FULL_HOME = 'full_home', 'Full Home'
+        COURTYARD = 'courtyard', 'Courtyard / Event'
+
+    class PackageTier(models.TextChoices):
+        ESSENTIAL = 'essential', 'Essential'
+        STANDARD = 'standard', 'Standard'
+        GRAND = 'grand', 'Grand'
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='tracked_celebrations',
+    )
+    festival = models.ForeignKey(
+        Festival,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='tracked_by',
+    )
+    life_ritual = models.ForeignKey(
+        LifeRitual,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='tracked_by',
+    )
+    custom_title = models.CharField(max_length=180, blank=True, default='')
+
+    target_date_ad = models.DateField()
+    target_date_bs = models.CharField(max_length=50, blank=True, default='')
+
+    guest_count = models.PositiveIntegerField(default=8)
+    space_size = models.CharField(
+        max_length=20,
+        choices=SpaceSize.choices,
+        default=SpaceSize.FULL_HOME,
+    )
+    tier = models.CharField(
+        max_length=20,
+        choices=PackageTier.choices,
+        default=PackageTier.STANDARD,
+    )
+    city = models.CharField(max_length=80, blank=True, default='')
+    budget_npr = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+    )
+    planned_items = models.JSONField(default=list, blank=True)
+    is_package_ordered = models.BooleanField(default=False)
+    pandit_booking_id = models.PositiveIntegerField(null=True, blank=True)
+    priest_arranged = models.BooleanField(default=False)
+    final_check_done = models.BooleanField(default=False)
+    notes = models.TextField(blank=True, default='')
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['target_date_ad', 'id']
+
+    def save(self, *args, **kwargs):
+        if self.festival_id:
+            if self.target_date_ad is None:
+                self.target_date_ad = self.festival.date_start
+            if not self.target_date_bs:
+                bs_info = self.festival.format_bs_date()
+                self.target_date_bs = bs_info.get('en', '') if isinstance(bs_info, dict) else ''
+        super().save(*args, **kwargs)
+
+    @property
+    def title_en(self):
+        if self.custom_title and self.custom_title.strip():
+            return self.custom_title.strip()
+        if self.festival_id:
+            return self.festival.name_en
+        if self.life_ritual_id:
+            return self.life_ritual.name_en
+        return 'My Celebration'
+
+    @property
+    def title_ne(self):
+        if self.custom_title and self.custom_title.strip():
+            if self.festival_id:
+                return self.festival.name_ne or self.custom_title.strip()
+            if self.life_ritual_id:
+                return self.life_ritual.name_ne or self.custom_title.strip()
+            return self.custom_title.strip()
+        if self.festival_id:
+            return self.festival.name_ne or self.festival.name_en
+        if self.life_ritual_id:
+            return self.life_ritual.name_ne or self.life_ritual.name_en
+        return 'मेरो उत्सव'
+
+    @property
+    def days_remaining(self):
+        """Days until target_date_ad using Nepal time (Asia/Kathmandu)."""
+        if not self.target_date_ad:
+            return 0
+        return (self.target_date_ad - timezone.localdate()).days
+
+    def get_milestones_and_readiness(self):
+        """
+        Compute preparation milestones and overall readiness score (0-100)
+        from days_remaining (Asia/Kathmandu), saved smart package, pandit
+        booking or manual priest arrangement, order status, and final fresh check.
+        """
+        days = self.days_remaining
+        has_package = bool(self.planned_items)
+        has_pandit_booking = bool(self.pandit_booking_id)
+        has_priest = has_pandit_booking or bool(self.priest_arranged)
+        needs_pandit = bool(self.life_ritual and self.life_ritual.needs_pandit)
+        package_ordered = bool(self.is_package_ordered)
+        final_fresh_done = bool(self.final_check_done) or (package_ordered and days <= 1)
+
+        def _status(completed, due_days_before):
+            if completed:
+                return 'completed'
+            if days < due_days_before and days < 0:
+                return 'overdue'
+            if days <= due_days_before:
+                return 'due_now'
+            return 'upcoming'
+
+        if has_pandit_booking:
+            priest_desc_en = f'Linked consultation booking #{self.pandit_booking_id}'
+            priest_desc_ne = f'बुकिङ #{to_nepali_digits(self.pandit_booking_id)} जोडिएको छ'
+        elif self.priest_arranged:
+            priest_desc_en = 'Family priest / ritual lead confirmed.'
+            priest_desc_ne = 'पारिवारिक पुरोहित वा पण्डित निश्चित गरियो।'
+        else:
+            priest_desc_en = 'Reserve auspicious muhurat slot or confirm your family priest.'
+            priest_desc_ne = 'शुभ साइतका लागि पण्डित बुक वा परिवारको पुरोहित निश्चित गर्नुहोस्।'
+
+        milestones = [
+            {
+                'key': 'plan_scale',
+                'title_en': 'Plan guest count & smart puja package',
+                'title_ne': 'पाहुना संख्या र स्मार्ट पूजा प्याकेज तय गर्नुहोस्',
+                'description_en': (
+                    f'{self.guest_count} guests · {self.get_space_size_display()} · '
+                    f'{self.get_tier_display()} tier'
+                ),
+                'description_ne': f'{to_nepali_digits(self.guest_count)} जना पाहुनाका लागि तयारी',
+                'due_days_before': 14,
+                'completed': has_package or package_ordered,
+                'status': _status(has_package or package_ordered, 14),
+            },
+            {
+                'key': 'book_pandit',
+                'title_en': (
+                    'Book verified Pandit'
+                    if needs_pandit
+                    else 'Confirm family priest / ritual lead'
+                ),
+                'title_ne': 'प्रमाणित पण्डित वा पुरोहित निश्चित गर्नुहोस्',
+                'description_en': priest_desc_en,
+                'description_ne': priest_desc_ne,
+                'due_days_before': 7,
+                'completed': has_priest,
+                'status': _status(has_priest, 7),
+            },
+            {
+                'key': 'order_package',
+                'title_en': 'Order Smart Puja Package samagri',
+                'title_ne': 'स्मार्ट पूजा सामग्री प्याकेज अर्डर गर्नुहोस्',
+                'description_en': 'Order dry samagri, brassware & diyo ahead of festival rush.',
+                'description_ne': 'चाडपर्वको भीडअघि नै मुख्य पूजा सामग्री मगाउनुहोस्।',
+                'due_days_before': 3,
+                'completed': package_ordered,
+                'status': _status(package_ordered, 3),
+            },
+            {
+                'key': 'final_fresh_check',
+                'title_en': 'Final check for fresh flowers, fruits & prasad',
+                'title_ne': 'ताजा फूल, फलफूल र प्रसादको अन्तिम तयारी',
+                'description_en': 'Arrange marigold garlands, milk, fruits, and final kalash setup.',
+                'description_ne': 'सयपत्री माला, फलफूल, दूध र कलशको अन्तिम तयारी गर्नुहोस्।',
+                'due_days_before': 1,
+                'completed': final_fresh_done,
+                'status': _status(final_fresh_done, 1),
+            },
+        ]
+
+        completed_count = sum(1 for item in milestones if item['completed'])
+        readiness = min(100, completed_count * 25)
+
+        return milestones, readiness
+
+    def __str__(self):
+        return f'{self.user} — {self.title_en} ({self.target_date_ad})'

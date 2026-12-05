@@ -1,4 +1,5 @@
 import hmac
+import logging
 import secrets
 from datetime import timedelta
 from decimal import Decimal
@@ -14,12 +15,16 @@ from django.utils.html import escape
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
+
+security_logger = logging.getLogger('security')
 
 from apps.authentication.models import DeliveryPartnerProfile
 from apps.authentication.permissions import IsAdminUser, IsDeliveryPartner, IsSeller
 from apps.festivals.models import Festival
 from apps.marketplace.models import Product, Shop
+from apps.pandits.models import PanditBooking, PanditProfile
 from .models import Order, OrderItem, OrderTrackingEvent, CartItem, PaymentTransaction
 from .payments import (
     PaymentConfigurationError,
@@ -346,6 +351,7 @@ class CartViewSet(viewsets.GenericViewSet):
     """
 
     permission_classes = [permissions.IsAuthenticated]
+    throttle_scope = None
 
     def get_queryset(self):
         return (
@@ -420,7 +426,12 @@ class CartViewSet(viewsets.GenericViewSet):
         CartItem.objects.filter(user=request.user).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-    @action(detail=False, methods=['post'])
+    @action(
+        detail=False,
+        methods=['post'],
+        throttle_classes=[ScopedRateThrottle],
+        throttle_scope='payment_init',
+    )
     def checkout(self, request):
         """
         POST /api/orders/cart/checkout/
@@ -790,6 +801,30 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             for row in top_shops_qs
         ]
 
+        pandit_profile_agg = PanditProfile.objects.aggregate(
+            total_pandits=Count('id'),
+            verified_pandits=Count('id', filter=Q(is_verified=True)),
+        )
+        pandit_booking_agg = PanditBooking.objects.aggregate(
+            total_bookings=Count('id'),
+            completed_bookings=Count('id', filter=Q(status=PanditBooking.Status.COMPLETED)),
+            gross_booking_volume=Coalesce(
+                Sum('quoted_fee', filter=Q(status=PanditBooking.Status.COMPLETED)),
+                Decimal('0.00'),
+            ),
+            pandit_commission_earned=Coalesce(
+                Sum(
+                    'platform_commission_amount',
+                    filter=Q(status=PanditBooking.Status.COMPLETED),
+                ),
+                Decimal('0.00'),
+            ),
+            total_pandit_payouts=Coalesce(
+                Sum('pandit_payout_amount', filter=Q(status=PanditBooking.Status.COMPLETED)),
+                Decimal('0.00'),
+            ),
+        )
+
         return Response({
             'users': user_stats,
             'shops': shop_stats,
@@ -810,6 +845,15 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 'estimated_commission_10pct': f'{commission_10:.2f}',
             },
             'top_shops': top_shops,
+            'pandit_mediation': {
+                'total_pandits': pandit_profile_agg['total_pandits'],
+                'verified_pandits': pandit_profile_agg['verified_pandits'],
+                'total_bookings': pandit_booking_agg['total_bookings'],
+                'completed_bookings': pandit_booking_agg['completed_bookings'],
+                'gross_booking_volume': f"{pandit_booking_agg['gross_booking_volume']:.2f}",
+                'pandit_commission_earned': f"{pandit_booking_agg['pandit_commission_earned']:.2f}",
+                'total_pandit_payouts': f"{pandit_booking_agg['total_pandit_payouts']:.2f}",
+            },
         })
 
     @action(
@@ -1029,7 +1073,14 @@ class EsewaCallbackView(APIView):
             )
             return HttpResponse(html, status=status.HTTP_400_BAD_REQUEST, content_type='text/html')
 
-        if not verify_esewa_callback_signature(payload):
+        if not verify_esewa_callback_signature(
+            payload,
+            expected_product_code=settings.ESEWA_PRODUCT_CODE,
+        ):
+            security_logger.warning(
+                'eSewa callback rejected: signature or product_code mismatch tx_uuid=%s',
+                str(payload.get('transaction_uuid') or '')[:64],
+            )
             html = _render_payment_html(
                 title='Signature Mismatch',
                 heading='Payment Verification Failed',
@@ -1053,20 +1104,24 @@ class EsewaCallbackView(APIView):
             )
             return HttpResponse(html, status=status.HTTP_404_NOT_FOUND, content_type='text/html')
 
-        raw_total = payload.get('total_amount')
-        if raw_total is not None:
-            try:
-                callback_amount = Decimal(str(raw_total).replace(',', '').strip())
-            except Exception:
-                callback_amount = None
-            if callback_amount is None or callback_amount != tx.amount:
-                html = _render_payment_html(
-                    title='Amount Mismatch',
-                    heading='Payment Verification Failed',
-                    message='The reported eSewa amount did not match the order total.',
-                    tone='error',
-                )
-                return HttpResponse(html, status=status.HTTP_400_BAD_REQUEST, content_type='text/html')
+        if not verify_esewa_callback_signature(
+            payload,
+            expected_amount=tx.amount,
+            expected_product_code=settings.ESEWA_PRODUCT_CODE,
+        ):
+            security_logger.warning(
+                'eSewa callback rejected: amount mismatch tx_uuid=%s expected=%s reported=%s',
+                tx.transaction_uuid,
+                tx.amount,
+                str(payload.get('total_amount') or '')[:32],
+            )
+            html = _render_payment_html(
+                title='Amount Mismatch',
+                heading='Payment Verification Failed',
+                message='The reported eSewa amount did not match the order total.',
+                tone='error',
+            )
+            return HttpResponse(html, status=status.HTTP_400_BAD_REQUEST, content_type='text/html')
 
         try:
             status_res = check_esewa_status(tx)

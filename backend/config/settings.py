@@ -28,6 +28,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = config('SECRET_KEY', default='django-insecure-dev-key-change-me')
 DEBUG = config('DEBUG', default=True, cast=bool)
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1', cast=Csv())
+JWT_SIGNING_KEY = config('JWT_SIGNING_KEY', default='').strip() or SECRET_KEY
 
 if not DEBUG and (SECRET_KEY == 'django-insecure-dev-key-change-me' or SECRET_KEY.startswith('django-insecure-')):
     raise ImproperlyConfigured('SECRET_KEY must be changed from the default insecure key when DEBUG is False.')
@@ -59,6 +60,7 @@ INSTALLED_APPS = [
     'apps.marketplace',
     'apps.orders',
     'apps.ai_assistant',
+    'apps.pandits',
 ]
 
 MIDDLEWARE = [
@@ -166,7 +168,13 @@ REST_FRAMEWORK = {
         'anon': '1000/hour',
         'user': '5000/hour',
         'login': '5/minute',
+        'register': '10/hour',
+        'otp_request': '5/hour',
+        'otp_verify': '10/minute',
         'ai': '20/minute',
+        'ai_chat': '30/hour',
+        'ai_vision': '15/hour',
+        'payment_init': '20/hour',
     },
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,
@@ -179,11 +187,55 @@ REST_FRAMEWORK = {
 # =============================================================================
 
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60),
+    'SIGNING_KEY': JWT_SIGNING_KEY,
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60 if DEBUG else 15),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True,
     'AUTH_HEADER_TYPES': ('Bearer',),
+}
+
+
+# =============================================================================
+# REQUEST LIMITS, PRODUCTION HTTPS HARDENING & SECURITY LOGGING
+# =============================================================================
+
+DATA_UPLOAD_MAX_MEMORY_SIZE = 6 * 1024 * 1024  # 6 MB cap
+
+if not DEBUG:
+    SECURE_SSL_REDIRECT = config('SECURE_SSL_REDIRECT', default=True, cast=bool)
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    X_FRAME_OPTIONS = 'DENY'
+    SECURE_REFERRER_POLICY = 'same-origin'
+    SECURE_HSTS_SECONDS = config('SECURE_HSTS_SECONDS', default=31536000, cast=int)
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+    if config('USE_X_FORWARDED_PROTO', default=False, cast=bool):
+        SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'security': {
+            'format': '[%(asctime)s] %(levelname)s %(name)s: %(message)s',
+        },
+    },
+    'handlers': {
+        'security_console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'security',
+        },
+    },
+    'loggers': {
+        'security': {
+            'handlers': ['security_console'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+    },
 }
 
 

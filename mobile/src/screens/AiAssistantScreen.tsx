@@ -110,8 +110,10 @@ export default function AiAssistantScreen({ route, navigation }: any) {
   );
   const [budgetText, setBudgetText] = useState('');
 
+  const initialPromptParam: string = route?.params?.initialPrompt || '';
+
   // Mode 1: Chat state
-  const [inputText, setInputText] = useState('');
+  const [inputText, setInputText] = useState(initialPromptParam);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [sendingChat, setSendingChat] = useState(false);
   const [chatError, setChatError] = useState('');

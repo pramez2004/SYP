@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   Pressable,
   RefreshControl,
@@ -18,6 +19,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import { FestivalDetailSkeleton } from '../components/festivals/FestivalSkeletons';
+import { PlanTrackActionCard } from '../components/festivals/PlanTrackActionCard';
 import {
   AppIcon,
   Button,
@@ -40,9 +42,12 @@ import {
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
+import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
+import { fetchTrackedCelebrations } from '../services/festivalService';
 import { addToCart } from '../services/orderService';
+import { fetchRecommendedPandits } from '../services/panditService';
 import {
   getLifeRitualChecklist,
   getLifeRitualDetail,
@@ -51,10 +56,13 @@ import {
   LifeRitualChecklistResponse,
   LifeRitualDetail,
   LifeRitualItem,
+  PanditSummary,
+  TrackedCelebration,
 } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
-import { formatCurrencyNPR, formatQuantity } from '../utils/marketplaceUtils';
+import { formatCurrencyNPR, formatQuantity, localizeCity } from '../utils/marketplaceUtils';
+import { getLocalizedPanditName } from '../utils/panditUtils';
 
 const RITUAL_TICKS_PREFIX = 'ritual_checklist_ticks_';
 const FULL_PERCENT = 100;
@@ -195,6 +203,7 @@ const RitualChecklistItemRow = memo(function RitualChecklistItemRow({
 export default function RitualDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const { slug } = route.params;
+  const { user } = useAuth();
   const { t, language } = useLanguage();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
@@ -204,6 +213,7 @@ export default function RitualDetailScreen({ route, navigation }: any) {
     essential: [],
     optional: [],
   });
+  const [recommendedPandits, setRecommendedPandits] = useState<PanditSummary[]>([]);
   const [checkedIds, setCheckedIds] = useState<Record<number, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -211,6 +221,7 @@ export default function RitualDetailScreen({ route, navigation }: any) {
   const [cartNotice, setCartNotice] = useState('');
   const [cartError, setCartError] = useState('');
   const [orderingChecklist, setOrderingChecklist] = useState(false);
+  const [trackedMatch, setTrackedMatch] = useState<TrackedCelebration | null>(null);
 
   const storageKey = `${RITUAL_TICKS_PREFIX}${slug}`;
 
@@ -275,6 +286,12 @@ export default function RitualDetailScreen({ route, navigation }: any) {
       ]);
       setRitual(detailData);
       setChecklist(checklistData);
+      fetchRecommendedPandits({
+        ritual_id: detailData.id,
+        city: user?.city || undefined,
+      })
+        .then((list) => setRecommendedPandits(list.slice(0, 3)))
+        .catch(() => setRecommendedPandits([]));
     } catch (error) {
       setErrorMessage(
         extractReadableError(error, t.common.loadFailed, t.common.networkError),
@@ -283,12 +300,25 @@ export default function RitualDetailScreen({ route, navigation }: any) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [slug, t.common.loadFailed, t.common.networkError]);
+  }, [slug, t.common.loadFailed, t.common.networkError, user?.city]);
 
   useEffect(() => {
     loadStoredTicks();
     loadDetail();
   }, [loadDetail, loadStoredTicks]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!ritual?.id) return;
+      fetchTrackedCelebrations()
+        .then((list) => {
+          setTrackedMatch(list.find((c) => c.life_ritual === ritual.id) || null);
+        })
+        .catch(() => {
+          setTrackedMatch(null);
+        });
+    }, [ritual?.id]),
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -540,6 +570,16 @@ export default function RitualDetailScreen({ route, navigation }: any) {
         ) : null}
       </Card>
 
+      <PlanTrackActionCard
+        trackedMatch={trackedMatch}
+        onPress={() =>
+          navigation.navigate('CelebrationPlanner', {
+            ritualId: ritual.id,
+            trackedId: trackedMatch?.id,
+          })
+        }
+      />
+
       {/* Significance Section */}
       {significance ? (
         <Card variant="default" padding="lg" style={styles.sectionCard}>
@@ -759,6 +799,79 @@ export default function RitualDetailScreen({ route, navigation }: any) {
           )}
         </View>
       </Card>
+
+      {/* Recommended Pandits for This Ritual */}
+      {recommendedPandits.length > 0 ? (
+        <Card variant="default" padding="lg" style={styles.sectionCard}>
+          <SectionHeader
+            title={t.pandits.ritualRecTitle}
+            subtitle={t.pandits.ritualRecSubtitle}
+            icon={<AppIcon name="hands-pray" size={ICON_SIZES.md} color={colors.primary} />}
+          />
+
+          <View style={styles.recPanditsList}>
+            {recommendedPandits.map((pandit) => {
+              const pName = getLocalizedPanditName(pandit, language);
+              const pCity = localizeCity(pandit.city, language);
+              const ratingDisplay =
+                language === 'ne'
+                  ? toNepaliDigits(pandit.average_rating)
+                  : pandit.average_rating;
+
+              return (
+                <View key={pandit.id} style={styles.recPanditCard}>
+                  <View style={styles.recPanditTopRow}>
+                    <Text numberOfLines={1} style={styles.recPanditName}>
+                      {pName}
+                    </Text>
+                    <View style={styles.recRatingPill}>
+                      <AppIcon name="star-filled" size={ICON_SIZES.xs} color={colors.accent} />
+                      <Text style={styles.recRatingText}>{ratingDisplay}</Text>
+                    </View>
+                  </View>
+
+                  <Text numberOfLines={1} style={styles.recPanditMeta}>
+                    {pCity}
+                    {pandit.match_reason ? ` · ${pandit.match_reason}` : ''}
+                  </Text>
+
+                  <View style={styles.recPanditFooterRow}>
+                    <Text style={styles.recPanditFee}>
+                      {t.pandits.consultationFee}:{' '}
+                      {formatCurrencyNPR(
+                        pandit.consultation_fee,
+                        t.marketplace.currencyPrefix,
+                        language,
+                      )}{' '}
+                      · {t.pandits.ceremonyFee}:{' '}
+                      {formatCurrencyNPR(
+                        pandit.ceremony_base_fee,
+                        t.marketplace.currencyPrefix,
+                        language,
+                      )}
+                    </Text>
+                    <Pressable
+                      onPress={() =>
+                        navigation.navigate('PanditDetail', {
+                          panditId: pandit.id,
+                          preselectedRitualId: ritual.id,
+                        })
+                      }
+                      accessibilityRole="button"
+                      style={({ pressed }) => [
+                        styles.recViewBookBtn,
+                        pressed && styles.pressedFade,
+                      ]}
+                    >
+                      <Text style={styles.recViewBookText}>{t.pandits.viewAndBook}</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </Card>
+      ) : null}
     </ScrollView>
   );
 }
@@ -979,6 +1092,74 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     },
     checklistActionsCol: {
       gap: SPACING.sm,
+    },
+    recPanditsList: {
+      gap: SPACING.sm,
+    },
+    recPanditCard: {
+      backgroundColor: colors.surfaceElevated,
+      borderRadius: BORDER_RADIUS.md,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      padding: SPACING.sm,
+      gap: 4,
+    },
+    recPanditTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+    },
+    recPanditName: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.bodyLarge,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textPrimary,
+    },
+    recRatingPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      backgroundColor: colors.surface,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.xs + 2,
+      paddingVertical: 2,
+    },
+    recRatingText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textPrimary,
+    },
+    recPanditMeta: {
+      ...TYPOGRAPHY.caption,
+      color: colors.secondary,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    recPanditFooterRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.xs,
+      marginTop: 4,
+    },
+    recPanditFee: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+      flexShrink: 1,
+    },
+    recViewBookBtn: {
+      minHeight: TOUCH_TARGET.min,
+      justifyContent: 'center',
+      backgroundColor: solidPrimaryBg,
+      borderRadius: BORDER_RADIUS.sm,
+      paddingHorizontal: SPACING.md,
+    },
+    recViewBookText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textOnPrimary,
     },
     pressedFade: {
       opacity: OPACITY.pressed,

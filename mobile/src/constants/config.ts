@@ -29,6 +29,10 @@ export const API_ENDPOINTS = {
   festivalDetail: (slug: string) => `/api/festivals/${slug}/`,
   festivalRituals: (slug: string) => `/api/festivals/${slug}/rituals/`,
   festivalChecklist: (slug: string) => `/api/festivals/${slug}/checklist/`,
+  TRACKED_CELEBRATIONS: '/api/festivals/tracked/',
+  trackedCelebrationDetail: (id: number) => `/api/festivals/tracked/${id}/`,
+  trackedCelebrationAddPackage: (id: number) =>
+    `/api/festivals/tracked/${id}/add-package-to-cart/`,
 
   // Traditional Life Rituals (Occasion-Based)
   RITUALS: '/api/rituals/',
@@ -78,11 +82,27 @@ export const API_ENDPOINTS = {
 
   // AI Suite (Chaad Baad Saathi)
   AI_CHAT: '/api/ai/chat/',
+  AI_CELEBRATION_PACKAGES: '/api/ai/celebration-packages/',
   AI_SELLER_HELPER: '/api/ai/seller-helper/',
   AI_RECOMMENDATIONS: '/api/ai/recommendations/',
   AI_SEARCH: '/api/ai/search/',
   AI_SELLER_DEMAND: '/api/ai/seller-demand/',
   AI_SCAN_LIST: '/api/ai/scan-list/',
+
+  // Pandits & Mediated Bookings
+  PANDITS: '/api/pandits/',
+  PANDITS_RECOMMENDED: '/api/pandits/recommended/',
+  PANDITS_MY_PROFILE: '/api/pandits/my-profile/',
+  panditDetail: (id: number) => `/api/pandits/${id}/`,
+  PANDIT_BOOKINGS: '/api/pandits/bookings/',
+  panditBookingDetail: (id: number) => `/api/pandits/bookings/${id}/`,
+  panditBookingMessages: (id: number) => `/api/pandits/bookings/${id}/messages/`,
+  panditBookingPropose: (id: number) => `/api/pandits/bookings/${id}/propose/`,
+  panditBookingConfirm: (id: number) => `/api/pandits/bookings/${id}/confirm/`,
+  panditBookingComplete: (id: number) => `/api/pandits/bookings/${id}/complete/`,
+  panditBookingCancel: (id: number) => `/api/pandits/bookings/${id}/cancel/`,
+  panditBookingDecline: (id: number) => `/api/pandits/bookings/${id}/decline/`,
+  panditBookingReview: (id: number) => `/api/pandits/bookings/${id}/review/`,
 };
 
 export const APP_CONFIG = {
