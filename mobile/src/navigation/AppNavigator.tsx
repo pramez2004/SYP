@@ -41,6 +41,11 @@ import MyProductsScreen from '../screens/MyProductsScreen';
 import MyShopScreen from '../screens/MyShopScreen';
 import OrderTrackingScreen from '../screens/OrderTrackingScreen';
 import OrdersScreen from '../screens/OrdersScreen';
+import PanditBookingDetailScreen from '../screens/PanditBookingDetailScreen';
+import PanditBookingsScreen from '../screens/PanditBookingsScreen';
+import PanditDashboardScreen from '../screens/PanditDashboardScreen';
+import PanditDetailScreen from '../screens/PanditDetailScreen';
+import PanditsScreen from '../screens/PanditsScreen';
 import ProductDetailScreen from '../screens/ProductDetailScreen';
 import RegisterScreen from '../screens/RegisterScreen';
 import RiderDashboardScreen from '../screens/RiderDashboardScreen';
@@ -67,6 +72,10 @@ export type AppStackParamList = {
   FestivalDetail: { slug: string };
   Rituals: undefined;
   RitualDetail: { slug: string };
+  Pandits: undefined;
+  PanditDetail: { panditId: number; preselectedRitualId?: number };
+  PanditBookings: undefined;
+  PanditBookingDetail: { bookingId: number };
   ShopDetail: { shopId: number };
   ProductDetail: { productId: number };
   Cart: undefined;
@@ -123,6 +132,7 @@ function MainTabNavigator() {
 
   const isSeller = user?.role === 'seller';
   const isDelivery = user?.role === 'delivery';
+  const isPandit = user?.role === 'pandit';
   const bottomPadding = Math.max(insets.bottom, SPACING.sm);
   const clampedFontScale = Math.min(Math.max(PixelRatio.getFontScale(), 1), TAB_LABEL_MAX_SCALE);
   const labelExtraHeight = Math.ceil((clampedFontScale - 1) * TYPOGRAPHY.caption.lineHeight);
@@ -130,7 +140,7 @@ function MainTabNavigator() {
 
   return (
     <Tab.Navigator
-      initialRouteName={isDelivery ? 'OrdersTab' : 'HomeTab'}
+      initialRouteName={isDelivery || isPandit ? 'OrdersTab' : 'HomeTab'}
       screenOptions={{
         headerShown: false,
         animation: 'none',
@@ -207,17 +217,27 @@ function MainTabNavigator() {
         component={
           isDelivery
             ? RiderDashboardScreen
-            : isSeller
-              ? SellerOrdersScreen
-              : OrdersScreen
+            : isPandit
+              ? PanditDashboardScreen
+              : isSeller
+                ? SellerOrdersScreen
+                : OrdersScreen
         }
         options={{
           tabBarAccessibilityLabel: isDelivery
             ? t.tabs.deliveries
-            : t.tabs.orders,
+            : isPandit
+              ? t.tabs.panditPortal
+              : t.tabs.orders,
           tabBarLabel: ({ color }) => (
             <TabBarLabel
-              label={isDelivery ? t.tabs.deliveries : t.tabs.orders}
+              label={
+                isDelivery
+                  ? t.tabs.deliveries
+                  : isPandit
+                    ? t.tabs.panditPortal
+                    : t.tabs.orders
+              }
               color={color}
               style={styles.tabLabel}
             />
@@ -227,9 +247,11 @@ function MainTabNavigator() {
               name={
                 isDelivery
                   ? 'motorbike'
-                  : focused
-                    ? 'orders-filled'
-                    : 'orders'
+                  : isPandit
+                    ? 'hands-pray'
+                    : focused
+                      ? 'orders-filled'
+                      : 'orders'
               }
               size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
               color={color}
@@ -325,6 +347,26 @@ export default function AppNavigator() {
           name="RitualDetail"
           component={RitualDetailScreen}
           options={{ title: t.rituals.detailTitle }}
+        />
+        <AppStack.Screen
+          name="Pandits"
+          component={PanditsScreen}
+          options={{ title: t.pandits.screenTitle }}
+        />
+        <AppStack.Screen
+          name="PanditDetail"
+          component={PanditDetailScreen}
+          options={{ title: t.pandits.detailTitle }}
+        />
+        <AppStack.Screen
+          name="PanditBookings"
+          component={PanditBookingsScreen}
+          options={{ title: t.pandits.bookingsTitle }}
+        />
+        <AppStack.Screen
+          name="PanditBookingDetail"
+          component={PanditBookingDetailScreen}
+          options={{ title: t.pandits.bookingDetailTitle }}
         />
         <AppStack.Screen
           name="ShopDetail"

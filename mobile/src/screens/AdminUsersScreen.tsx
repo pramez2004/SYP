@@ -138,6 +138,13 @@ export default function AdminUsersScreen({ navigation }: any) {
         fg: colors.warning,
       };
     }
+    if (role === 'pandit') {
+      return {
+        label: t.auth.pandit,
+        bg: colors.medallionBg,
+        fg: isDark ? colors.accent : colors.secondary,
+      };
+    }
     return {
       label: t.auth.customer,
       bg: colors.successLight,

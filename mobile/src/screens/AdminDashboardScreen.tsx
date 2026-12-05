@@ -247,6 +247,60 @@ export default function AdminDashboardScreen({ navigation }: any) {
         </View>
       </Card>
 
+      {/* Pandit Mediation Commission Card */}
+      {summary.pandit_mediation ? (
+        <Card variant="default" padding="lg" style={styles.sectionCard}>
+          <SectionHeader
+            title={t.pandits.adminCommissionTitle}
+            icon={<AppIcon name="hands-pray" size={ICON_SIZES.md} color={colors.secondary} />}
+          />
+
+          <View style={styles.metricRow}>
+            <Text style={styles.metricLabel}>{t.pandits.adminTotalBookings}</Text>
+            <Text style={styles.metricValue}>
+              {summary.pandit_mediation.total_bookings}
+            </Text>
+          </View>
+
+          <View style={styles.metricRow}>
+            <Text style={styles.metricLabel}>{t.pandits.adminCompletedBookings}</Text>
+            <Text style={styles.metricValue}>
+              {summary.pandit_mediation.completed_bookings}
+            </Text>
+          </View>
+
+          <View style={styles.metricRow}>
+            <Text style={styles.metricLabel}>{t.pandits.adminGrossVolume}</Text>
+            <Text style={styles.metricValue}>
+              {formatCurrencyNPR(
+                summary.pandit_mediation.gross_booking_volume,
+                t.marketplace.currencyPrefix,
+              )}
+            </Text>
+          </View>
+
+          <View style={styles.metricRow}>
+            <Text style={styles.metricLabel}>{t.pandits.adminCommission10}</Text>
+            <Text style={[styles.metricValue, styles.revenueText]}>
+              {formatCurrencyNPR(
+                summary.pandit_mediation.pandit_commission_earned,
+                t.marketplace.currencyPrefix,
+              )}
+            </Text>
+          </View>
+
+          <View style={[styles.metricRow, styles.metricRowLast]}>
+            <Text style={styles.metricLabel}>{t.pandits.adminPanditPayouts}</Text>
+            <Text style={styles.metricValue}>
+              {formatCurrencyNPR(
+                summary.pandit_mediation.total_pandit_payouts,
+                t.marketplace.currencyPrefix,
+              )}
+            </Text>
+          </View>
+        </Card>
+      ) : null}
+
       {/* Top Shops Card */}
       <Card variant="default" padding="lg" style={styles.sectionCard}>
         <SectionHeader

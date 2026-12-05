@@ -31,6 +31,10 @@ export type AppIconName =
   | 'book'
   | 'flag'
   | 'star'
+  | 'star-filled'
+  | 'hands-pray'
+  | 'message'
+  | 'video'
   | 'logout'
   | 'eye'
   | 'eye-off'
@@ -117,6 +121,10 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
   book: 'book-open-variant',
   flag: 'flag-outline',
   star: 'star-outline',
+  'star-filled': 'star',
+  'hands-pray': 'hands-pray',
+  message: 'message-text-outline',
+  video: 'video-outline',
   logout: 'logout',
   eye: 'eye-outline',
   'eye-off': 'eye-off-outline',

@@ -362,6 +362,34 @@ export default function HomeScreen({ navigation }: any) {
       ) : null}
 
       {!loading && !errorMessage ? (
+        <Pressable
+          onPress={() => navigation.navigate('Pandits')}
+          accessibilityRole="button"
+          accessibilityLabel={`${t.pandits.homeBannerTitle}. ${t.pandits.homeBannerSubtitle}`}
+          style={({ pressed }) => [
+            styles.saathiBanner,
+            pressed && styles.saathiBannerPressed,
+          ]}
+        >
+          <View style={styles.saathiMedallion}>
+            <AppIcon name="hands-pray" size={ICON_SIZES.md} color={colors.primary} />
+          </View>
+          <View style={styles.saathiTextWrap}>
+            <Text numberOfLines={1} style={styles.saathiEyebrow}>
+              {t.pandits.homeBannerEyebrow}
+            </Text>
+            <Text numberOfLines={2} style={styles.saathiTitle}>
+              {t.pandits.homeBannerTitle}
+            </Text>
+            <Text numberOfLines={2} style={styles.saathiSubtitle}>
+              {t.pandits.homeBannerSubtitle}
+            </Text>
+          </View>
+          <AppIcon name="chevron-right" size={ICON_SIZES.md} color={colors.secondary} />
+        </Pressable>
+      ) : null}
+
+      {!loading && !errorMessage ? (
         <View style={styles.sectionHeaderWrap}>
           <SectionHeader
             title={t.festivals.upcoming}
