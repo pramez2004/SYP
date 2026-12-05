@@ -27,6 +27,12 @@ REST_FRAMEWORK = {
         'anon': '10000/day',
         'user': '10000/day',
         'login': '10000/day',
+        'register': '10000/day',
+        'otp_request': '10000/day',
+        'otp_verify': '10000/day',
         'ai': '10000/day',
+        'ai_chat': '10000/day',
+        'ai_vision': '10000/day',
+        'payment_init': '10000/day',
     },
 }

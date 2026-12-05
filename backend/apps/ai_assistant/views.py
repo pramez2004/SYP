@@ -28,7 +28,7 @@ class AIChatView(APIView):
     """POST /api/ai/chat/ — Grounded RAG festival & puja kit assistant."""
 
     permission_classes = [permissions.IsAuthenticated]
-    throttle_scope = 'ai'
+    throttle_scope = 'ai_chat'
 
     def post(self, request):
         serializer = AIChatInputSerializer(data=request.data)
@@ -120,7 +120,7 @@ class AIScanListView(APIView):
     """POST /api/ai/scan-list/ — Multimodal vision scan of handwritten puja lists."""
 
     permission_classes = [permissions.IsAuthenticated]
-    throttle_scope = 'ai'
+    throttle_scope = 'ai_vision'
 
     def post(self, request):
         serializer = AIScanListInputSerializer(data=request.data)

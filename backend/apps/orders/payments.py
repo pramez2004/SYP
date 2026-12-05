@@ -128,8 +128,18 @@ def decode_esewa_callback_data(encoded_data):
     return payload
 
 
-def verify_esewa_callback_signature(payload_dict, secret_key=None):
-    """Verify Base64 HMAC-SHA256 over the exact signed_field_names returned by eSewa."""
+def verify_esewa_callback_signature(
+    payload_dict,
+    secret_key=None,
+    *,
+    expected_amount=None,
+    expected_product_code=None,
+):
+    """
+    Verify Base64 HMAC-SHA256 over eSewa's signed_field_names using constant-time
+    comparison, validate product_code against settings.ESEWA_PRODUCT_CODE, and
+    optionally enforce exact Decimal amount match against expected_amount.
+    """
     if not isinstance(payload_dict, dict):
         return False
 
@@ -150,7 +160,35 @@ def verify_esewa_callback_signature(payload_dict, secret_key=None):
 
     message = ','.join(parts)
     expected_signature = generate_esewa_signature(message, secret_key=secret_key)
-    return hmac.compare_digest(expected_signature, str(provided_signature).strip())
+    if not hmac.compare_digest(expected_signature, str(provided_signature).strip()):
+        return False
+
+    target_product_code = (
+        str(expected_product_code).strip()
+        if expected_product_code is not None
+        else str(getattr(settings, 'ESEWA_PRODUCT_CODE', '') or '').strip()
+    )
+    provided_product_code = str(payload_dict.get('product_code') or '').strip()
+    if not target_product_code or not hmac.compare_digest(
+        provided_product_code, target_product_code
+    ):
+        return False
+
+    if expected_amount is not None:
+        raw_total = payload_dict.get('total_amount')
+        if raw_total is None:
+            return False
+        try:
+            callback_amount = Decimal(str(raw_total).replace(',', '').strip()).quantize(
+                Decimal('0.01')
+            )
+            expected_dec = Decimal(str(expected_amount)).quantize(Decimal('0.01'))
+        except Exception:
+            return False
+        if callback_amount != expected_dec:
+            return False
+
+    return True
 
 
 def _http_json_request(url, method='GET', payload=None, headers=None, timeout=PAYMENT_HTTP_TIMEOUT_SECONDS):

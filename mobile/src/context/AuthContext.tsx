@@ -1,8 +1,13 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import apiClient, { setOnUnauthorizedCallback } from '../services/apiClient';
 import { API_ENDPOINTS } from '../constants/config';
 import { UserRole } from '../types/api';
+import {
+  clearTokens,
+  getAccessToken,
+  getRefreshToken,
+  setTokens,
+} from '../utils/secureTokenStorage';
 
 export interface User {
   id: number;
@@ -61,15 +66,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loadUser = async () => {
     try {
-      const token = await AsyncStorage.getItem('access_token');
+      const token = await getAccessToken();
       if (token) {
         const response = await apiClient.get(API_ENDPOINTS.PROFILE);
         setUser(response.data);
       }
     } catch (error) {
       // Token expired or invalid
-      await AsyncStorage.removeItem('access_token');
-      await AsyncStorage.removeItem('refresh_token');
+      await clearTokens();
       setUser(null);
     } finally {
       setIsLoading(false);
@@ -81,8 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       username,
       password,
     });
-    await AsyncStorage.setItem('access_token', response.data.access);
-    await AsyncStorage.setItem('refresh_token', response.data.refresh);
+    await setTokens(response.data.access, response.data.refresh);
     await loadUser();
   };
 
@@ -94,7 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = async () => {
     try {
-      const refreshToken = await AsyncStorage.getItem('refresh_token');
+      const refreshToken = await getRefreshToken();
       if (refreshToken) {
         // Blacklist refresh token server-side
         await apiClient.post(API_ENDPOINTS.LOGOUT, { refresh: refreshToken });
@@ -102,8 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       // Ignore network errors on logout, proceed with clearing local storage
     } finally {
-      await AsyncStorage.removeItem('access_token');
-      await AsyncStorage.removeItem('refresh_token');
+      await clearTokens();
       setUser(null);
     }
   };

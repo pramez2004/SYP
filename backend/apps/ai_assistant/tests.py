@@ -23,10 +23,26 @@ from apps.festivals.models import (
 )
 from apps.marketplace.models import Category, Product, Shop
 
+from PIL import Image
+
 from .planner import classify_product_scaling
 from .rag import _clean_mobile_reply
 
 User = get_user_model()
+
+
+def _make_test_image_b64(fmt='JPEG', include_exif=False):
+    """Create valid real image bytes via Pillow (optionally embedding EXIF tags)."""
+    buf = io.BytesIO()
+    img = Image.new('RGB', (16, 16), color=(180, 40, 40))
+    save_kwargs = {'format': fmt}
+    if include_exif and fmt == 'JPEG':
+        exif = Image.Exif()
+        exif[0x010F] = 'TestCameraMake'
+        exif[0x010E] = 'SecretLocationNote'
+        save_kwargs['exif'] = exif.tobytes()
+    img.save(buf, **save_kwargs)
+    return base64.b64encode(buf.getvalue()).decode('ascii')
 
 
 def _mock_groq_urlopen_response(content_obj):
@@ -919,13 +935,22 @@ class AIAssistantTests(APITestCase):
         self.assertEqual(res_bad.status_code, status.HTTP_400_BAD_REQUEST)
 
         # Invalid mime_type -> 400
-        valid_b64 = base64.b64encode(b'fake-jpeg-bytes').decode('ascii')
+        valid_b64 = _make_test_image_b64('JPEG')
         res_mime = self.client.post(
             url,
             {'image_base64': valid_b64, 'mime_type': 'application/pdf'},
             format='json',
         )
         self.assertEqual(res_mime.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Spoofed non-image bytes -> 400
+        spoofed_b64 = base64.b64encode(b'not a real image payload').decode('ascii')
+        res_spoof = self.client.post(
+            url,
+            {'image_base64': spoofed_b64, 'mime_type': 'image/jpeg'},
+            format='json',
+        )
+        self.assertEqual(res_spoof.status_code, status.HTTP_400_BAD_REQUEST)
 
         # Oversized payload (> 5 MB) -> 400
         oversized = base64.b64encode(b'x' * (5 * 1024 * 1024 + 10)).decode('ascii')
@@ -948,7 +973,7 @@ class AIAssistantTests(APITestCase):
         )
         self.client.force_authenticate(user=self.customer)
         url = reverse('ai_assistant:ai-scan-list')
-        valid_b64 = base64.b64encode(b'fake-jpeg-image').decode('ascii')
+        valid_b64 = _make_test_image_b64('JPEG', include_exif=True)
 
         res = self.client.post(
             url,
@@ -969,11 +994,22 @@ class AIAssistantTests(APITestCase):
         )
         self.assertIsNone(res.data['extracted_items'][1]['matched_product'])
 
+        # Confirm EXIF metadata was completely stripped before sending to Groq Vision
+        sent_req = json.loads(mock_urlopen.call_args[0][0].data.decode('utf-8'))
+        sent_url = sent_req['messages'][1]['content'][1]['image_url']['url']
+        sent_b64 = sent_url.split(';base64,', 1)[1]
+        sent_bytes = base64.b64decode(sent_b64)
+        self.assertNotIn(b'TestCameraMake', sent_bytes)
+        self.assertNotIn(b'SecretLocationNote', sent_bytes)
+        with Image.open(io.BytesIO(sent_bytes)) as clean_img:
+            self.assertEqual(clean_img.format, 'JPEG')
+            self.assertEqual(len(clean_img.getexif()), 0)
+
     @override_settings(GROQ_API_KEY='')
     def test_scan_list_missing_key_graceful_fallback(self):
         self.client.force_authenticate(user=self.customer)
         url = reverse('ai_assistant:ai-scan-list')
-        valid_b64 = base64.b64encode(b'fake-png-image').decode('ascii')
+        valid_b64 = _make_test_image_b64('PNG')
 
         res = self.client.post(
             url,
@@ -991,7 +1027,7 @@ class AIAssistantTests(APITestCase):
         mock_urlopen.side_effect = URLError('Network unreachable')
         self.client.force_authenticate(user=self.customer)
         url = reverse('ai_assistant:ai-scan-list')
-        valid_b64 = base64.b64encode(b'fake-jpeg-image').decode('ascii')
+        valid_b64 = _make_test_image_b64('JPEG')
 
         res = self.client.post(
             url,

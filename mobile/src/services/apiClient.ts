@@ -1,6 +1,11 @@
 import axios from 'axios';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL, API_ENDPOINTS } from '../constants/config';
+import {
+  clearTokens,
+  getAccessToken,
+  getRefreshToken,
+  setTokens,
+} from '../utils/secureTokenStorage';
 
 /**
  * Axios instance configured for the Chaad Baad backend API.
@@ -17,7 +22,7 @@ const apiClient = axios.create({
 // Request interceptor — attach access token
 apiClient.interceptors.request.use(
   async (config) => {
-    const token = await AsyncStorage.getItem('access_token');
+    const token = await getAccessToken();
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -57,7 +62,7 @@ apiClient.interceptors.response.use(
       originalRequest._retry = true;
 
       // Check if another concurrent request already refreshed the token
-      const currentToken = await AsyncStorage.getItem('access_token');
+      const currentToken = await getAccessToken();
       const authHeader = (originalRequest.headers?.Authorization as string) || '';
       const requestToken = authHeader.replace(/^Bearer\s+/i, '').trim();
 
@@ -71,7 +76,7 @@ apiClient.interceptors.response.use(
       if (!refreshPromise) {
         refreshPromise = (async () => {
           try {
-            const refreshToken = await AsyncStorage.getItem('refresh_token');
+            const refreshToken = await getRefreshToken();
             if (!refreshToken) {
               onUnauthorizedCallback?.();
               throw new Error('No refresh token available');
@@ -82,14 +87,10 @@ apiClient.interceptors.response.use(
             });
 
             const newAccess = data.access as string;
-            await AsyncStorage.setItem('access_token', newAccess);
-            if (data.refresh) {
-              await AsyncStorage.setItem('refresh_token', data.refresh);
-            }
+            await setTokens(newAccess, data.refresh);
             return newAccess;
           } catch (refreshError) {
-            await AsyncStorage.removeItem('access_token');
-            await AsyncStorage.removeItem('refresh_token');
+            await clearTokens();
             onUnauthorizedCallback?.();
             throw refreshError;
           } finally {

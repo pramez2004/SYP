@@ -29,6 +29,16 @@ from .permissions import IsAdminUser, IsCustomer, IsSeller, ROLE_PERMISSIONS
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
+security_logger = logging.getLogger('security')
+
+OTP_RESEND_COOLDOWN_SECONDS = 60
+
+
+def _client_ip(request):
+    forwarded = request.META.get('HTTP_X_FORWARDED_FOR', '')
+    if forwarded:
+        return forwarded.split(',')[0].strip()
+    return request.META.get('REMOTE_ADDR', 'unknown')
 
 
 class LoginView(TokenObtainPairView):
@@ -40,6 +50,27 @@ class LoginView(TokenObtainPairView):
     serializer_class = ChaadBaadTokenObtainPairSerializer
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'login'
+
+    def post(self, request, *args, **kwargs):
+        try:
+            response = super().post(request, *args, **kwargs)
+        except Exception as exc:
+            identifier = str(request.data.get('username') or request.data.get('email') or '').strip()[:80]
+            security_logger.warning(
+                'Failed login attempt for identifier=%s ip=%s reason=%s',
+                identifier or '<empty>',
+                _client_ip(request),
+                exc.__class__.__name__,
+            )
+            raise
+        if response.status_code == status.HTTP_401_UNAUTHORIZED:
+            identifier = str(request.data.get('username') or request.data.get('email') or '').strip()[:80]
+            security_logger.warning(
+                'Failed login attempt for identifier=%s ip=%s status=401',
+                identifier or '<empty>',
+                _client_ip(request),
+            )
+        return response
 
 
 ThrottledTokenObtainPairView = LoginView
@@ -54,6 +85,8 @@ class RegisterView(generics.CreateAPIView):
     queryset = User.objects.all()
     serializer_class = RegisterSerializer
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'register'
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -144,10 +177,13 @@ class PasswordResetRequestView(APIView):
     """
     POST /api/auth/password-reset/
     Generate a cryptographic 6-digit OTP and email it to the user.
-    Always returns 200 OK to prevent user enumeration attacks.
+    Always returns 200 OK for unknown emails to prevent user enumeration attacks,
+    and enforces a 60-second resend cooldown per existing user.
     """
 
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'otp_request'
 
     def post(self, request):
         serializer = PasswordResetRequestSerializer(data=request.data)
@@ -156,6 +192,27 @@ class PasswordResetRequestView(APIView):
 
         user = User.objects.filter(email__iexact=email, is_active=True).first()
         if user:
+            cooldown_cutoff = timezone.now() - timedelta(seconds=OTP_RESEND_COOLDOWN_SECONDS)
+            if PasswordResetOTP.objects.filter(
+                user=user,
+                is_used=False,
+                created_at__gt=cooldown_cutoff,
+            ).exists():
+                security_logger.warning(
+                    'Password reset OTP cooldown hit for user_id=%s ip=%s',
+                    user.pk,
+                    _client_ip(request),
+                )
+                return Response(
+                    {
+                        'detail': (
+                            f'Please wait {OTP_RESEND_COOLDOWN_SECONDS} seconds '
+                            'before requesting a new verification code.'
+                        )
+                    },
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+
             PasswordResetOTP.objects.filter(user=user, is_used=False).update(is_used=True)
             otp = f'{secrets.randbelow(1_000_000):06d}'
             PasswordResetOTP.objects.create(
@@ -215,6 +272,8 @@ class PasswordResetConfirmView(APIView):
     """
 
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'otp_verify'
 
     def post(self, request):
         serializer = PasswordResetConfirmSerializer(data=request.data)
@@ -246,6 +305,11 @@ class PasswordResetConfirmView(APIView):
         if record.attempts >= 5:
             record.is_used = True
             record.save(update_fields=['is_used'])
+            security_logger.warning(
+                'Password reset OTP lockout triggered for user_id=%s ip=%s',
+                user.pk,
+                _client_ip(request),
+            )
             return Response(
                 {'detail': 'Too many failed attempts. Please request a new code.'},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -256,6 +320,11 @@ class PasswordResetConfirmView(APIView):
             if record.attempts >= 5:
                 record.is_used = True
                 record.save(update_fields=['attempts', 'is_used'])
+                security_logger.warning(
+                    'Password reset OTP lockout triggered for user_id=%s ip=%s',
+                    user.pk,
+                    _client_ip(request),
+                )
                 return Response(
                     {'detail': 'Too many failed attempts. Please request a new code.'},
                     status=status.HTTP_400_BAD_REQUEST,
