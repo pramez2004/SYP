@@ -596,6 +596,21 @@ export default function CalendarScreen({ navigation }: any) {
                 />
                 <Text style={styles.todayBtnText}>{t.festivals.jumpToday}</Text>
               </Pressable>
+              <Pressable
+                onPress={() => navigation.navigate('GlobalSearch')}
+                accessibilityRole="button"
+                accessibilityLabel={t.search.buttonLabel}
+                style={({ pressed }) => [
+                  styles.searchCircleBtn,
+                  pressed && styles.controlPressed,
+                ]}
+              >
+                <AppIcon
+                  name="search"
+                  size={ICON_SIZES.sm}
+                  color={colors.textPrimary}
+                />
+              </Pressable>
               <ProfileAvatarButton />
             </View>
           }
@@ -1132,6 +1147,17 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       alignItems: 'center',
       justifyContent: 'flex-end',
       gap: SPACING.xs,
+    },
+    searchCircleBtn: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      ...SHADOWS.sm,
     },
     monthBarWrap: {
       paddingHorizontal: SPACING.md,

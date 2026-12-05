@@ -298,6 +298,21 @@ export default function HomeScreen({ navigation }: any) {
                 {t.profile.switchShort}
               </Text>
             </Pressable>
+            <Pressable
+              onPress={() => navigation.navigate('GlobalSearch')}
+              accessibilityRole="button"
+              accessibilityLabel={t.search.buttonLabel}
+              style={({ pressed }) => [
+                styles.searchCircleBtn,
+                pressed && styles.langMedallionPressed,
+              ]}
+            >
+              <AppIcon
+                name="search"
+                size={ICON_SIZES.sm}
+                color={colors.textPrimary}
+              />
+            </Pressable>
             <ProfileAvatarButton />
           </View>
         }
@@ -516,6 +531,17 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       backgroundColor: colors.surface,
       borderWidth: BORDER_WIDTH.medium,
       borderColor: colors.medallionRing,
+      alignItems: 'center',
+      justifyContent: 'center',
+      ...SHADOWS.sm,
+    },
+    searchCircleBtn: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
       alignItems: 'center',
       justifyContent: 'center',
       ...SHADOWS.sm,
