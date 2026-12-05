@@ -6,12 +6,17 @@ import {
   CartResponse,
   CheckoutPayload,
   CheckoutResponse,
+  DeliveryPartnerOption,
   OrderDetail,
   OrderQueryParams,
   OrderStatus,
   OrderSummary,
+  OrderTrackingEvent,
+  OrderTrackingResponse,
   PaymentCancelResponse,
   PaymentVerifyResponse,
+  RiderDeliveryOrder,
+  RiderProfile,
 } from '../types/api';
 
 interface PaginatedResponse<T> {
@@ -125,6 +130,95 @@ export async function cancelPayment(
 ): Promise<PaymentCancelResponse> {
   const { data } = await apiClient.post<PaymentCancelResponse>(
     API_ENDPOINTS.paymentCancel(transactionUuid),
+  );
+  return data;
+}
+
+export async function fetchDeliveryPartners(
+  city?: string,
+): Promise<DeliveryPartnerOption[]> {
+  const { data } = await apiClient.get<DeliveryPartnerOption[]>(
+    API_ENDPOINTS.DELIVERY_PARTNERS,
+    { params: city ? { city } : undefined },
+  );
+  return data;
+}
+
+export async function assignRider(
+  orderId: number,
+  payload: { rider_id?: number; auto_assign?: boolean },
+): Promise<OrderDetail> {
+  const { data } = await apiClient.post<OrderDetail>(
+    API_ENDPOINTS.orderAssignRider(orderId),
+    payload,
+  );
+  return data;
+}
+
+export async function fetchOrderTracking(
+  orderId: number,
+): Promise<OrderTrackingResponse> {
+  const { data } = await apiClient.get<OrderTrackingResponse>(
+    API_ENDPOINTS.orderTracking(orderId),
+  );
+  return data;
+}
+
+export async function fetchRiderProfile(): Promise<RiderProfile> {
+  const { data } = await apiClient.get<RiderProfile>(API_ENDPOINTS.RIDER_PROFILE);
+  return data;
+}
+
+export async function updateRiderAvailability(payload: {
+  is_available?: boolean;
+  current_lat?: number | string | null;
+  current_lng?: number | string | null;
+}): Promise<RiderProfile> {
+  const { data } = await apiClient.patch<RiderProfile>(
+    API_ENDPOINTS.RIDER_AVAILABILITY,
+    payload,
+  );
+  return data;
+}
+
+export async function fetchRiderDeliveries(): Promise<RiderDeliveryOrder[]> {
+  const { data } = await apiClient.get<RiderDeliveryOrder[]>(
+    API_ENDPOINTS.RIDER_DELIVERIES,
+  );
+  return data;
+}
+
+export async function riderPickupOrder(
+  orderId: number,
+): Promise<RiderDeliveryOrder> {
+  const { data } = await apiClient.post<RiderDeliveryOrder>(
+    API_ENDPOINTS.orderRiderPickup(orderId),
+  );
+  return data;
+}
+
+export async function riderSendLocation(
+  orderId: number,
+  payload: {
+    note?: string;
+    latitude?: number | string | null;
+    longitude?: number | string | null;
+  },
+): Promise<OrderTrackingEvent> {
+  const { data } = await apiClient.post<OrderTrackingEvent>(
+    API_ENDPOINTS.orderRiderLocation(orderId),
+    payload,
+  );
+  return data;
+}
+
+export async function riderDeliverOrder(
+  orderId: number,
+  payload: { otp: string; cod_collected?: boolean },
+): Promise<RiderDeliveryOrder> {
+  const { data } = await apiClient.post<RiderDeliveryOrder>(
+    API_ENDPOINTS.orderRiderDeliver(orderId),
+    payload,
   );
   return data;
 }

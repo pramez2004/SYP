@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, ReactNode } from
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import apiClient, { setOnUnauthorizedCallback } from '../services/apiClient';
 import { API_ENDPOINTS } from '../constants/config';
+import { UserRole } from '../types/api';
 
 export interface User {
   id: number;
@@ -11,7 +12,7 @@ export interface User {
   last_name: string;
   phone_number: string;
   avatar: string | null;
-  role: 'customer' | 'seller' | 'admin';
+  role: UserRole;
   city: string;
   address: string;
   preferred_language: string;

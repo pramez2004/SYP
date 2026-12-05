@@ -59,6 +59,15 @@ export const API_ENDPOINTS = {
     `/api/orders/payments/${transactionUuid}/verify/`,
   paymentCancel: (transactionUuid: string) =>
     `/api/orders/payments/${transactionUuid}/cancel/`,
+  DELIVERY_PARTNERS: '/api/orders/delivery-partners/',
+  orderAssignRider: (id: number) => `/api/orders/${id}/assign-rider/`,
+  orderTracking: (id: number) => `/api/orders/${id}/tracking/`,
+  RIDER_PROFILE: '/api/orders/rider/profile/',
+  RIDER_AVAILABILITY: '/api/orders/rider/availability/',
+  RIDER_DELIVERIES: '/api/orders/rider/deliveries/',
+  orderRiderPickup: (id: number) => `/api/orders/${id}/rider-pickup/`,
+  orderRiderLocation: (id: number) => `/api/orders/${id}/rider-location/`,
+  orderRiderDeliver: (id: number) => `/api/orders/${id}/rider-deliver/`,
 
   // Admin & Moderation (Sprint 5 + Sprint 1 Users)
   AUTH_USERS: '/api/auth/users/',

@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
+  Linking,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -20,6 +23,8 @@ import {
   OrderStatusBadge,
 } from '../components/orders/OrderCards';
 import {
+  AppIcon,
+  AppIconName,
   Button,
   Card,
   EmptyState,
@@ -33,7 +38,9 @@ import {
   BORDER_WIDTH,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
+  ICON_SIZES,
   OPACITY,
+  SHADOWS,
   SPACING,
   ThemeColors,
   TOUCH_TARGET,
@@ -42,10 +49,16 @@ import {
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import {
+  assignRider,
+  fetchDeliveryPartners,
   getSellerOrdersWithDetails,
   updateOrderStatus,
 } from '../services/orderService';
-import { OrderDetail, OrderStatus } from '../types/api';
+import {
+  DeliveryPartnerOption,
+  OrderDetail,
+  OrderStatus,
+} from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR } from '../utils/marketplaceUtils';
@@ -66,6 +79,96 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
   const [errorMessage, setErrorMessage] = useState('');
   const [actionFeedback, setActionFeedback] = useState('');
   const [actionError, setActionError] = useState('');
+
+  // Rider dispatch bottom sheet states
+  const [dispatchOrder, setDispatchOrder] = useState<OrderDetail | null>(null);
+  const [riders, setRiders] = useState<DeliveryPartnerOption[]>([]);
+  const [loadingRiders, setLoadingRiders] = useState(false);
+  const [ridersError, setRidersError] = useState('');
+  const [assigningRiderId, setAssigningRiderId] = useState<number | null>(null);
+  const [autoAssigning, setAutoAssigning] = useState(false);
+
+  const getVehicleIcon = (vehicleType?: string): AppIconName => {
+    if (vehicleType === 'scooter') return 'scooter';
+    if (vehicleType === 'bicycle') return 'bicycle';
+    if (vehicleType === 'van') return 'van';
+    return 'motorbike';
+  };
+
+  const getVehicleLabel = (vehicleType?: string): string => {
+    if (vehicleType === 'scooter') return t.delivery.vehicles.scooter;
+    if (vehicleType === 'bicycle') return t.delivery.vehicles.bicycle;
+    if (vehicleType === 'van') return t.delivery.vehicles.van;
+    return t.delivery.vehicles.motorbike;
+  };
+
+  const openDispatchSheet = async (order: OrderDetail) => {
+    setDispatchOrder(order);
+    setRiders([]);
+    setRidersError('');
+    setLoadingRiders(true);
+    try {
+      const list = await fetchDeliveryPartners(order.delivery_city);
+      setRiders(list);
+    } catch (error) {
+      setRidersError(
+        extractReadableError(error, t.common.loadFailed, t.common.networkError),
+      );
+    } finally {
+      setLoadingRiders(false);
+    }
+  };
+
+  const closeDispatchSheet = () => {
+    if (autoAssigning || assigningRiderId !== null) {
+      return;
+    }
+    setDispatchOrder(null);
+    setRidersError('');
+  };
+
+  const handleAssignRider = async (
+    payload: { rider_id?: number; auto_assign?: boolean },
+  ) => {
+    if (!dispatchOrder) {
+      return;
+    }
+    setRidersError('');
+    setActionError('');
+    setActionFeedback('');
+    if (payload.auto_assign) {
+      setAutoAssigning(true);
+    } else if (payload.rider_id) {
+      setAssigningRiderId(payload.rider_id);
+    }
+    try {
+      const updated = await assignRider(dispatchOrder.id, payload);
+      const assignedName = updated.delivery_partner_summary?.name || t.auth.deliveryPartner;
+      setDispatchOrder(null);
+      setActionFeedback(
+        t.delivery.riderAssignedSuccess
+          .replace('{name}', assignedName)
+          .replace(
+            '{id}',
+            language === 'ne' ? toNepaliDigits(updated.id) : String(updated.id),
+          ),
+      );
+      await loadOrders();
+    } catch (error) {
+      setRidersError(
+        extractReadableError(error, t.common.error, t.common.networkError),
+      );
+    } finally {
+      setAutoAssigning(false);
+      setAssigningRiderId(null);
+    }
+  };
+
+  const handleCallPhone = (phone?: string) => {
+    const clean = (phone || '').trim();
+    if (!clean) return;
+    Linking.openURL(`tel:${clean}`).catch(() => {});
+  };
 
   const paymentBadgeLabels: OrderPaymentBadgeLabels = {
     cod: t.orders.codBadge,
@@ -296,6 +399,53 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                 </Text>
               </View>
 
+              {/* Assigned Rider Summary Strip */}
+              {item.delivery_partner_summary ? (
+                <View style={styles.riderStrip}>
+                  <View style={styles.riderStripLeft}>
+                    <View style={styles.riderStripIconWrap}>
+                      <AppIcon
+                        name={getVehicleIcon(item.delivery_partner_summary.vehicle_type)}
+                        size={ICON_SIZES.sm}
+                        color={colors.primary}
+                      />
+                    </View>
+                    <View style={styles.riderStripTextCol}>
+                      <Text style={styles.riderStripOverline}>
+                        {t.delivery.assignedRiderLabel}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.riderStripName}>
+                        {item.delivery_partner_summary.name}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.riderStripMeta}>
+                        {getVehicleLabel(item.delivery_partner_summary.vehicle_type)}
+                        {item.delivery_partner_summary.vehicle_number
+                          ? ` · ${item.delivery_partner_summary.vehicle_number}`
+                          : ''}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {item.delivery_partner_summary.phone ? (
+                    <Pressable
+                      onPress={() => handleCallPhone(item.delivery_partner_summary?.phone)}
+                      accessibilityRole="button"
+                      accessibilityLabel={t.delivery.callRider}
+                      style={({ pressed }) => [
+                        styles.riderCallBtn,
+                        pressed && styles.pressedFade,
+                      ]}
+                    >
+                      <AppIcon
+                        name="phone"
+                        size={ICON_SIZES.sm}
+                        color={colors.primary}
+                      />
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+
               {/* State Machine Actions */}
               {item.status === 'placed' ? (
                 <View style={styles.actionsStack}>
@@ -339,10 +489,32 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
 
               {item.status === 'packed' ? (
                 <View style={styles.actionsStack}>
+                  {(item.fulfillment_type ?? 'delivery') !== 'pickup' &&
+                  !item.delivery_partner_summary ? (
+                    <Button
+                      title={t.delivery.assignDeliveryRider}
+                      onPress={() => openDispatchSheet(item)}
+                      variant="primary"
+                      fullWidth
+                      disabled={updatingId !== null}
+                      icon={
+                        <AppIcon
+                          name="motorbike"
+                          size={ICON_SIZES.sm}
+                          color={colors.textOnPrimary}
+                        />
+                      }
+                    />
+                  ) : null}
                   <Button
                     title={t.orders.markOutForDelivery}
                     onPress={() => applyTransition(item, 'out_for_delivery')}
-                    variant="primary"
+                    variant={
+                      (item.fulfillment_type ?? 'delivery') !== 'pickup' &&
+                      !item.delivery_partner_summary
+                        ? 'secondary'
+                        : 'primary'
+                    }
                     fullWidth
                     loading={isBusy}
                     disabled={updatingId !== null}
@@ -363,6 +535,26 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                     fullWidth
                     loading={isBusy}
                     disabled={updatingId !== null}
+                  />
+                </View>
+              ) : null}
+
+              {item.delivery_partner_summary ? (
+                <View style={styles.trackActionWrap}>
+                  <Button
+                    title={t.delivery.trackDelivery}
+                    onPress={() =>
+                      navigation.navigate('OrderTracking', { orderId: item.id })
+                    }
+                    variant="secondary"
+                    fullWidth
+                    icon={
+                      <AppIcon
+                        name="map-marker-path"
+                        size={ICON_SIZES.sm}
+                        color={colors.secondary}
+                      />
+                    }
                   />
                 </View>
               ) : null}
@@ -389,6 +581,152 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
           )
         }
       />
+
+      {/* Assign Rider Bottom Sheet Modal */}
+      <Modal
+        visible={Boolean(dispatchOrder)}
+        transparent
+        animationType="slide"
+        onRequestClose={closeDispatchSheet}
+      >
+        <View style={styles.sheetBackdrop}>
+          <Pressable
+            style={styles.sheetBackdropTap}
+            onPress={closeDispatchSheet}
+          />
+          <View
+            style={[
+              styles.sheetCard,
+              { paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.md },
+            ]}
+          >
+            <View style={styles.sheetHandle} />
+            <View style={styles.sheetHeaderRow}>
+              <View style={styles.sheetHeaderTextCol}>
+                <Text style={styles.sheetTitle}>
+                  {t.delivery.assignRiderSheetTitle}
+                </Text>
+                {dispatchOrder ? (
+                  <Text style={styles.sheetSubtitle}>
+                    {t.delivery.assignRiderSheetSubtitle.replace(
+                      '{id}',
+                      language === 'ne'
+                        ? toNepaliDigits(dispatchOrder.id)
+                        : String(dispatchOrder.id),
+                    )}
+                  </Text>
+                ) : null}
+              </View>
+              <Pressable
+                onPress={closeDispatchSheet}
+                accessibilityRole="button"
+                accessibilityLabel={t.common.close}
+                style={({ pressed }) => [
+                  styles.sheetCloseBtn,
+                  pressed && styles.pressedFade,
+                ]}
+              >
+                <AppIcon
+                  name="close"
+                  size={ICON_SIZES.md}
+                  color={colors.textSecondary}
+                />
+              </Pressable>
+            </View>
+
+            <FeedbackBanner message={ridersError} variant="error" />
+
+            <Button
+              title={t.delivery.autoAssignBest}
+              onPress={() => handleAssignRider({ auto_assign: true })}
+              variant="primary"
+              fullWidth
+              loading={autoAssigning}
+              disabled={autoAssigning || assigningRiderId !== null}
+              icon={
+                <AppIcon
+                  name="auto-fix"
+                  size={ICON_SIZES.sm}
+                  color={colors.textOnPrimary}
+                />
+              }
+            />
+
+            <Text style={styles.sheetSectionLabel}>
+              {t.delivery.availableRidersTitle}
+            </Text>
+
+            {loadingRiders ? (
+              <View style={styles.sheetLoadingWrap}>
+                <ActivityIndicator size="small" color={colors.primary} />
+              </View>
+            ) : riders.length === 0 ? (
+              <Text style={styles.sheetEmptyText}>
+                {t.delivery.noRidersAvailable}
+              </Text>
+            ) : (
+              <ScrollView
+                style={styles.sheetList}
+                contentContainerStyle={styles.sheetListContent}
+                showsVerticalScrollIndicator={false}
+              >
+                {riders.map((rider) => {
+                  const isBusyRider = assigningRiderId === rider.id;
+                  const countText = t.delivery.activeDeliveriesCount.replace(
+                    '{count}',
+                    language === 'ne'
+                      ? toNepaliDigits(rider.active_deliveries_count)
+                      : String(rider.active_deliveries_count),
+                  );
+                  return (
+                    <Pressable
+                      key={rider.id}
+                      onPress={() => handleAssignRider({ rider_id: rider.id })}
+                      disabled={autoAssigning || assigningRiderId !== null}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [
+                        styles.riderOptionRow,
+                        pressed && styles.pressedFade,
+                      ]}
+                    >
+                      <View style={styles.riderOptionIconWrap}>
+                        <AppIcon
+                          name={getVehicleIcon(rider.vehicle_type)}
+                          size={ICON_SIZES.md}
+                          color={colors.primary}
+                        />
+                      </View>
+                      <View style={styles.riderOptionInfoCol}>
+                        <Text numberOfLines={1} style={styles.riderOptionName}>
+                          {rider.full_name}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.riderOptionMeta}>
+                          {getVehicleLabel(rider.vehicle_type)}
+                          {rider.vehicle_number ? ` · ${rider.vehicle_number}` : ''}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.riderOptionPhone}>
+                          {language === 'ne'
+                            ? toNepaliDigits(rider.phone)
+                            : rider.phone}
+                        </Text>
+                      </View>
+                      <View style={styles.riderActiveBadge}>
+                        {isBusyRider ? (
+                          <ActivityIndicator size="small" color={colors.primary} />
+                        ) : (
+                          <Text style={styles.riderActiveBadgeText}>
+                            {countText}
+                          </Text>
+                        )}
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -514,6 +852,192 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     actionsStack: {
       gap: SPACING.sm,
       marginTop: SPACING.md,
+    },
+    trackActionWrap: {
+      marginTop: SPACING.sm,
+    },
+    riderStrip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      marginTop: SPACING.sm,
+      padding: SPACING.sm,
+      borderRadius: BORDER_RADIUS.md,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+    },
+    riderStripLeft: {
+      flex: 1,
+      minWidth: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+    },
+    riderStripIconWrap: {
+      width: TOUCH_TARGET.min - SPACING.sm,
+      height: TOUCH_TARGET.min - SPACING.sm,
+      borderRadius: BORDER_RADIUS.sm,
+      backgroundColor: colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    riderStripTextCol: {
+      flex: 1,
+      minWidth: 0,
+    },
+    riderStripOverline: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    riderStripName: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textPrimary,
+    },
+    riderStripMeta: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    riderCallBtn: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    sheetBackdrop: {
+      flex: 1,
+      backgroundColor: colors.modalBackdrop,
+      justifyContent: 'flex-end',
+    },
+    sheetBackdropTap: {
+      flex: 1,
+    },
+    sheetCard: {
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: BORDER_RADIUS.xl,
+      borderTopRightRadius: BORDER_RADIUS.xl,
+      paddingHorizontal: SPACING.lg,
+      paddingTop: SPACING.sm,
+      maxHeight: '82%',
+      ...SHADOWS.lg,
+    },
+    sheetHandle: {
+      alignSelf: 'center',
+      width: 40,
+      height: 4,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.border,
+      marginBottom: SPACING.md,
+    },
+    sheetHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      marginBottom: SPACING.sm,
+    },
+    sheetHeaderTextCol: {
+      flex: 1,
+      minWidth: 0,
+    },
+    sheetTitle: {
+      ...TYPOGRAPHY.title,
+      color: colors.textPrimary,
+    },
+    sheetSubtitle: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginTop: SPACING.xxs,
+    },
+    sheetCloseBtn: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    sheetSectionLabel: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+      marginTop: SPACING.md,
+      marginBottom: SPACING.sm,
+    },
+    sheetLoadingWrap: {
+      paddingVertical: SPACING.lg,
+      alignItems: 'center',
+    },
+    sheetEmptyText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      paddingVertical: SPACING.md,
+      textAlign: 'center',
+    },
+    sheetList: {
+      maxHeight: 280,
+    },
+    sheetListContent: {
+      gap: SPACING.sm,
+      paddingBottom: SPACING.sm,
+    },
+    riderOptionRow: {
+      minHeight: TOUCH_TARGET.min + SPACING.md,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      padding: SPACING.sm,
+    },
+    riderOptionIconWrap: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.sm,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    riderOptionInfoCol: {
+      flex: 1,
+      minWidth: 0,
+    },
+    riderOptionName: {
+      ...TYPOGRAPHY.bodyLarge,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+    },
+    riderOptionMeta: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    riderOptionPhone: {
+      ...TYPOGRAPHY.caption,
+      color: colors.secondary,
+      fontWeight: FONT_WEIGHTS.medium,
+      marginTop: SPACING.xxs,
+    },
+    riderActiveBadge: {
+      backgroundColor: colors.primaryLight,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      flexShrink: 0,
+    },
+    riderActiveBadgeText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: activeOnLightTint,
     },
   });
 }

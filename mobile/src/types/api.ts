@@ -241,6 +241,119 @@ export type AddressLabel = 'home' | 'office';
 export type FulfillmentType = 'delivery' | 'pickup';
 export type PaymentMethod = 'cod' | 'esewa' | 'khalti';
 export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
+export type UserRole = 'customer' | 'seller' | 'delivery' | 'admin';
+export type VehicleType = 'motorbike' | 'scooter' | 'bicycle' | 'van';
+
+export interface DeliveryPartnerSummary {
+  id: number;
+  name: string;
+  phone: string;
+  vehicle_type: VehicleType | string;
+  vehicle_number: string;
+  city?: string;
+  current_lat?: string | null;
+  current_lng?: string | null;
+  last_location_updated_at?: string | null;
+}
+
+export interface DeliveryPartnerOption {
+  id: number;
+  username: string;
+  full_name: string;
+  city: string;
+  phone: string;
+  vehicle_type: VehicleType | string;
+  vehicle_number: string;
+  is_available: boolean;
+  active_deliveries_count: number;
+}
+
+export interface RiderProfile {
+  id: number;
+  username: string;
+  full_name: string;
+  city: string;
+  phone: string;
+  vehicle_type: VehicleType | string;
+  vehicle_number: string;
+  is_available: boolean;
+  current_lat: string | null;
+  current_lng: string | null;
+  last_location_updated_at: string | null;
+  active_deliveries_count: number;
+}
+
+export type TrackingEventType =
+  | 'placed'
+  | 'confirmed'
+  | 'packed'
+  | 'rider_assigned'
+  | 'out_for_delivery'
+  | 'location_update'
+  | 'delivered'
+  | 'cancelled';
+
+export interface OrderTrackingEvent {
+  id: number;
+  event_type: TrackingEventType;
+  title: string;
+  description: string;
+  actor_name: string;
+  latitude: string | null;
+  longitude: string | null;
+  created_at: string;
+}
+
+export interface OrderTrackingResponse {
+  order_id: number;
+  status: OrderStatus;
+  fulfillment_type: FulfillmentType;
+  fulfillment_method: FulfillmentType;
+  payment_method: PaymentMethod;
+  payment_status: PaymentStatus;
+  is_paid: boolean;
+  estimated_delivery_at: string | null;
+  assigned_at: string | null;
+  picked_up_at: string | null;
+  delivered_at: string | null;
+  delivery_partner: DeliveryPartnerSummary | null;
+  tracking_events: OrderTrackingEvent[];
+  delivery_otp: string | null;
+}
+
+export interface RiderDeliveryOrder {
+  id: number;
+  status: OrderStatus;
+  shop: number;
+  shop_name: string;
+  shop_city: string;
+  shop_address: string;
+  shop_phone: string;
+  customer_name: string;
+  recipient_name: string;
+  delivery_province: string;
+  delivery_city: string;
+  delivery_area: string;
+  delivery_landmark: string;
+  delivery_address: string;
+  delivery_phone: string;
+  address_label: AddressLabel;
+  fulfillment_type: FulfillmentType;
+  customer_note: string;
+  items: OrderItem[];
+  subtotal: string;
+  delivery_fee: string;
+  total: string;
+  payment_method?: PaymentMethod;
+  payment_status?: PaymentStatus;
+  is_paid: boolean;
+  tracking_events: OrderTrackingEvent[];
+  placed_at: string;
+  assigned_at: string | null;
+  picked_up_at: string | null;
+  estimated_delivery_at: string | null;
+  delivered_at: string | null;
+}
 
 export interface PaymentSessionInfo {
   transaction_uuid: string;
@@ -287,6 +400,7 @@ export interface OrderSummary {
   delivery_phone?: string;
   address_label?: AddressLabel;
   fulfillment_type?: FulfillmentType;
+  delivery_partner_summary?: DeliveryPartnerSummary | null;
 }
 
 export interface OrderDetail {
@@ -312,8 +426,12 @@ export interface OrderDetail {
   is_paid: boolean;
   customer_note: string;
   items: OrderItem[];
+  delivery_partner_summary?: DeliveryPartnerSummary | null;
   placed_at: string;
   confirmed_at: string | null;
+  assigned_at?: string | null;
+  picked_up_at?: string | null;
+  estimated_delivery_at?: string | null;
   delivered_at: string | null;
 }
 
@@ -354,14 +472,14 @@ export interface AdminUser {
   last_name: string;
   phone_number: string;
   city: string;
-  role: 'customer' | 'seller' | 'admin';
+  role: UserRole;
   is_active: boolean;
   date_joined: string;
 }
 
 export interface AdminUserUpdatePayload {
   is_active?: boolean;
-  role?: 'customer' | 'seller' | 'admin';
+  role?: UserRole;
 }
 
 export interface AdminShop {
