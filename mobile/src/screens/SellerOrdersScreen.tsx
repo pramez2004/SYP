@@ -15,6 +15,8 @@ import {
   ALL_ORDER_STATUS_FILTERS,
   OrderDeliveryDetailsBox,
   OrderItemsSummary,
+  OrderPaymentBadge,
+  OrderPaymentBadgeLabels,
   OrderStatusBadge,
 } from '../components/orders/OrderCards';
 import {
@@ -62,6 +64,17 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
   const [errorMessage, setErrorMessage] = useState('');
   const [actionFeedback, setActionFeedback] = useState('');
   const [actionError, setActionError] = useState('');
+
+  const paymentBadgeLabels: OrderPaymentBadgeLabels = {
+    cod: t.orders.codBadge,
+    esewa: t.orders.esewaBadge,
+    khalti: t.orders.khaltiBadge,
+    paid: t.orders.paidBadge,
+    pending: t.orders.paymentPendingBadge,
+    failed: t.orders.paymentFailedBadge,
+    refunded: t.orders.paymentRefundedBadge,
+    payOnDelivery: t.orders.payOnDeliveryBadge,
+  };
 
   const loadOrders = useCallback(async () => {
     setErrorMessage('');
@@ -222,9 +235,6 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
           const rawDate = new Date(item.placed_at).toLocaleDateString();
           const placedDate =
             language === 'ne' ? toNepaliDigits(rawDate) : rawDate;
-          const paymentLabel = `${t.orders.codBadge} · ${
-            item.is_paid ? t.orders.paidBadge : t.orders.unpaidBadge
-          }`;
 
           return (
             <Card variant="default" padding="lg" style={styles.orderCard}>
@@ -266,9 +276,12 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
               />
 
               <View style={styles.footerRow}>
-                <View style={styles.paymentChip}>
-                  <Text style={styles.paymentChipText}>{paymentLabel}</Text>
-                </View>
+                <OrderPaymentBadge
+                  paymentMethod={item.payment_method}
+                  paymentStatus={item.payment_status}
+                  isPaid={item.is_paid}
+                  labels={paymentBadgeLabels}
+                />
                 <Text style={styles.totalText}>
                   {t.orders.totalLabel}:{' '}
                   {formatCurrencyNPR(
@@ -482,17 +495,6 @@ const styles = StyleSheet.create({
     paddingTop: SPACING.sm,
     borderTopWidth: BORDER_WIDTH.hairline,
     borderTopColor: COLORS.divider,
-  },
-  paymentChip: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-  },
-  paymentChipText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textSecondary,
   },
   totalText: {
     ...TYPOGRAPHY.subtitle,

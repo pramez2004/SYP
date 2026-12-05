@@ -338,6 +338,43 @@ export const ne = {
     recipientRequired: 'पूरा नाम आवश्यक छ।',
     areaRequired: 'क्षेत्र / वडा / टोल आवश्यक छ।',
     landmarkRequired: 'सडक / घर नं. / नजिकको चिनारी आवश्यक छ।',
+    paymentMethodSectionTitle: 'भुक्तानी माध्यम',
+    paymentCodTitle: 'क्यास अन डेलिभरी (COD)',
+    paymentCodSubtitle: 'डेलिभरी वा पसलमा नगद भुक्तानी गर्नुहोस्',
+    paymentEsewaTitle: 'इसेवा (eSewa)',
+    paymentEsewaSubtitle: 'इसेवा वालेटबाट सुरक्षित भुक्तानी गर्नुहोस्',
+    paymentKhaltiTitle: 'खल्ती (Khalti)',
+    paymentKhaltiSubtitle: 'खल्ती वालेटबाट सुरक्षित भुक्तानी गर्नुहोस्',
+    placeOrderCta: 'अर्डर गर्नुहोस्',
+    payWithEsewa: 'इसेवाबाट भुक्तानी गर्नुहोस्',
+    payWithKhalti: 'खल्तीबाट भुक्तानी गर्नुहोस्',
+    completePaymentTitle: 'भुक्तानी पूरा गर्नुहोस्',
+    completePaymentInstructions:
+      'आफ्नो ब्राउजरमा भुक्तानी पूरा गर्नुहोस्, त्यसपछि पुष्टि गर्न चाडबाड एपमा फर्कनुहोस्।',
+    paymentAmountLabel: 'भुक्तानी रकम',
+    verifyPayment: 'भुक्तानी प्रमाणित गर्नुहोस्',
+    reopenPaymentPage: 'भुक्तानी पृष्ठ पुनः खोल्नुहोस्',
+    cancelPayment: 'भुक्तानी रद्द गर्नुहोस्',
+    paymentSuccessTitle: 'भुक्तानी सफल भयो',
+    paymentSuccessMessage:
+      'तपाईंको {gateway} भुक्तानी प्रमाणित भयो र अर्डर पुष्टि भयो।',
+    paymentStillPending:
+      'भुक्तानी अझै पूरा भएको छैन। ब्राउजरमा भुक्तानी सकेपछि पुनः प्रमाणित गर्नुहोस्।',
+    paymentFailedMessage:
+      'भुक्तानी पूरा भएन। तपाईं भुक्तानी पृष्ठ पुनः खोल्न वा रद्द गर्न सक्नुहुन्छ।',
+    paymentVerifyError:
+      'अहिले भुक्तानी प्रमाणित गर्न सकिएन। कृपया पुनः प्रयास गर्नुहोस्।',
+    paymentCanceledTitle: 'भुक्तानी रद्द गरियो',
+    paymentCanceledMessage:
+      'भुक्तानी नभएको अर्डर रद्द गरियो र सामग्रीको मौज्दात पुनः थपियो।',
+    paymentOpenUrlFailed:
+      'ब्राउजर स्वतः खोल्न सकिएन। तलको भुक्तानी पृष्ठ पुनः खोल्नुहोस् बटन थिच्नुहोस्।',
+    gatewayUnavailableTitle: '{gateway} हाल उपलब्ध छैन',
+    gatewayUnavailableMessage:
+      '{gateway} भुक्तानी सेवा हाल उपलब्ध छैन। तपाईंको कार्ट सुरक्षित छ — कृपया इसेवा वा क्यास अन डेलिभरी छान्नुहोस्।',
+    gatewayErrorTitle: '{gateway} जडान समस्या',
+    gatewayErrorMessage:
+      'अहिले {gateway} सँग जडान हुन सकेन। तपाईंको कार्ट सुरक्षित छ — कृपया पुनः प्रयास गर्नुहोस् वा इसेवा वा क्यास अन डेलिभरी छान्नुहोस्।',
   },
   orders: {
     title: 'मेरो अर्डरहरू',
@@ -348,8 +385,14 @@ export const ne = {
     orderNumber: 'अर्डर #{id}',
     allStatuses: 'सबै',
     codBadge: 'COD',
+    esewaBadge: 'इसेवा',
+    khaltiBadge: 'खल्ती',
     paidBadge: 'भुक्तानी भयो',
     unpaidBadge: 'बाँकी',
+    paymentPendingBadge: 'बाँकी',
+    paymentFailedBadge: 'असफल',
+    paymentRefundedBadge: 'फिर्ता',
+    payOnDeliveryBadge: 'डेलिभरीमा नगद',
     customerLabel: 'ग्राहक',
     recipientLabel: 'प्राप्तकर्ता',
     deliveryTo: 'डेलिभरी ठेगाना',

@@ -60,7 +60,11 @@ export type AppIconName =
   | 'trending-up'
   | 'auto-fix'
   | 'chat-plus'
-  | 'filter';
+  | 'filter'
+  | 'wallet'
+  | 'cash'
+  | 'credit-card'
+  | 'open-in-new';
 
 export interface AppIconProps {
   name: AppIconName;
@@ -129,6 +133,10 @@ const ICON_MAP: Record<AppIconName, MaterialIconName> = {
   'auto-fix': 'auto-fix',
   'chat-plus': 'chat-plus-outline',
   filter: 'filter-variant',
+  wallet: 'wallet-outline',
+  cash: 'cash',
+  'credit-card': 'credit-card-outline',
+  'open-in-new': 'open-in-new',
 };
 
 /**
