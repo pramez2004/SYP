@@ -20,6 +20,7 @@ from apps.marketplace.models import Category, Product, Shop
 from apps.marketplace.serializers import ProductSerializer
 
 from .groq_client import call_groq_chat
+from .planner import build_guest_scaling_guidance, extract_guest_count_from_text
 
 SPELLING_NORMALIZATION = {
     'diya': 'diyo',
@@ -525,6 +526,7 @@ def _build_local_chat_reply(
     city,
     *,
     life_rituals=None,
+    guest_scaling_guidance=None,
     is_greeting=False,
     is_off_topic=False,
 ):
@@ -562,6 +564,8 @@ def _build_local_chat_reply(
             parts.append('सुझाव गरिएका प्रमाणित सामग्री: ' + '; '.join(summary_items) + '।')
         else:
             parts.append('तपाईंको शहर र बजेट अनुसार हाल कुनै उपलब्ध सामग्री भेटिएन।')
+        if guest_scaling_guidance and guest_scaling_guidance.get('rules_ne'):
+            parts.append(guest_scaling_guidance['rules_ne'])
         return ' '.join(parts)
 
     parts = []
@@ -594,6 +598,8 @@ def _build_local_chat_reply(
             constraint.append(f'under Rs. {budget}')
         suffix = f" {' '.join(constraint)}" if constraint else ''
         parts.append(f'No matching verified in-stock products were found{suffix}.')
+    if guest_scaling_guidance and guest_scaling_guidance.get('rules_en'):
+        parts.append(guest_scaling_guidance['rules_en'])
     return ' '.join(parts)
 
 
@@ -742,6 +748,22 @@ def answer_festival_chat(
     )
     products_by_id = {p.id: p for p in products}
 
+    detected_guest_count = None if greeting else extract_guest_count_from_text(message)
+    if (
+        detected_guest_count is None
+        and not greeting
+        and not casual_chat
+        and recent_history_text
+        and (festivals or life_rituals or catalog_mode)
+    ):
+        detected_guest_count = extract_guest_count_from_text(recent_history_text)
+
+    guest_scaling_guidance = (
+        build_guest_scaling_guidance(detected_guest_count, products=products)
+        if detected_guest_count is not None and not casual_chat
+        else None
+    )
+
     festivals_context = [
         {
             'slug': f.slug,
@@ -859,6 +881,8 @@ def answer_festival_chat(
         'Whenever festivals, rituals, costs, or puja items are discussed, stay strictly grounded ONLY in the '
         'retrieved database JSON below (retrieved_festivals, retrieved_life_rituals, retrieved_products). Never '
         'invent prices, discounts, products, or shop names not present in retrieved_products. '
+        'If guest_scaling_guidance is present in the JSON payload, follow its exact guest-scaling rules '
+        '(keep reusable sacred items at 1, scale food/prasad by guest count, scale decor/lighting by space). '
         'Respond ONLY with JSON matching {"reply": "<string>", "product_ids": [<int>, ...]}.'
     )
     user_payload = json.dumps(
@@ -867,6 +891,7 @@ def answer_festival_chat(
             'user_name': clean_user_name or None,
             'preferred_city': clean_city or None,
             'max_budget_npr': str(effective_budget) if effective_budget is not None else None,
+            'guest_scaling_guidance': guest_scaling_guidance,
             'retrieved_festivals': festivals_context,
             'retrieved_life_rituals': life_rituals_context,
             'retrieved_products': products_context,
@@ -918,6 +943,7 @@ def answer_festival_chat(
         effective_budget,
         city,
         life_rituals=life_rituals,
+        guest_scaling_guidance=guest_scaling_guidance,
         is_greeting=greeting,
         is_off_topic=is_off_topic,
     )

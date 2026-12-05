@@ -6,6 +6,7 @@ from .models import (
     LifeRitualStep,
     PujaItem,
     RitualStep,
+    TrackedCelebration,
 )
 
 
@@ -47,3 +48,27 @@ class LifeRitualAdmin(admin.ModelAdmin):
     search_fields = ('name_en', 'name_ne', 'timing_note_en', 'timing_note_ne')
     prepopulated_fields = {'slug': ('name_en',)}
     inlines = [LifeRitualStepInline, LifeRitualItemInline]
+
+
+@admin.register(TrackedCelebration)
+class TrackedCelebrationAdmin(admin.ModelAdmin):
+    list_display = (
+        'id',
+        'user',
+        'title_en',
+        'target_date_ad',
+        'guest_count',
+        'space_size',
+        'tier',
+        'is_package_ordered',
+    )
+    list_filter = ('space_size', 'tier', 'is_package_ordered', 'target_date_ad')
+    search_fields = (
+        'user__username',
+        'user__email',
+        'custom_title',
+        'festival__name_en',
+        'life_ritual__name_en',
+        'city',
+    )
+    raw_id_fields = ('user', 'festival', 'life_ritual')

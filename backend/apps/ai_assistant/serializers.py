@@ -94,3 +94,34 @@ class AIScanListInputSerializer(serializers.Serializer):
             raise serializers.ValidationError('Image size must not exceed 5 MB.')
 
         return raw
+
+
+class AICelebrationPackagesInputSerializer(serializers.Serializer):
+    festival_id = serializers.IntegerField(required=False, allow_null=True, min_value=1, default=None)
+    festival_slug = serializers.CharField(max_length=120, required=False, allow_blank=True, default='')
+    life_ritual_id = serializers.IntegerField(required=False, allow_null=True, min_value=1, default=None)
+    life_ritual_slug = serializers.CharField(max_length=120, required=False, allow_blank=True, default='')
+    guest_count = serializers.IntegerField(required=False, min_value=1, max_value=500, default=8)
+    space_size = serializers.ChoiceField(
+        choices=[
+            ('puja_room', 'Puja Room'),
+            ('full_home', 'Full Home'),
+            ('courtyard', 'Courtyard / Event'),
+        ],
+        required=False,
+        default='full_home',
+    )
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
+    budget_npr = serializers.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        required=False,
+        allow_null=True,
+        min_value=1,
+        default=None,
+    )
+    language = serializers.ChoiceField(
+        choices=[('en', 'English'), ('ne', 'Nepali')],
+        required=False,
+        default='en',
+    )

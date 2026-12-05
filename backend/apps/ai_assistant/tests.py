@@ -23,6 +23,7 @@ from apps.festivals.models import (
 )
 from apps.marketplace.models import Category, Product, Shop
 
+from .planner import classify_product_scaling
 from .rag import _clean_mobile_reply
 
 User = get_user_model()
@@ -999,3 +1000,224 @@ class AIAssistantTests(APITestCase):
         )
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res.data['source'], 'local_fallback')
+
+
+    # ------------------------------------------------------------------
+    # 7. POST /api/ai/celebration-packages/ & Guest-Scaled RAG Chat
+    # ------------------------------------------------------------------
+    def _seed_scaling_catalog_for_festival(self):
+        cat_food = Category.objects.create(
+            name_en='Prasad & Sweets',
+            name_ne='प्रसाद र मिठाई',
+            slug='prasad-sweets-scale-test',
+            order=10,
+        )
+        cat_brass = Category.objects.create(
+            name_en='Brassware & Vessels',
+            name_ne='पित्तलका भाँडा',
+            slug='brassware-scale-test',
+            order=11,
+        )
+        self.sagun_product = Product.objects.create(
+            shop=self.damak_shop,
+            category=cat_food,
+            name_en='Dry Fruits Sagun Pack',
+            name_ne='सगुन ड्राइ फ्रुट्स प्याक',
+            description_en='Assorted almonds, cashews, walnuts and prasad sweets for guests.',
+            price=Decimal('220.00'),
+            unit='per pack',
+            stock=50,
+            is_available=True,
+        )
+        self.bell_product = Product.objects.create(
+            shop=self.damak_shop,
+            category=cat_brass,
+            name_en='Brass Puja Bell (Ghanti)',
+            name_ne='पित्तलको घण्टी',
+            description_en='Traditional hand bell for daily puja.',
+            price=Decimal('380.00'),
+            unit='per piece',
+            stock=15,
+            is_available=True,
+        )
+        self.sakela_fest = Festival.objects.create(
+            slug='sakela-udhauli-ai-test',
+            name_en='Sakela Udhauli',
+            name_ne='साकेला उधौली',
+            tradition='kirat',
+            date_start=timezone.localdate() + timedelta(days=19),
+            bs_year=2083,
+            bs_month=9,
+            bs_day=9,
+        )
+        PujaItem.objects.create(
+            festival=self.sakela_fest,
+            name_en='Brass Kalash',
+            name_ne='कलश',
+            quantity='1 piece',
+            is_essential=True,
+            product=self.kalash_product,
+        )
+        PujaItem.objects.create(
+            festival=self.sakela_fest,
+            name_en='Clay Diyo Set',
+            name_ne='दियो',
+            quantity='1 set',
+            is_essential=True,
+            product=self.diyo_product,
+        )
+        PujaItem.objects.create(
+            festival=self.sakela_fest,
+            name_en='Dry Fruits Sagun',
+            name_ne='सगुन',
+            quantity='2 packs',
+            is_essential=True,
+            product=self.sagun_product,
+        )
+
+    def test_classify_product_scaling_categories(self):
+        self._seed_scaling_catalog_for_festival()
+        self.assertEqual(classify_product_scaling(self.kalash_product), 'fixed_sacred')
+        self.assertEqual(classify_product_scaling(self.bell_product), 'fixed_sacred')
+        self.assertEqual(classify_product_scaling(self.diyo_product), 'decor_lighting')
+        self.assertEqual(classify_product_scaling(self.sagun_product), 'consumable_food')
+
+    @override_settings(GROQ_API_KEY='')
+    def test_celebration_packages_scaling_invariants_and_offline_resilience(self):
+        self._seed_scaling_catalog_for_festival()
+        url = reverse('ai_assistant:ai-celebration-packages')
+
+        # Anonymous request allowed (AllowAny)
+        res_5_puja = self.client.post(
+            url,
+            {
+                'festival_id': self.sakela_fest.id,
+                'guest_count': 5,
+                'space_size': 'puja_room',
+                'city': 'Damak',
+                'budget_npr': 2500,
+                'language': 'en',
+            },
+            format='json',
+        )
+        self.assertEqual(res_5_puja.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res_5_puja.data['packages']), 3)
+        self.assertEqual(res_5_puja.data['event']['slug'], 'sakela-udhauli-ai-test')
+        self.assertTrue(res_5_puja.data['ai_advice']['en'])
+        self.assertTrue(res_5_puja.data['ai_advice']['ne'])
+
+        res_30_full = self.client.post(
+            url,
+            {
+                'festival_id': self.sakela_fest.id,
+                'guest_count': 30,
+                'space_size': 'full_home',
+                'city': 'Damak',
+            },
+            format='json',
+        )
+        self.assertEqual(res_30_full.status_code, status.HTTP_200_OK)
+
+        res_40_courtyard = self.client.post(
+            url,
+            {
+                'festival_id': self.sakela_fest.id,
+                'guest_count': 40,
+                'space_size': 'courtyard',
+                'city': 'Damak',
+            },
+            format='json',
+        )
+        self.assertEqual(res_40_courtyard.status_code, status.HTTP_200_OK)
+
+        def _by_tier(resp_data):
+            return {pkg['tier']: pkg for pkg in resp_data['packages']}
+
+        def _item_qty(pkg, product_id):
+            return next(
+                it['quantity'] for it in pkg['items'] if it['product_id'] == product_id
+            )
+
+        for resp_data in (res_5_puja.data, res_30_full.data, res_40_courtyard.data):
+            tiers = _by_tier(resp_data)
+            self.assertTrue(tiers['standard']['recommended'])
+            # Invariant: essential <= standard <= grand
+            self.assertLessEqual(
+                tiers['essential']['total_amount'], tiers['standard']['total_amount']
+            )
+            self.assertLessEqual(
+                tiers['standard']['total_amount'], tiers['grand']['total_amount']
+            )
+
+        std_5_puja = _by_tier(res_5_puja.data)['standard']
+        std_30_full = _by_tier(res_30_full.data)['standard']
+        std_40_court = _by_tier(res_40_courtyard.data)['standard']
+
+        # Invariant 1: fixed_sacred stays 1 at both 5 and 40 guests
+        self.assertEqual(_item_qty(std_5_puja, self.kalash_product.id), 1)
+        self.assertEqual(_item_qty(std_40_court, self.kalash_product.id), 1)
+
+        # Invariant 2: consumable_food strictly increases from 5 to 30 guests
+        self.assertLess(
+            _item_qty(std_5_puja, self.sagun_product.id),
+            _item_qty(std_30_full, self.sagun_product.id),
+        )
+
+        # Invariant 3: decor_lighting strictly increases puja_room -> full_home -> courtyard
+        diyo_puja = _item_qty(std_5_puja, self.diyo_product.id)
+        diyo_full = _item_qty(std_30_full, self.diyo_product.id)
+        diyo_court = _item_qty(std_40_court, self.diyo_product.id)
+        self.assertLess(diyo_puja, diyo_full)
+        self.assertLess(diyo_full, diyo_court)
+
+        # Verify within_budget boolean when budget supplied
+        ess_5 = _by_tier(res_5_puja.data)['essential']
+        self.assertIsNotNone(ess_5['within_budget'])
+
+    @override_settings(GROQ_API_KEY='test-groq-key')
+    @patch('apps.ai_assistant.groq_client.urllib.request.urlopen')
+    def test_chat_detects_guest_count_and_injects_scaling_guidance(self, mock_urlopen):
+        self._seed_scaling_catalog_for_festival()
+        mock_urlopen.return_value = _mock_groq_urlopen_response(
+            {
+                'reply': 'For 25 people at Sakela Udhauli, keep 1 Brass Kalash and scale Sagun packs to 4.',
+                'product_ids': [self.kalash_product.id, self.sagun_product.id],
+            }
+        )
+        self.client.force_authenticate(user=self.customer)
+        url = reverse('ai_assistant:ai-chat')
+        res = self.client.post(
+            url,
+            {
+                'message': 'What do I need for 25 people for Sakela Udhauli?',
+                'city': 'Damak',
+                'language': 'en',
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['source'], 'groq')
+
+        sent_messages = json.loads(mock_urlopen.call_args[0][0].data.decode('utf-8'))['messages']
+        system_prompt = sent_messages[0]['content']
+        user_payload = json.loads(sent_messages[-1]['content'])
+        self.assertIn('guest_scaling_guidance', system_prompt)
+        guidance = user_payload.get('guest_scaling_guidance')
+        self.assertIsNotNone(guidance)
+        self.assertEqual(guidance['guest_count'], 25)
+        self.assertIn('25 guests', guidance['rules_en'])
+
+        # Offline fallback also includes guest scaling guidance automatically
+        with override_settings(GROQ_API_KEY=''):
+            offline_res = self.client.post(
+                url,
+                {
+                    'message': 'What do I need for 25 people for Sakela Udhauli?',
+                    'city': 'Damak',
+                    'language': 'en',
+                },
+                format='json',
+            )
+            self.assertEqual(offline_res.status_code, status.HTTP_200_OK)
+            self.assertEqual(offline_res.data['source'], 'local_fallback')
+            self.assertIn('25 guests', offline_res.data['reply'])

@@ -18,6 +18,7 @@ from apps.festivals.models import (
     LifeRitualStep,
     PujaItem,
     RitualStep,
+        TrackedCelebration,
 )
 
 User = get_user_model()
@@ -862,3 +863,313 @@ class LifeRitualAPITests(APITestCase):
         self.assertEqual(LifeRitual.objects.count(), 14)
         self.assertEqual(LifeRitualStep.objects.count(), step_count_1)
         self.assertEqual(LifeRitualItem.objects.count(), item_count_1)
+
+
+class TrackedCelebrationAPITests(APITestCase):
+    def setUp(self):
+        self.user_a = User.objects.create_user(
+            username='tracker_a',
+            email='tracker_a@test.com',
+            password='Password123!',
+            role='customer',
+            city='Damak',
+        )
+        self.user_b = User.objects.create_user(
+            username='tracker_b',
+            email='tracker_b@test.com',
+            password='Password123!',
+            role='customer',
+            city='Birtamod',
+        )
+        self.seller = User.objects.create_user(
+            username='tracker_seller',
+            email='tracker_seller@test.com',
+            password='Password123!',
+            role='seller',
+            city='Damak',
+        )
+
+        from apps.marketplace.models import Category, Product, Shop
+
+        self.cat = Category.objects.create(
+            name_en='Puja Kits',
+            name_ne='पूजा सेट',
+            slug='tracked-puja-kits',
+        )
+        self.shop = Shop.objects.create(
+            owner=self.seller,
+            name='Damak Celebration Store',
+            city='Damak',
+            is_verified=True,
+            is_active=True,
+        )
+        self.unverified_shop = Shop.objects.create(
+            owner=self.seller,
+            name='Unverified Stall',
+            city='Damak',
+            is_verified=False,
+            is_active=True,
+        )
+        self.prod_kalash = Product.objects.create(
+            shop=self.shop,
+            category=self.cat,
+            name_en='Brass Kalash',
+            name_ne='पित्तलको कलश',
+            price='450.00',
+            stock=10,
+            is_available=True,
+        )
+        self.prod_sagun = Product.objects.create(
+            shop=self.shop,
+            category=self.cat,
+            name_en='Dry Fruits Sagun Pack',
+            name_ne='सगुन ड्राइ फ्रुट्स प्याक',
+            price='250.00',
+            stock=25,
+            is_available=True,
+        )
+        self.prod_oos = Product.objects.create(
+            shop=self.shop,
+            category=self.cat,
+            name_en='Seasonal Prasad Box',
+            name_ne='प्रसाद बक्स',
+            price='180.00',
+            stock=0,
+            is_available=True,
+        )
+        self.prod_unverified = Product.objects.create(
+            shop=self.unverified_shop,
+            category=self.cat,
+            name_en='Hidden Product',
+            name_ne='गोप्य सामग्री',
+            price='100.00',
+            stock=5,
+            is_available=True,
+        )
+
+        self.fest_19 = Festival.objects.create(
+            name_en='Sakela Udhauli',
+            name_ne='साकेला उधौली',
+            slug='sakela-udhauli-track',
+            tradition='kirat',
+            date_start=date(2026, 12, 24),
+            bs_year=2083,
+            bs_month=9,
+            bs_day=9,
+        )
+        self.fest_soon = Festival.objects.create(
+            name_en='Yomari Punhi',
+            name_ne='योमरी पुन्हि',
+            slug='yomari-punhi-track',
+            tradition='hinduism',
+            date_start=date(2026, 12, 10),
+            bs_year=2083,
+            bs_month=8,
+            bs_day=24,
+        )
+        self.fest_past = Festival.objects.create(
+            name_en='Laxmi Puja',
+            name_ne='लक्ष्मी पूजा',
+            slug='laxmi-puja-track',
+            tradition='hinduism',
+            date_start=date(2026, 11, 20),
+            bs_year=2083,
+            bs_month=8,
+            bs_day=4,
+        )
+
+    def test_tracked_celebration_crud_upsert_ordering_and_owner_isolation(self):
+        list_url = reverse('festivals:tracked-celebration-list-create')
+
+        # Unauthenticated -> 401
+        self.assertEqual(self.client.get(list_url).status_code, status.HTTP_401_UNAUTHORIZED)
+
+        self.client.force_authenticate(user=self.user_a)
+
+        # Create tracked festival -> auto-populates target_date_ad and target_date_bs
+        res1 = self.client.post(
+            list_url,
+            {
+                'festival': self.fest_19.id,
+                'guest_count': 20,
+                'space_size': 'courtyard',
+                'tier': 'standard',
+                'city': 'Damak',
+            },
+            format='json',
+        )
+        self.assertEqual(res1.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res1.data['target_date_ad'], '2026-12-24')
+        self.assertEqual(res1.data['target_date_bs'], '2083 Poush 9')
+        self.assertEqual(res1.data['title_en'], 'Sakela Udhauli')
+        self.assertEqual(res1.data['guest_count'], 20)
+        self.assertEqual(len(res1.data['milestones']), 4)
+
+        # Upsert same festival -> 200 OK, updates existing row rather than duplicating
+        res_upsert = self.client.post(
+            list_url,
+            {'festival': self.fest_19.id, 'guest_count': 30, 'tier': 'grand'},
+            format='json',
+        )
+        self.assertEqual(res_upsert.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_upsert.data['id'], res1.data['id'])
+        self.assertEqual(res_upsert.data['guest_count'], 30)
+        self.assertEqual(res_upsert.data['tier'], 'grand')
+        self.assertEqual(TrackedCelebration.objects.filter(user=self.user_a).count(), 1)
+
+        # Create sooner and past tracked celebrations to verify list ordering
+        self.client.post(
+            list_url,
+            {'festival': self.fest_past.id, 'guest_count': 6},
+            format='json',
+        )
+        self.client.post(
+            list_url,
+            {'festival': self.fest_soon.id, 'guest_count': 10},
+            format='json',
+        )
+        self.client.post(
+            list_url,
+            {
+                'custom_title': 'Griha Pravesh Muhurat',
+                'target_date_ad': '2026-12-18',
+                'guest_count': 15,
+            },
+            format='json',
+        )
+
+        # Mock Nepal time to 2026-12-05 15:00 NPT (09:15 UTC)
+        fixed_now = datetime(2026, 12, 5, 9, 15, 0, tzinfo=dt_timezone.utc)
+        with patch('django.utils.timezone.now', return_value=fixed_now):
+            list_res = self.client.get(list_url)
+            self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+            titles = [row['title_en'] for row in list_res.data]
+            # Upcoming soonest first (Dec 10, Dec 18, Dec 24), then past (Nov 20)
+            self.assertEqual(
+                titles,
+                ['Yomari Punhi', 'Griha Pravesh Muhurat', 'Sakela Udhauli', 'Laxmi Puja'],
+            )
+
+        # Owner isolation for user_b -> empty list & 404 on detail / cart action
+        self.client.force_authenticate(user=self.user_b)
+        self.assertEqual(self.client.get(list_url).data, [])
+        detail_url = reverse(
+            'festivals:tracked-celebration-detail', kwargs={'pk': res1.data['id']}
+        )
+        cart_url = reverse(
+            'festivals:tracked-celebration-add-package-to-cart',
+            kwargs={'pk': res1.data['id']},
+        )
+        self.assertEqual(self.client.get(detail_url).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(
+            self.client.patch(detail_url, {'guest_count': 99}, format='json').status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+        self.assertEqual(self.client.delete(detail_url).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.client.post(cart_url).status_code, status.HTTP_404_NOT_FOUND)
+
+        # Owner PATCH and DELETE
+        self.client.force_authenticate(user=self.user_a)
+        patch_res = self.client.patch(
+            detail_url,
+            {'guest_count': 25, 'pandit_booking_id': 7},
+            format='json',
+        )
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_res.data['guest_count'], 25)
+        self.assertEqual(patch_res.data['pandit_booking_id'], 7)
+
+        del_res = self.client.delete(detail_url)
+        self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertEqual(self.client.get(detail_url).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_dynamic_asia_kathmandu_days_remaining_ticks_down_19_to_18(self):
+        self.client.force_authenticate(user=self.user_a)
+        list_url = reverse('festivals:tracked-celebration-list-create')
+        create_res = self.client.post(
+            list_url,
+            {'festival': self.fest_19.id, 'guest_count': 12},
+            format='json',
+        )
+        detail_url = reverse(
+            'festivals:tracked-celebration-detail', kwargs={'pk': create_res.data['id']}
+        )
+
+        # 2026-12-05 NPT -> target 2026-12-24 is 19 days remaining
+        day_today_utc = datetime(2026, 12, 5, 9, 15, 0, tzinfo=dt_timezone.utc)  # 2026-12-05 15:00 NPT
+        day_tomorrow_utc = datetime(2026, 12, 5, 19, 0, 0, tzinfo=dt_timezone.utc)  # 2026-12-06 00:45 NPT
+        event_day_utc = datetime(2026, 12, 24, 6, 0, 0, tzinfo=dt_timezone.utc)  # 2026-12-24 11:45 NPT
+
+        with patch('django.utils.timezone.now', return_value=day_today_utc):
+            res_today = self.client.get(detail_url)
+            self.assertEqual(res_today.data['days_remaining'], 19)
+            self.assertFalse(res_today.data['is_today'])
+
+        with patch('django.utils.timezone.now', return_value=day_tomorrow_utc):
+            res_tomorrow = self.client.get(detail_url)
+            self.assertEqual(res_tomorrow.data['days_remaining'], 18)
+            self.assertFalse(res_tomorrow.data['is_today'])
+
+        with patch('django.utils.timezone.now', return_value=event_day_utc):
+            res_event = self.client.get(detail_url)
+            self.assertEqual(res_event.data['days_remaining'], 0)
+            self.assertTrue(res_event.data['is_today'])
+
+    def test_add_package_to_cart_inserts_exact_quantities_and_skips_unavailable(self):
+        from apps.orders.models import CartItem
+
+        self.client.force_authenticate(user=self.user_a)
+        celebration = TrackedCelebration.objects.create(
+            user=self.user_a,
+            festival=self.fest_19,
+            guest_count=25,
+            space_size='full_home',
+            tier='standard',
+            planned_items=[
+                {
+                    'product_id': self.prod_kalash.id,
+                    'name': 'Brass Kalash',
+                    'scaling_type': 'fixed_sacred',
+                    'quantity': 1,
+                    'unit_price': 450.0,
+                    'line_total': 450.0,
+                },
+                {
+                    'product_id': self.prod_sagun.id,
+                    'name': 'Dry Fruits Sagun Pack',
+                    'scaling_type': 'consumable_food',
+                    'quantity': 4,
+                    'unit_price': 250.0,
+                    'line_total': 1000.0,
+                },
+                {
+                    'product_id': self.prod_oos.id,
+                    'name': 'Seasonal Prasad Box',
+                    'scaling_type': 'consumable_food',
+                    'quantity': 3,
+                },
+                {
+                    'product_id': self.prod_unverified.id,
+                    'name': 'Hidden Product',
+                    'scaling_type': 'consumable_food',
+                    'quantity': 2,
+                },
+            ],
+        )
+
+        url = reverse(
+            'festivals:tracked-celebration-add-package-to-cart',
+            kwargs={'pk': celebration.id},
+        )
+        res = self.client.post(url, {}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['added_count'], 2)
+        self.assertEqual(res.data['total_units_added'], 5)
+        self.assertEqual(len(res.data['skipped_items']), 2)
+        self.assertEqual(res.data['cart']['item_count'], 2)
+        self.assertEqual(res.data['cart']['cart_total'], '1450.00')
+
+        kalash_cart = CartItem.objects.get(user=self.user_a, product=self.prod_kalash)
+        sagun_cart = CartItem.objects.get(user=self.user_a, product=self.prod_sagun)
+        self.assertEqual(kalash_cart.quantity, 1)
+        self.assertEqual(sagun_cart.quantity, 4)
