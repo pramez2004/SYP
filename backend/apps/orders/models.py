@@ -5,7 +5,7 @@ from django.conf import settings
 class Order(models.Model):
     """
     A customer order for puja items.
-    Cash on Delivery only (for now).
+    Supports Cash on Delivery (COD), eSewa ePay v2, and Khalti KPG-2.
     """
 
     class Status(models.TextChoices):
@@ -15,6 +15,17 @@ class Order(models.Model):
         OUT_FOR_DELIVERY = 'out_for_delivery', 'Out for Delivery'
         DELIVERED = 'delivered', 'Delivered'
         CANCELLED = 'cancelled', 'Cancelled'
+
+    class PaymentMethod(models.TextChoices):
+        COD = 'cod', 'Cash on Delivery'
+        ESEWA = 'esewa', 'eSewa'
+        KHALTI = 'khalti', 'Khalti'
+
+    class PaymentStatus(models.TextChoices):
+        PENDING = 'pending', 'Pending'
+        PAID = 'paid', 'Paid'
+        FAILED = 'failed', 'Failed'
+        REFUNDED = 'refunded', 'Refunded'
 
     class AddressLabel(models.TextChoices):
         HOME = 'home', 'Home'
@@ -68,7 +79,16 @@ class Order(models.Model):
     total = models.DecimalField(max_digits=10, decimal_places=2)
 
     # Payment
-    payment_method = models.CharField(max_length=30, default='cash_on_delivery')
+    payment_method = models.CharField(
+        max_length=30,
+        choices=PaymentMethod.choices,
+        default=PaymentMethod.COD,
+    )
+    payment_status = models.CharField(
+        max_length=20,
+        choices=PaymentStatus.choices,
+        default=PaymentStatus.PENDING,
+    )
     is_paid = models.BooleanField(default=False)
 
     # Notes
@@ -83,8 +103,61 @@ class Order(models.Model):
     class Meta:
         ordering = ['-placed_at']
 
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get('update_fields')
+        if self.payment_status == self.PaymentStatus.PAID:
+            if not self.is_paid:
+                self.is_paid = True
+            if update_fields is not None and 'is_paid' not in update_fields:
+                kwargs['update_fields'] = [*update_fields, 'is_paid']
+        elif self.is_paid and self.payment_status == self.PaymentStatus.PENDING:
+            self.payment_status = self.PaymentStatus.PAID
+            if update_fields is not None and 'payment_status' not in update_fields:
+                kwargs['update_fields'] = [*update_fields, 'payment_status']
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"Order #{self.pk} — {self.customer.get_full_name()} ({self.status})"
+
+
+class PaymentTransaction(models.Model):
+    """Tracks a digital payment attempt covering 1 or more orders from a checkout."""
+
+    class Gateway(models.TextChoices):
+        ESEWA = 'esewa', 'eSewa'
+        KHALTI = 'khalti', 'Khalti'
+
+    class Status(models.TextChoices):
+        INITIATED = 'initiated', 'Initiated'
+        COMPLETED = 'completed', 'Completed'
+        FAILED = 'failed', 'Failed'
+        CANCELED = 'canceled', 'Canceled'
+
+    transaction_uuid = models.CharField(max_length=64, unique=True, db_index=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='payment_transactions',
+    )
+    orders = models.ManyToManyField(Order, related_name='payment_transactions')
+    gateway = models.CharField(max_length=20, choices=Gateway.choices)
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.INITIATED,
+    )
+    gateway_ref_id = models.CharField(max_length=120, blank=True, default='')
+    pidx = models.CharField(max_length=120, blank=True, default='', db_index=True)
+    raw_response = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.gateway}:{self.transaction_uuid} ({self.status})"
 
 
 class OrderItem(models.Model):
