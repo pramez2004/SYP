@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -13,15 +13,16 @@ import {
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   MOTION,
   OPACITY,
   SHADOWS,
   SPACING,
+  ThemeColors,
   TYPOGRAPHY,
 } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { useReducedMotion } from './useReducedMotion';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'destructive' | 'destructiveOutline';
@@ -41,7 +42,7 @@ export interface ButtonProps {
   testID?: string;
 }
 
-const VARIANT_STYLES: Record<
+function getVariantStyles(colors: ThemeColors): Record<
   ButtonVariant,
   {
     container: ViewStyle;
@@ -49,77 +50,79 @@ const VARIANT_STYLES: Record<
     text: TextStyle;
     spinnerColor: string;
   }
-> = {
-  primary: {
-    container: {
-      backgroundColor: COLORS.primary,
-      borderWidth: BORDER_WIDTH.none,
-      ...SHADOWS.sm,
+> {
+  return {
+    primary: {
+      container: {
+        backgroundColor: colors.primary,
+        borderWidth: BORDER_WIDTH.none,
+        ...SHADOWS.sm,
+      },
+      pressed: {
+        backgroundColor: colors.primaryDark,
+      },
+      text: {
+        color: colors.textOnPrimary,
+      },
+      spinnerColor: colors.textOnPrimary,
     },
-    pressed: {
-      backgroundColor: COLORS.primaryDark,
+    secondary: {
+      container: {
+        backgroundColor: colors.surface,
+        borderWidth: BORDER_WIDTH.medium,
+        borderColor: colors.secondary,
+      },
+      pressed: {
+        backgroundColor: colors.surfaceElevated,
+      },
+      text: {
+        color: colors.secondary,
+      },
+      spinnerColor: colors.secondary,
     },
-    text: {
-      color: COLORS.textOnPrimary,
+    ghost: {
+      container: {
+        backgroundColor: 'transparent',
+        borderWidth: BORDER_WIDTH.none,
+      },
+      pressed: {
+        backgroundColor: colors.surfaceElevated,
+      },
+      text: {
+        color: colors.primary,
+      },
+      spinnerColor: colors.primary,
     },
-    spinnerColor: COLORS.textOnPrimary,
-  },
-  secondary: {
-    container: {
-      backgroundColor: COLORS.surface,
-      borderWidth: BORDER_WIDTH.medium,
-      borderColor: COLORS.secondary,
+    destructive: {
+      container: {
+        backgroundColor: colors.error,
+        borderWidth: BORDER_WIDTH.none,
+        ...SHADOWS.sm,
+      },
+      pressed: {
+        backgroundColor: colors.errorDark,
+      },
+      text: {
+        color: colors.textOnError,
+      },
+      spinnerColor: colors.textOnError,
     },
-    pressed: {
-      backgroundColor: COLORS.surfaceElevated,
+    destructiveOutline: {
+      container: {
+        backgroundColor: colors.surface,
+        borderWidth: BORDER_WIDTH.medium,
+        borderColor: colors.errorDark,
+      },
+      pressed: {
+        backgroundColor: colors.errorLight,
+      },
+      text: {
+        color: colors.errorDark,
+      },
+      spinnerColor: colors.errorDark,
     },
-    text: {
-      color: COLORS.secondary,
-    },
-    spinnerColor: COLORS.secondary,
-  },
-  ghost: {
-    container: {
-      backgroundColor: 'transparent',
-      borderWidth: BORDER_WIDTH.none,
-    },
-    pressed: {
-      backgroundColor: COLORS.surfaceElevated,
-    },
-    text: {
-      color: COLORS.primary,
-    },
-    spinnerColor: COLORS.primary,
-  },
-  destructive: {
-    container: {
-      backgroundColor: COLORS.error,
-      borderWidth: BORDER_WIDTH.none,
-      ...SHADOWS.sm,
-    },
-    pressed: {
-      backgroundColor: COLORS.errorDark,
-    },
-    text: {
-      color: COLORS.textOnError,
-    },
-    spinnerColor: COLORS.textOnError,
-  },
-  destructiveOutline: {
-    container: {
-      backgroundColor: COLORS.surface,
-      borderWidth: BORDER_WIDTH.medium,
-      borderColor: COLORS.error,
-    },
-    pressed: {
-      backgroundColor: COLORS.errorLight,
-    },
-    text: {
-      color: COLORS.errorDark,
-    },
-    spinnerColor: COLORS.errorDark,
-  },
-};
+  };
+}
 
 export function Button({
   title,
@@ -135,12 +138,14 @@ export function Button({
   accessibilityHint,
   testID,
 }: ButtonProps) {
+  const { colors } = useTheme();
+  const variantStyles = useMemo(() => getVariantStyles(colors), [colors]);
   const reduceMotion = useReducedMotion();
   const scaleAnim = useRef(new Animated.Value(MOTION.scaleReset)).current;
   const [isPressed, setIsPressed] = useState(false);
 
   const isInteractiveDisabled = disabled || loading;
-  const variantToken = VARIANT_STYLES[variant];
+  const variantToken = variantStyles[variant];
 
   const handlePressIn = () => {
     if (isInteractiveDisabled) return;

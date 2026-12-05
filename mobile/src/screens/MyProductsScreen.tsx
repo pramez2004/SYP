@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -27,15 +27,16 @@ import {
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import {
   generateSellerListingWithAI,
   getSellerDemandAlerts,
@@ -62,6 +63,8 @@ import { getLocalizedCategoryName, getLocalizedProductName } from '../utils/mark
 export default function MyProductsScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { t, language } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const [shops, setShops] = useState<ShopDetail[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -363,8 +366,8 @@ export default function MyProductsScreen({ navigation }: any) {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[COLORS.primary]}
-            tintColor={COLORS.primary}
+            colors={[colors.primary]}
+            tintColor={colors.primary}
           />
         }
         showsVerticalScrollIndicator={false}
@@ -373,7 +376,7 @@ export default function MyProductsScreen({ navigation }: any) {
         {!canAddProducts ? (
           <Card variant="outlined" padding="lg" style={styles.noticeCard}>
             <View style={styles.noticeRow}>
-              <AppIcon name="clock" size={ICON_SIZES.md} color={COLORS.warning} />
+              <AppIcon name="clock" size={ICON_SIZES.md} color={colors.warning} />
               <View style={styles.noticeTextWrap}>
                 <Text style={styles.noticeTitle}>
                   {hasAnyShop ? t.seller.verifyRequiredTitle : t.seller.needShopTitle}
@@ -412,7 +415,7 @@ export default function MyProductsScreen({ navigation }: any) {
                 <AppIcon
                   name="trending-up"
                   size={ICON_SIZES.md}
-                  color={COLORS.secondary}
+                  color={colors.secondary}
                 />
               }
             />
@@ -468,7 +471,7 @@ export default function MyProductsScreen({ navigation }: any) {
                           <AppIcon
                             name="alert"
                             size={ICON_SIZES.xs}
-                            color={COLORS.warning}
+                            color={colors.warning}
                           />
                           <Text style={styles.lowStockText}>
                             {t.ai.sellerLowStockTitle}:{' '}
@@ -509,7 +512,7 @@ export default function MyProductsScreen({ navigation }: any) {
                 <AppIcon
                   name="plus"
                   size={ICON_SIZES.sm}
-                  color={COLORS.textOnPrimary}
+                  color={colors.textOnPrimary}
                 />
               }
             />
@@ -521,7 +524,7 @@ export default function MyProductsScreen({ navigation }: any) {
           <Card variant="default" padding="lg" style={styles.formCard}>
             <SectionHeader
               title={editingProduct ? t.seller.editProduct : t.seller.addProduct}
-              icon={<AppIcon name="package" size={ICON_SIZES.md} color={COLORS.secondary} />}
+              icon={<AppIcon name="package" size={ICON_SIZES.md} color={colors.secondary} />}
             />
 
             <FeedbackBanner message={formError} variant="error" />
@@ -548,7 +551,7 @@ export default function MyProductsScreen({ navigation }: any) {
                   <AppIcon
                     name="auto-fix"
                     size={ICON_SIZES.sm}
-                    color={COLORS.secondary}
+                    color={colors.secondary}
                   />
                 }
               />
@@ -662,8 +665,8 @@ export default function MyProductsScreen({ navigation }: any) {
                 value={isAvailable}
                 onValueChange={setIsAvailable}
                 disabled={saving}
-                trackColor={{ false: COLORS.border, true: COLORS.primaryLight }}
-                thumbColor={isAvailable ? COLORS.primary : COLORS.surface}
+                trackColor={{ false: colors.border, true: colors.primaryLight }}
+                thumbColor={isAvailable ? colors.primary : colors.surface}
               />
             </View>
 
@@ -720,7 +723,7 @@ export default function MyProductsScreen({ navigation }: any) {
                     pressed && styles.pressedFade,
                   ]}
                 >
-                  <AppIcon name="edit" size={ICON_SIZES.xs} color={COLORS.secondary} />
+                  <AppIcon name="edit" size={ICON_SIZES.xs} color={colors.secondary} />
                   <Text style={styles.editBtnText}>{t.seller.editProduct}</Text>
                 </Pressable>
 
@@ -734,7 +737,7 @@ export default function MyProductsScreen({ navigation }: any) {
                     pressed && styles.pressedFade,
                   ]}
                 >
-                  <AppIcon name="trash" size={ICON_SIZES.xs} color={COLORS.errorDark} />
+                  <AppIcon name="trash" size={ICON_SIZES.xs} color={colors.errorDark} />
                   <Text style={styles.deleteBtnText}>{t.seller.deleteProduct}</Text>
                 </Pressable>
               </View>
@@ -746,244 +749,247 @@ export default function MyProductsScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    backgroundColor: COLORS.background,
-  },
-  skeletonWrap: {
-    padding: SPACING.md,
-    gap: SPACING.sm,
-  },
-  scrollContent: {
-    padding: SPACING.md,
-    flexGrow: 1,
-  },
-  noticeCard: {
-    marginBottom: SPACING.md,
-    backgroundColor: COLORS.warningLight,
-    borderColor: COLORS.warning,
-  },
-  noticeRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: SPACING.sm,
-  },
-  noticeTextWrap: {
-    flex: 1,
-    minWidth: 0,
-  },
-  noticeTitle: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.warning,
-  },
-  noticeDesc: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xxs,
-  },
-  noticeAction: {
-    marginTop: SPACING.md,
-  },
-  addBtnWrap: {
-    marginBottom: SPACING.md,
-  },
-  formCard: {
-    marginBottom: SPACING.md,
-  },
-  fieldLabel: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.xs,
-  },
-  categoryWrap: {
-    marginBottom: SPACING.md,
-  },
-  categoryChipsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  categoryChip: {
-    minHeight: TOUCH_TARGET.min,
-    justifyContent: 'center',
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-  },
-  categoryChipActive: {
-    backgroundColor: COLORS.primaryLight,
-    borderColor: COLORS.primary,
-    borderWidth: BORDER_WIDTH.medium,
-  },
-  categoryChipText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  categoryChipTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  switchRow: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.md,
-    marginBottom: SPACING.md,
-  },
-  switchLabel: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.body,
-    color: COLORS.textPrimary,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  formButtonsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-  },
-  formButtonHalf: {
-    flex: 1,
-    minWidth: SPACING.xxl * 2.5,
-  },
-  productItemWrap: {
-    marginBottom: SPACING.md,
-  },
-  itemActionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-  },
-  itemActionBtn: {
-    flex: 1,
-    minWidth: SPACING.xxl * 2.5,
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    borderRadius: BORDER_RADIUS.sm,
-    borderWidth: BORDER_WIDTH.hairline,
-    paddingHorizontal: SPACING.sm,
-  },
-  editBtn: {
-    backgroundColor: COLORS.surface,
-    borderColor: COLORS.border,
-  },
-  editBtnText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.secondary,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  deleteBtn: {
-    backgroundColor: COLORS.errorLight,
-    borderColor: COLORS.error,
-  },
-  deleteBtnText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.errorDark,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  pressedFade: {
-    opacity: OPACITY.pressed,
-  },
-  demandCard: {
-    marginBottom: SPACING.md,
-    borderColor: COLORS.medallionRing,
-  },
-  demandEmptyText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-  demandAlertsList: {
-    gap: SPACING.sm,
-  },
-  demandAlertItem: {
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
-    padding: SPACING.sm,
-    gap: SPACING.xs,
-  },
-  demandAlertHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-  },
-  demandFestName: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.bodyLarge,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primaryDark,
-  },
-  demandDaysPill: {
-    backgroundColor: COLORS.medallionBg,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-    flexShrink: 0,
-  },
-  demandDaysText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.secondary,
-  },
-  demandChipsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.xs,
-  },
-  demandChip: {
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-  },
-  demandChipMatched: {
-    backgroundColor: COLORS.primaryLight,
-    borderColor: COLORS.primary,
-  },
-  demandChipText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  demandChipTextMatched: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  lowStockBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.warningLight,
-    borderRadius: BORDER_RADIUS.sm,
-    padding: SPACING.xs,
-  },
-  lowStockText: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.caption,
-    color: COLORS.warning,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  autoFillWrap: {
-    marginBottom: SPACING.md,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    centerContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      backgroundColor: colors.background,
+    },
+    skeletonWrap: {
+      padding: SPACING.md,
+      gap: SPACING.sm,
+    },
+    scrollContent: {
+      padding: SPACING.md,
+      flexGrow: 1,
+    },
+    noticeCard: {
+      marginBottom: SPACING.md,
+      backgroundColor: colors.warningLight,
+      borderColor: colors.warning,
+    },
+    noticeRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: SPACING.sm,
+    },
+    noticeTextWrap: {
+      flex: 1,
+      minWidth: 0,
+    },
+    noticeTitle: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.warning,
+    },
+    noticeDesc: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginTop: SPACING.xxs,
+    },
+    noticeAction: {
+      marginTop: SPACING.md,
+    },
+    addBtnWrap: {
+      marginBottom: SPACING.md,
+    },
+    formCard: {
+      marginBottom: SPACING.md,
+    },
+    fieldLabel: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+      marginBottom: SPACING.xs,
+    },
+    categoryWrap: {
+      marginBottom: SPACING.md,
+    },
+    categoryChipsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+    },
+    categoryChip: {
+      minHeight: TOUCH_TARGET.min,
+      justifyContent: 'center',
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.xs,
+    },
+    categoryChipActive: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+      borderWidth: BORDER_WIDTH.medium,
+    },
+    categoryChipText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    categoryChipTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    switchRow: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.md,
+      marginBottom: SPACING.md,
+    },
+    switchLabel: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.body,
+      color: colors.textPrimary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    formButtonsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+    },
+    formButtonHalf: {
+      flex: 1,
+      minWidth: SPACING.xxl * 2.5,
+    },
+    productItemWrap: {
+      marginBottom: SPACING.md,
+    },
+    itemActionsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+    },
+    itemActionBtn: {
+      flex: 1,
+      minWidth: SPACING.xxl * 2.5,
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      borderRadius: BORDER_RADIUS.sm,
+      borderWidth: BORDER_WIDTH.hairline,
+      paddingHorizontal: SPACING.sm,
+    },
+    editBtn: {
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+    },
+    editBtnText: {
+      ...TYPOGRAPHY.body,
+      color: colors.secondary,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    deleteBtn: {
+      backgroundColor: colors.errorLight,
+      borderColor: isDark ? colors.errorDark : colors.error,
+    },
+    deleteBtnText: {
+      ...TYPOGRAPHY.body,
+      color: colors.errorDark,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    pressedFade: {
+      opacity: OPACITY.pressed,
+    },
+    demandCard: {
+      marginBottom: SPACING.md,
+      borderColor: colors.medallionRing,
+    },
+    demandEmptyText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    demandAlertsList: {
+      gap: SPACING.sm,
+    },
+    demandAlertItem: {
+      borderRadius: BORDER_RADIUS.md,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      padding: SPACING.sm,
+      gap: SPACING.xs,
+    },
+    demandAlertHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+    },
+    demandFestName: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.bodyLarge,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: isDark ? colors.primary : colors.primaryDark,
+    },
+    demandDaysPill: {
+      backgroundColor: colors.medallionBg,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+      flexShrink: 0,
+    },
+    demandDaysText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.secondary,
+    },
+    demandChipsWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.xs,
+    },
+    demandChip: {
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+    },
+    demandChipMatched: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+    },
+    demandChipText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    demandChipTextMatched: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    lowStockBox: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: SPACING.xs,
+      backgroundColor: colors.warningLight,
+      borderRadius: BORDER_RADIUS.sm,
+      padding: SPACING.xs,
+    },
+    lowStockText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.caption,
+      color: colors.warning,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    autoFillWrap: {
+      marginBottom: SPACING.md,
+    },
+  });
+}

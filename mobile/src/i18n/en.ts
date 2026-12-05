@@ -157,12 +157,116 @@ export const en = {
     accountDetails: 'Account Information',
     role: 'Account Role',
     language: 'App Language',
+    appearance: 'App Appearance',
+    themeCrimson: 'Mandir Crimson',
+    themePaper: 'Warm Paper',
+    themeDark: 'Dark Mode',
+    themeOcean: 'Himalayan Ocean',
+    themeTulsi: 'Tulsi Forest',
     switchLanguage: 'Switch to Nepali (नेपाली)',
     switchShort: 'ने',
     english: 'English',
     nepali: 'नेपाली',
     editProfile: 'Edit Profile',
     updateSuccess: 'Profile updated successfully',
+    openProfileMenu: 'Open profile menu',
+    manageAccount: 'Manage Account',
+    manageAccountSubtitle: 'Review your account details and password security',
+    usernameLabel: 'Username',
+    emailLabel: 'Email',
+    phoneLabel: 'Phone',
+    resetPasswordHint:
+      'Forgot your password? Sign out and use "Forgot Password?" on the login screen for a 6-digit Email OTP reset.',
+    quickShortcuts: 'Quick Shortcuts',
+    myCartSubtitle: 'Review saved puja items & COD checkout',
+    myOrdersSubtitle: 'Track your local COD order status',
+    lifeRitualsSubtitle: 'Step-by-step sanskar & puja guides',
+    saathiAiSubtitle: 'Ask festival questions or scan puja lists',
+    settingsSection: 'Settings',
+    languageShort: 'Language',
+    themeLabel: 'Theme',
+    selectLanguage: 'Choose Language',
+    selectTheme: 'Choose Theme',
+    themeHint: 'Tap any theme to preview and apply immediately.',
+    additionalSection: 'Additional',
+    aboutUs: 'About Us',
+    aboutTitle: 'About Chaad Baad',
+    aboutBody:
+      'Chaad Baad is a Nepali cultural companion designed to preserve and simplify traditional festival and sanskar preparations across 10 living traditions in Nepal.\n\nFrom an accurate Bikram Sambat calendar and structured ritual checklists to a local Cash-on-Delivery puja samagri marketplace in Koshi Province and Chaad Baad Saathi AI, every screen helps families prepare with clarity and confidence.',
+    howToUse: 'How to Use',
+    howToUseSteps: [
+      {
+        title: '1. Explore BS Calendar & Festivals',
+        description:
+          'Browse upcoming Nepali festivals, filter by tradition, and convert BS and AD dates in the Calendar tab.',
+      },
+      {
+        title: '2. Follow Ritual Checklists',
+        description:
+          'Open any festival or life ritual guide for step-by-step instructions and interactive puja samagri checklists saved on your device.',
+      },
+      {
+        title: '3. Order Puja Samagri via COD',
+        description:
+          'Discover verified local shops across Damak, Birtamod, and Itahari, add items to your cart, and place Cash-on-Delivery orders.',
+      },
+      {
+        title: '4. Ask Saathi AI or Scan Lists',
+        description:
+          'Ask Chaad Baad Saathi about customs and samagri substitutes, or upload a handwritten puja list to match items from nearby shops.',
+      },
+    ],
+    contactUs: 'Contact Us',
+    contactIntro:
+      'Need help with an order, shop verification, or festival listing? Reach out to the Chaad Baad support team directly.',
+    contactEmailLabel: 'Support Email',
+    contactEmailValue: 'chaadbaad@gmail.com',
+    contactRegionLabel: 'Service Region',
+    contactRegionValue: 'Damak, Birtamod & Itahari, Koshi Province, Nepal',
+    contactHoursLabel: 'Support Hours',
+    contactHoursValue: 'Sun–Fri, 9:00 AM – 6:00 PM NPT',
+    emailSupportCta: 'Email Support',
+    emailOpenFailed:
+      'Unable to open your email app. Please email chaadbaad@gmail.com directly.',
+    termsTitle: 'Terms & Conditions',
+    termsSections: [
+      {
+        heading: '1. Local Marketplace & COD Orders',
+        body: 'All marketplace orders placed through Chaad Baad currently operate on Cash on Delivery (COD) or shop pickup. Buyers are expected to provide accurate delivery details and complete payment upon delivery.',
+      },
+      {
+        heading: '2. Seller Fulfillment & Stock',
+        body: 'Independent verified local sellers in Koshi Province manage their own product pricing, inventory counts, and order fulfillment timelines through the Seller Portal.',
+      },
+      {
+        heading: '3. Cultural & AI Guidance Disclaimer',
+        body: 'Festival dates, ritual steps, and Saathi AI replies are offered as practical cultural references. Families should consult a local priest or community elder for region-specific traditions.',
+      },
+      {
+        heading: '4. Account & Fair Use',
+        body: 'Keep your login credentials confidential and do not misuse marketplace listings, AI tools, or community features. Admins reserve the right to suspend accounts that violate platform guidelines.',
+      },
+    ],
+    privacyTitle: 'Privacy Policy',
+    privacySections: [
+      {
+        heading: '1. Account & OTP Security',
+        body: 'We collect only the account information needed to authenticate your session and process orders, and use time-limited 6-digit email OTP codes for password recovery.',
+      },
+      {
+        heading: '2. Local Preferences',
+        body: 'Your chosen app language, theme appearance, and puja checklist progress are stored locally on your device using AsyncStorage.',
+      },
+      {
+        heading: '3. Camera & Photo Access',
+        body: 'Camera and photo gallery permissions are requested strictly when you choose to scan a handwritten puja list inside Saathi AI, and are never accessed in the background.',
+      },
+      {
+        heading: '4. No Third-Party Ad Tracking',
+        body: 'Chaad Baad does not sell your personal data or embed third-party advertising trackers.',
+      },
+    ],
+    versionFooter: 'Chaad Baad · Version 1.0.0',
   },
   common: {
     search: 'Search...',

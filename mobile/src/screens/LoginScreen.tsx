@@ -1,4 +1,4 @@
-import React, { ComponentRef, useRef, useState } from 'react';
+import React, { ComponentRef, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -19,23 +19,26 @@ import {
 import { AppIcon, Button, Card, TextInput } from '../components/ui';
 import {
   BORDER_RADIUS,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import { extractLoginError } from '../utils/errorMessages';
 
 export default function LoginScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { t, language, toggleLanguage } = useLanguage();
   const { login } = useAuth();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const passwordInputRef = useRef<ComponentRef<typeof RNTextInput>>(null);
 
@@ -91,7 +94,7 @@ export default function LoginScreen({ navigation }: any) {
               <AppIcon
                 name="flame"
                 size={ICON_SIZES.brand}
-                color={COLORS.primary}
+                color={isDark ? colors.textPrimary : colors.primary}
               />
             </View>
             <Text style={styles.title}>{t.app.name}</Text>
@@ -181,74 +184,76 @@ export default function LoginScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  scrollContent: {
-    flexGrow: 1,
-    paddingHorizontal: SPACING.lg,
-    justifyContent: 'center',
-  },
-  innerWrap: {
-    width: '100%',
-    maxWidth: COMPONENT_SIZES.authCardMaxWidth,
-    alignSelf: 'center',
-  },
-  header: {
-    alignItems: 'center',
-    marginBottom: SPACING.lg,
-  },
-  brandBadge: {
-    width: COMPONENT_SIZES.authBadgeSize,
-    height: COMPONENT_SIZES.authBadgeSize,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: SPACING.sm,
-  },
-  title: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.primary,
-    textAlign: 'center',
-  },
-  subtitle: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xs,
-    textAlign: 'center',
-  },
-  card: {
-    marginBottom: SPACING.md,
-  },
-  cardTitle: {
-    ...TYPOGRAPHY.title,
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.md,
-  },
-  passwordContainer: {
-    marginBottom: SPACING.xs,
-  },
-  forgotRow: {
-    alignItems: 'flex-end',
-    marginBottom: SPACING.md,
-  },
-  forgotLink: {
-    minHeight: TOUCH_TARGET.min,
-    justifyContent: 'center',
-    paddingHorizontal: SPACING.xs,
-  },
-  forgotLinkText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.primary,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  linkPressed: {
-    opacity: OPACITY.pressed,
-  },
-  footerAction: {
-    alignItems: 'center',
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    scrollContent: {
+      flexGrow: 1,
+      paddingHorizontal: SPACING.lg,
+      justifyContent: 'center',
+    },
+    innerWrap: {
+      width: '100%',
+      maxWidth: COMPONENT_SIZES.authCardMaxWidth,
+      alignSelf: 'center',
+    },
+    header: {
+      alignItems: 'center',
+      marginBottom: SPACING.lg,
+    },
+    brandBadge: {
+      width: COMPONENT_SIZES.authBadgeSize,
+      height: COMPONENT_SIZES.authBadgeSize,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: SPACING.sm,
+    },
+    title: {
+      ...TYPOGRAPHY.heading,
+      color: colors.primary,
+      textAlign: 'center',
+    },
+    subtitle: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginTop: SPACING.xs,
+      textAlign: 'center',
+    },
+    card: {
+      marginBottom: SPACING.md,
+    },
+    cardTitle: {
+      ...TYPOGRAPHY.title,
+      color: colors.textPrimary,
+      marginBottom: SPACING.md,
+    },
+    passwordContainer: {
+      marginBottom: SPACING.xs,
+    },
+    forgotRow: {
+      alignItems: 'flex-end',
+      marginBottom: SPACING.md,
+    },
+    forgotLink: {
+      minHeight: TOUCH_TARGET.min,
+      justifyContent: 'center',
+      paddingHorizontal: SPACING.xs,
+    },
+    forgotLinkText: {
+      ...TYPOGRAPHY.body,
+      color: colors.primary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    linkPressed: {
+      opacity: OPACITY.pressed,
+    },
+    footerAction: {
+      alignItems: 'center',
+    },
+  });
+}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -21,16 +21,17 @@ import {
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import { getProductRecommendations } from '../services/aiService';
 import { getProductDetail } from '../services/marketplaceService';
 import { addToCart } from '../services/orderService';
@@ -49,6 +50,8 @@ export default function ProductDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const { productId } = route.params;
   const { t, language } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [product, setProduct] = useState<Product | null>(null);
   const [recommendations, setRecommendations] = useState<Product[]>([]);
@@ -73,11 +76,17 @@ export default function ProductDetailScreen({ route, navigation }: any) {
             pressed && styles.pressedFade,
           ]}
         >
-          <AppIcon name="cart" size={ICON_SIZES.md} color={COLORS.primary} />
+          <AppIcon name="cart" size={ICON_SIZES.md} color={colors.primary} />
         </Pressable>
       ),
     });
-  }, [navigation, t.cart.viewCart]);
+  }, [
+    colors.primary,
+    navigation,
+    styles.headerCartBtn,
+    styles.pressedFade,
+    t.cart.viewCart,
+  ]);
 
   const loadProduct = useCallback(async () => {
     setErrorMessage('');
@@ -217,16 +226,16 @@ export default function ProductDetailScreen({ route, navigation }: any) {
       : t.marketplace.outOfStock;
 
   const stockBg = !product.is_available
-    ? COLORS.statusEndedBg
+    ? colors.statusEndedBg
     : product.in_stock
-      ? COLORS.successLight
-      : COLORS.errorLight;
+      ? colors.successLight
+      : colors.errorLight;
 
   const stockFg = !product.is_available
-    ? COLORS.statusEndedText
+    ? colors.statusEndedText
     : product.in_stock
-      ? COLORS.success
-      : COLORS.errorDark;
+      ? colors.success
+      : colors.errorDark;
 
   const addButtonTitle = !product.is_available
     ? t.marketplace.unavailable
@@ -245,8 +254,8 @@ export default function ProductDetailScreen({ route, navigation }: any) {
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          colors={[COLORS.primary]}
-          tintColor={COLORS.primary}
+          colors={[colors.primary]}
+          tintColor={colors.primary}
         />
       }
       showsVerticalScrollIndicator={false}
@@ -255,7 +264,7 @@ export default function ProductDetailScreen({ route, navigation }: any) {
       <Card variant="default" padding="lg" style={styles.sectionCard}>
         {product.category_name ? (
           <View style={styles.categoryChip}>
-            <AppIcon name="tag" size={ICON_SIZES.xs} color={COLORS.secondary} />
+            <AppIcon name="tag" size={ICON_SIZES.xs} color={colors.secondary} />
             <Text style={styles.categoryChipText}>{product.category_name}</Text>
           </View>
         ) : null}
@@ -301,7 +310,7 @@ export default function ProductDetailScreen({ route, navigation }: any) {
               <AppIcon
                 name="minus"
                 size={ICON_SIZES.sm}
-                color={!canPurchase || quantity <= 1 ? COLORS.textMuted : COLORS.textPrimary}
+                color={!canPurchase || quantity <= 1 ? colors.textMuted : colors.textPrimary}
               />
             </Pressable>
 
@@ -328,8 +337,8 @@ export default function ProductDetailScreen({ route, navigation }: any) {
                 size={ICON_SIZES.sm}
                 color={
                   !canPurchase || quantity >= product.stock
-                    ? COLORS.textMuted
-                    : COLORS.textPrimary
+                    ? colors.textMuted
+                    : colors.textPrimary
                 }
               />
             </Pressable>
@@ -347,7 +356,7 @@ export default function ProductDetailScreen({ route, navigation }: any) {
             <AppIcon
               name="cart"
               size={ICON_SIZES.sm}
-              color={COLORS.textOnPrimary}
+              color={colors.textOnPrimary}
             />
           }
         />
@@ -369,7 +378,7 @@ export default function ProductDetailScreen({ route, navigation }: any) {
         <Card variant="default" padding="lg" style={styles.sectionCard}>
           <SectionHeader
             title={t.marketplace.description}
-            icon={<AppIcon name="book" size={ICON_SIZES.md} color={COLORS.secondary} />}
+            icon={<AppIcon name="book" size={ICON_SIZES.md} color={colors.secondary} />}
           />
           <Text style={styles.description}>{description}</Text>
         </Card>
@@ -385,19 +394,23 @@ export default function ProductDetailScreen({ route, navigation }: any) {
       >
         <View style={styles.shopRow}>
           <View style={styles.shopIconCircle}>
-            <AppIcon name="storefront" size={ICON_SIZES.md} color={COLORS.primary} />
+            <AppIcon
+              name="storefront"
+              size={ICON_SIZES.md}
+              color={isDark ? colors.textPrimary : colors.primary}
+            />
           </View>
           <View style={styles.shopInfo}>
             <Text style={styles.soldByLabel}>{t.marketplace.soldBy}</Text>
             <Text style={styles.shopNameText}>{product.shop_name}</Text>
             {displayShopCity ? (
               <View style={styles.shopCityRow}>
-                <AppIcon name="pin" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
+                <AppIcon name="pin" size={ICON_SIZES.xs} color={colors.textSecondary} />
                 <Text style={styles.shopCityText}>{displayShopCity}</Text>
               </View>
             ) : null}
           </View>
-          <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.textSecondary} />
+          <AppIcon name="chevron-right" size={ICON_SIZES.md} color={colors.textSecondary} />
         </View>
       </Card>
 
@@ -416,167 +429,169 @@ export default function ProductDetailScreen({ route, navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    backgroundColor: COLORS.background,
-  },
-  skeletonWrap: {
-    padding: SPACING.md,
-    gap: SPACING.sm,
-  },
-  content: {
-    padding: SPACING.md,
-  },
-  headerCartBtn: {
-    minWidth: TOUCH_TARGET.min,
-    minHeight: TOUCH_TARGET.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sectionCard: {
-    marginBottom: SPACING.md,
-  },
-  categoryChip: {
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    marginBottom: SPACING.sm,
-  },
-  categoryChipText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.secondary,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  productName: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.sm,
-  },
-  priceBlock: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  priceText: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.primary,
-  },
-  strikePriceText: {
-    ...TYPOGRAPHY.bodyLarge,
-    color: COLORS.textSecondary,
-    textDecorationLine: 'line-through',
-  },
-  unitText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-  stockBadge: {
-    alignSelf: 'flex-start',
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-  },
-  stockText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  qtyRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  qtyLabel: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-  },
-  stepperGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  stepperBtn: {
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surfaceElevated,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepperBtnDisabled: {
-    opacity: OPACITY.disabled,
-  },
-  qtyValue: {
-    minWidth: SPACING.xl,
-    textAlign: 'center',
-    ...TYPOGRAPHY.title,
-    color: COLORS.textPrimary,
-  },
-  viewCartWrap: {
-    marginTop: SPACING.sm,
-  },
-  pressedFade: {
-    opacity: OPACITY.pressed,
-  },
-  description: {
-    ...TYPOGRAPHY.bodyLarge,
-    color: COLORS.textSecondary,
-  },
-  shopCard: {
-    minHeight: TOUCH_TARGET.min,
-  },
-  shopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.md,
-  },
-  shopIconCircle: {
-    width: COMPONENT_SIZES.dayBadgeSize,
-    height: COMPONENT_SIZES.dayBadgeSize,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  shopInfo: {
-    flex: 1,
-    minWidth: 0,
-  },
-  soldByLabel: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  shopNameText: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-    marginTop: SPACING.xxs,
-  },
-  shopCityRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    marginTop: SPACING.xxs,
-  },
-  shopCityText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    centerContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      backgroundColor: colors.background,
+    },
+    skeletonWrap: {
+      padding: SPACING.md,
+      gap: SPACING.sm,
+    },
+    content: {
+      padding: SPACING.md,
+    },
+    headerCartBtn: {
+      minWidth: TOUCH_TARGET.min,
+      minHeight: TOUCH_TARGET.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    sectionCard: {
+      marginBottom: SPACING.md,
+    },
+    categoryChip: {
+      alignSelf: 'flex-start',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.surfaceElevated,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      marginBottom: SPACING.sm,
+    },
+    categoryChipText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.secondary,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    productName: {
+      ...TYPOGRAPHY.heading,
+      color: colors.textPrimary,
+      marginBottom: SPACING.sm,
+    },
+    priceBlock: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+      marginBottom: SPACING.md,
+    },
+    priceText: {
+      ...TYPOGRAPHY.heading,
+      color: colors.primary,
+    },
+    strikePriceText: {
+      ...TYPOGRAPHY.bodyLarge,
+      color: colors.textSecondary,
+      textDecorationLine: 'line-through',
+    },
+    unitText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    stockBadge: {
+      alignSelf: 'flex-start',
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.xs,
+    },
+    stockText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    qtyRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      marginBottom: SPACING.md,
+    },
+    qtyLabel: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+    },
+    stepperGroup: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+    },
+    stepperBtn: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.md,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceElevated,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stepperBtnDisabled: {
+      opacity: OPACITY.disabled,
+    },
+    qtyValue: {
+      minWidth: SPACING.xl,
+      textAlign: 'center',
+      ...TYPOGRAPHY.title,
+      color: colors.textPrimary,
+    },
+    viewCartWrap: {
+      marginTop: SPACING.sm,
+    },
+    pressedFade: {
+      opacity: OPACITY.pressed,
+    },
+    description: {
+      ...TYPOGRAPHY.bodyLarge,
+      color: colors.textSecondary,
+    },
+    shopCard: {
+      minHeight: TOUCH_TARGET.min,
+    },
+    shopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.md,
+    },
+    shopIconCircle: {
+      width: COMPONENT_SIZES.dayBadgeSize,
+      height: COMPONENT_SIZES.dayBadgeSize,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primaryLight,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    shopInfo: {
+      flex: 1,
+      minWidth: 0,
+    },
+    soldByLabel: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    shopNameText: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+      marginTop: SPACING.xxs,
+    },
+    shopCityRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      marginTop: SPACING.xxs,
+    },
+    shopCityText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+  });
+}

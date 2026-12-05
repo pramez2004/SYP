@@ -16,6 +16,8 @@ export type { EmptyStateProps } from './EmptyState';
 export { ErrorState } from './ErrorState';
 export type { ErrorStateProps } from './ErrorState';
 
+export { ProfileAvatarButton, getUserInitials } from './ProfileAvatarButton';
+
 export { RitualStepCard } from './RitualStepCard';
 export type { RitualStepCardProps } from './RitualStepCard';
 

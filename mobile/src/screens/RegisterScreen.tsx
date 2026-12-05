@@ -1,4 +1,4 @@
-import React, { ComponentRef, useRef, useState } from 'react';
+import React, { ComponentRef, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -20,17 +20,18 @@ import { APP_CONFIG } from '../constants/config';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import { extractReadableError } from '../utils/errorMessages';
 import { localizeCity } from '../utils/marketplaceUtils';
 
@@ -38,6 +39,9 @@ export default function RegisterScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { t, language, toggleLanguage } = useLanguage();
   const { register } = useAuth();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const [username, setUsername] = useState('');
@@ -158,7 +162,7 @@ export default function RegisterScreen({ navigation }: any) {
                 <AppIcon
                   name="user"
                   size={ICON_SIZES.sm}
-                  color={role === 'customer' ? COLORS.primaryDark : COLORS.textSecondary}
+                  color={role === 'customer' ? activeOnLightTint : colors.textSecondary}
                 />
                 <Text
                   style={[
@@ -185,7 +189,7 @@ export default function RegisterScreen({ navigation }: any) {
                 <AppIcon
                   name="storefront"
                   size={ICON_SIZES.sm}
-                  color={role === 'seller' ? COLORS.primaryDark : COLORS.textSecondary}
+                  color={role === 'seller' ? activeOnLightTint : colors.textSecondary}
                 />
                 <Text
                   style={[
@@ -304,7 +308,7 @@ export default function RegisterScreen({ navigation }: any) {
                     <AppIcon
                       name="pin"
                       size={ICON_SIZES.sm}
-                      color={isSelected ? COLORS.primaryDark : COLORS.textSecondary}
+                      color={isSelected ? activeOnLightTint : colors.textSecondary}
                     />
                     <Text
                       style={[
@@ -395,133 +399,136 @@ export default function RegisterScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  scrollContent: {
-    flexGrow: 1,
-    paddingHorizontal: SPACING.lg,
-  },
-  innerWrap: {
-    width: '100%',
-    maxWidth: COMPONENT_SIZES.authCardMaxWidth,
-    alignSelf: 'center',
-  },
-  header: {
-    marginBottom: SPACING.lg,
-  },
-  title: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.primary,
-  },
-  subtitle: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xs,
-  },
-  sectionCard: {
-    marginBottom: SPACING.md,
-  },
-  sectionHeader: {
-    marginBottom: SPACING.md,
-  },
-  sectionTitle: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.secondary,
-  },
-  fieldLabel: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.medium,
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.xs,
-  },
-  roleContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  roleOption: {
-    flex: 1,
-    minWidth: COMPONENT_SIZES.roleOptionMinWidth,
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    borderWidth: BORDER_WIDTH.medium,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.sm,
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  roleOptionSelected: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primaryLight,
-  },
-  roleOptionText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textSecondary,
-    flexShrink: 1,
-    textAlign: 'center',
-  },
-  roleOptionTextSelected: {
-    color: COLORS.primaryDark,
-  },
-  nameRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-  },
-  halfCol: {
-    flex: 1,
-    minWidth: COMPONENT_SIZES.halfInputMinWidth,
-  },
-  lastInput: {
-    marginBottom: 0,
-  },
-  cityChips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-  },
-  cityChip: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    borderWidth: BORDER_WIDTH.medium,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-    backgroundColor: COLORS.surfaceElevated,
-  },
-  cityChipSelected: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primaryLight,
-  },
-  cityChipText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.medium,
-    color: COLORS.textSecondary,
-  },
-  cityChipTextSelected: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  controlPressed: {
-    opacity: OPACITY.pressed,
-  },
-  submitWrap: {
-    marginTop: SPACING.xs,
-    marginBottom: SPACING.sm,
-  },
-  footerAction: {
-    alignItems: 'center',
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    scrollContent: {
+      flexGrow: 1,
+      paddingHorizontal: SPACING.lg,
+    },
+    innerWrap: {
+      width: '100%',
+      maxWidth: COMPONENT_SIZES.authCardMaxWidth,
+      alignSelf: 'center',
+    },
+    header: {
+      marginBottom: SPACING.lg,
+    },
+    title: {
+      ...TYPOGRAPHY.heading,
+      color: colors.primary,
+    },
+    subtitle: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginTop: SPACING.xs,
+    },
+    sectionCard: {
+      marginBottom: SPACING.md,
+    },
+    sectionHeader: {
+      marginBottom: SPACING.md,
+    },
+    sectionTitle: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.secondary,
+    },
+    fieldLabel: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.medium,
+      color: colors.textPrimary,
+      marginBottom: SPACING.xs,
+    },
+    roleContainer: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+      marginBottom: SPACING.md,
+    },
+    roleOption: {
+      flex: 1,
+      minWidth: COMPONENT_SIZES.roleOptionMinWidth,
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.sm,
+      backgroundColor: colors.surfaceElevated,
+    },
+    roleOptionSelected: {
+      borderColor: colors.primary,
+      backgroundColor: colors.primaryLight,
+    },
+    roleOptionText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textSecondary,
+      flexShrink: 1,
+      textAlign: 'center',
+    },
+    roleOptionTextSelected: {
+      color: activeOnLightTint,
+    },
+    nameRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+    },
+    halfCol: {
+      flex: 1,
+      minWidth: COMPONENT_SIZES.halfInputMinWidth,
+    },
+    lastInput: {
+      marginBottom: 0,
+    },
+    cityChips: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+    },
+    cityChip: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.xs,
+      backgroundColor: colors.surfaceElevated,
+    },
+    cityChipSelected: {
+      borderColor: colors.primary,
+      backgroundColor: colors.primaryLight,
+    },
+    cityChipText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.medium,
+      color: colors.textSecondary,
+    },
+    cityChipTextSelected: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    controlPressed: {
+      opacity: OPACITY.pressed,
+    },
+    submitWrap: {
+      marginTop: SPACING.xs,
+      marginBottom: SPACING.sm,
+    },
+    footerAction: {
+      alignItems: 'center',
+    },
+  });
+}

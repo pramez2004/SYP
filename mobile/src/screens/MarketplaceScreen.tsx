@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -18,6 +18,7 @@ import {
   AppIcon,
   EmptyState,
   ErrorState,
+  ProfileAvatarButton,
   ScreenHeader,
   SkeletonCard,
 } from '../components/ui';
@@ -25,16 +26,17 @@ import { APP_CONFIG } from '../constants/config';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import {
   getCategories,
   getProducts,
@@ -53,6 +55,10 @@ type ViewMode = 'products' | 'shops';
 export default function MarketplaceScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { t, language } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  const activeOnSurfaceTint = isDark ? colors.primary : colors.primaryDark;
 
   const [mode, setMode] = useState<ViewMode>('products');
   const [searchQuery, setSearchQuery] = useState('');
@@ -169,7 +175,7 @@ export default function MarketplaceScreen({ navigation }: any) {
           pressed && styles.pressedFade,
         ]}
       >
-        <AppIcon name="sparkle" size={ICON_SIZES.md} color={COLORS.secondary} />
+        <AppIcon name="sparkle" size={ICON_SIZES.md} color={colors.secondary} />
       </Pressable>
 
       <Pressable
@@ -183,7 +189,11 @@ export default function MarketplaceScreen({ navigation }: any) {
           pressed && styles.pressedFade,
         ]}
       >
-        <AppIcon name="cart" size={ICON_SIZES.md} color={COLORS.primary} />
+        <AppIcon
+          name="cart"
+          size={ICON_SIZES.md}
+          color={isDark ? colors.textPrimary : colors.primary}
+        />
         {cartCount > 0 ? (
           <View style={styles.cartBadge}>
             <Text maxFontSizeMultiplier={1.2} style={styles.cartBadgeText}>
@@ -192,6 +202,8 @@ export default function MarketplaceScreen({ navigation }: any) {
           </View>
         ) : null}
       </Pressable>
+
+      <ProfileAvatarButton />
     </View>
   );
 
@@ -235,7 +247,7 @@ export default function MarketplaceScreen({ navigation }: any) {
           <AppIcon
             name="package"
             size={ICON_SIZES.sm}
-            color={mode === 'products' ? COLORS.primaryDark : COLORS.textSecondary}
+            color={mode === 'products' ? activeOnSurfaceTint : colors.textSecondary}
           />
           <Text
             numberOfLines={1}
@@ -262,7 +274,7 @@ export default function MarketplaceScreen({ navigation }: any) {
           <AppIcon
             name="storefront"
             size={ICON_SIZES.sm}
-            color={mode === 'shops' ? COLORS.primaryDark : COLORS.textSecondary}
+            color={mode === 'shops' ? activeOnSurfaceTint : colors.textSecondary}
           />
           <Text
             numberOfLines={1}
@@ -278,12 +290,12 @@ export default function MarketplaceScreen({ navigation }: any) {
 
       {/* Search Bar */}
       <View style={styles.searchBar}>
-        <AppIcon name="search" size={ICON_SIZES.sm} color={COLORS.textSecondary} />
+        <AppIcon name="search" size={ICON_SIZES.sm} color={colors.textSecondary} />
         <RNTextInput
           value={searchQuery}
           onChangeText={setSearchQuery}
           placeholder={t.marketplace.searchPlaceholder}
-          placeholderTextColor={COLORS.textMuted}
+          placeholderTextColor={colors.textMuted}
           returnKeyType="search"
           accessibilityLabel={t.marketplace.searchPlaceholder}
           style={styles.searchInput}
@@ -298,7 +310,7 @@ export default function MarketplaceScreen({ navigation }: any) {
               pressed && styles.pressedFade,
             ]}
           >
-            <AppIcon name="close" size={ICON_SIZES.sm} color={COLORS.textSecondary} />
+            <AppIcon name="close" size={ICON_SIZES.sm} color={colors.textSecondary} />
           </Pressable>
         ) : null}
       </View>
@@ -347,7 +359,7 @@ export default function MarketplaceScreen({ navigation }: any) {
               <AppIcon
                 name="pin"
                 size={ICON_SIZES.xs}
-                color={isSelected ? COLORS.primaryDark : COLORS.textSecondary}
+                color={isSelected ? activeOnLightTint : colors.textSecondary}
               />
               <Text
                 numberOfLines={1}
@@ -423,7 +435,7 @@ export default function MarketplaceScreen({ navigation }: any) {
       {mode === 'products' && smartMatchQuery ? (
         <View style={styles.smartMatchBanner}>
           <View style={styles.smartMatchIcon}>
-            <AppIcon name="sparkle" size={ICON_SIZES.sm} color={COLORS.secondary} />
+            <AppIcon name="sparkle" size={ICON_SIZES.sm} color={colors.secondary} />
           </View>
           <View style={styles.smartMatchTextCol}>
             <Text style={styles.smartMatchTitle}>
@@ -474,8 +486,8 @@ export default function MarketplaceScreen({ navigation }: any) {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={onRefresh}
-              colors={[COLORS.primary]}
-              tintColor={COLORS.primary}
+              colors={[colors.primary]}
+              tintColor={colors.primary}
             />
           }
           renderItem={({ item }) => (
@@ -520,8 +532,8 @@ export default function MarketplaceScreen({ navigation }: any) {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={onRefresh}
-              colors={[COLORS.primary]}
-              tintColor={COLORS.primary}
+              colors={[colors.primary]}
+              tintColor={colors.primary}
             />
           }
           renderItem={({ item }) => (
@@ -556,189 +568,194 @@ export default function MarketplaceScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  skeletonList: {
-    paddingHorizontal: SPACING.md,
-    gap: SPACING.sm,
-  },
-  listContent: {
-    paddingHorizontal: SPACING.md,
-    flexGrow: 1,
-  },
-  controlsWrap: {
-    marginBottom: SPACING.sm,
-    gap: SPACING.sm,
-  },
-  modeToggleWrap: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    padding: SPACING.xs,
-    gap: SPACING.xs,
-  },
-  modeTab: {
-    flex: 1,
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    borderRadius: BORDER_RADIUS.sm,
-    paddingHorizontal: SPACING.sm,
-  },
-  modeTabActive: {
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.primary,
-  },
-  modeTabText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  modeTabTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  searchBar: {
-    minHeight: COMPONENT_SIZES.inputMinHeight,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingLeft: SPACING.md,
-    paddingRight: SPACING.xs,
-    gap: SPACING.sm,
-  },
-  searchInput: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: TOUCH_TARGET.min,
-    ...TYPOGRAPHY.bodyLarge,
-    color: COLORS.textPrimary,
-  },
-  clearBtn: {
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  chipsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-  },
-  filterChip: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-  },
-  filterChipActive: {
-    backgroundColor: COLORS.primaryLight,
-    borderColor: COLORS.primary,
-    borderWidth: BORDER_WIDTH.medium,
-  },
-  filterChipText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  filterChipTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  pressedFade: {
-    opacity: OPACITY.pressed,
-  },
-  headerCartBtn: {
-    minWidth: TOUCH_TARGET.min,
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    paddingHorizontal: SPACING.sm,
-  },
-  cartBadge: {
-    minWidth: COMPONENT_SIZES.checkboxSize,
-    height: COMPONENT_SIZES.checkboxSize,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: SPACING.xs,
-  },
-  cartBadgeText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.textOnPrimary,
-  },
-  headerActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-  },
-  headerAiBtn: {
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.medallionBg,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.medallionRing,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  smartMatchBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    backgroundColor: COLORS.medallionBg,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.medallionRing,
-    borderRadius: BORDER_RADIUS.md,
-    padding: SPACING.sm,
-  },
-  smartMatchIcon: {
-    width: 32,
-    height: 32,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  smartMatchTextCol: {
-    flex: 1,
-    minWidth: 0,
-  },
-  smartMatchTitle: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primaryDark,
-  },
-  smartMatchSub: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.secondary,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  const activeOnSurfaceTint = isDark ? colors.primary : colors.primaryDark;
+  const solidPrimaryBg = isDark ? colors.primaryDark : colors.primary;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    skeletonList: {
+      paddingHorizontal: SPACING.md,
+      gap: SPACING.sm,
+    },
+    listContent: {
+      paddingHorizontal: SPACING.md,
+      flexGrow: 1,
+    },
+    controlsWrap: {
+      marginBottom: SPACING.sm,
+      gap: SPACING.sm,
+    },
+    modeToggleWrap: {
+      flexDirection: 'row',
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      padding: SPACING.xs,
+      gap: SPACING.xs,
+    },
+    modeTab: {
+      flex: 1,
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      borderRadius: BORDER_RADIUS.sm,
+      paddingHorizontal: SPACING.sm,
+    },
+    modeTabActive: {
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.primary,
+    },
+    modeTabText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    modeTabTextActive: {
+      color: activeOnSurfaceTint,
+      fontWeight: FONT_WEIGHTS.bold,
+    },
+    searchBar: {
+      minHeight: COMPONENT_SIZES.inputMinHeight,
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingLeft: SPACING.md,
+      paddingRight: SPACING.xs,
+      gap: SPACING.sm,
+    },
+    searchInput: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: TOUCH_TARGET.min,
+      ...TYPOGRAPHY.bodyLarge,
+      color: colors.textPrimary,
+    },
+    clearBtn: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    chipsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+    },
+    filterChip: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.xs,
+    },
+    filterChipActive: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+      borderWidth: BORDER_WIDTH.medium,
+    },
+    filterChipText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    filterChipTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    pressedFade: {
+      opacity: OPACITY.pressed,
+    },
+    headerCartBtn: {
+      minWidth: TOUCH_TARGET.min,
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      paddingHorizontal: SPACING.sm,
+    },
+    cartBadge: {
+      minWidth: COMPONENT_SIZES.checkboxSize,
+      height: COMPONENT_SIZES.checkboxSize,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: solidPrimaryBg,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: SPACING.xs,
+    },
+    cartBadgeText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textOnPrimary,
+    },
+    headerActionsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+    },
+    headerAiBtn: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.medallionBg,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionRing,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    smartMatchBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      backgroundColor: colors.medallionBg,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionRing,
+      borderRadius: BORDER_RADIUS.md,
+      padding: SPACING.sm,
+    },
+    smartMatchIcon: {
+      width: 32,
+      height: 32,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    smartMatchTextCol: {
+      flex: 1,
+      minWidth: 0,
+    },
+    smartMatchTitle: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: isDark ? colors.textPrimary : colors.primaryDark,
+    },
+    smartMatchSub: {
+      ...TYPOGRAPHY.caption,
+      color: colors.secondary,
+    },
+  });
+}

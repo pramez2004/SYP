@@ -1,21 +1,29 @@
-import React from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { ActivityIndicator, PixelRatio, StyleSheet, Text, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import {
+  NavigatorScreenParams,
+  createNavigationContainerRef,
+} from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ProfileNavigationTarget } from '../components/profile/ProfileContent';
+import { ProfileDrawer } from '../components/profile/ProfileDrawer';
 import { AppIcon } from '../components/ui';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   SPACING,
+  ThemeColors,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { ProfileDrawerProvider } from '../context/ProfileDrawerContext';
+import { useTheme } from '../context/ThemeContext';
 
 // Screens (Sprints 1–5)
 import AdminDashboardScreen from '../screens/AdminDashboardScreen';
@@ -33,7 +41,6 @@ import MyProductsScreen from '../screens/MyProductsScreen';
 import MyShopScreen from '../screens/MyShopScreen';
 import OrdersScreen from '../screens/OrdersScreen';
 import ProductDetailScreen from '../screens/ProductDetailScreen';
-import ProfileScreen from '../screens/ProfileScreen';
 import RegisterScreen from '../screens/RegisterScreen';
 import RitualDetailScreen from '../screens/RitualDetailScreen';
 import RitualsScreen from '../screens/RitualsScreen';
@@ -51,11 +58,10 @@ export type MainTabParamList = {
   CalendarTab: undefined;
   MarketplaceTab: undefined;
   OrdersTab: { justPlacedCount?: number } | undefined;
-  ProfileTab: undefined;
 };
 
 export type AppStackParamList = {
-  MainTabs: undefined;
+  MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
   FestivalDetail: { slug: string };
   Rituals: undefined;
   RitualDetail: { slug: string };
@@ -81,14 +87,24 @@ const AuthStack = createNativeStackNavigator<AuthStackParamList>();
 const AppStack = createNativeStackNavigator<AppStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
+export const navigationRef = createNavigationContainerRef<AppStackParamList>();
+
 const TAB_LABEL_MAX_SCALE = 1.35;
 
-function TabBarLabel({ label, color }: { label: string; color: string }) {
+function TabBarLabel({
+  label,
+  color,
+  style,
+}: {
+  label: string;
+  color: string;
+  style: object;
+}) {
   return (
     <Text
       numberOfLines={1}
       maxFontSizeMultiplier={TAB_LABEL_MAX_SCALE}
-      style={[styles.tabLabel, { color }]}
+      style={[style, { color }]}
     >
       {label}
     </Text>
@@ -99,6 +115,8 @@ function MainTabNavigator() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { t } = useLanguage();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
 
   const isSeller = user?.role === 'seller';
   const bottomPadding = Math.max(insets.bottom, SPACING.sm);
@@ -111,16 +129,16 @@ function MainTabNavigator() {
       screenOptions={{
         headerShown: false,
         animation: 'none',
-        tabBarActiveTintColor: COLORS.primary,
-        tabBarInactiveTintColor: COLORS.textSecondary,
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.textSecondary,
         tabBarItemStyle: {
           minWidth: 0,
           paddingHorizontal: 0,
         },
         tabBarStyle: {
-          backgroundColor: COLORS.surface,
+          backgroundColor: colors.surface,
           borderTopWidth: BORDER_WIDTH.hairline,
-          borderTopColor: COLORS.divider,
+          borderTopColor: colors.divider,
           height: tabBarHeight,
           paddingBottom: bottomPadding,
           paddingTop: SPACING.xs,
@@ -134,7 +152,7 @@ function MainTabNavigator() {
         options={{
           tabBarAccessibilityLabel: t.tabs.home,
           tabBarLabel: ({ color }) => (
-            <TabBarLabel label={t.tabs.home} color={color} />
+            <TabBarLabel label={t.tabs.home} color={color} style={styles.tabLabel} />
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
@@ -151,7 +169,7 @@ function MainTabNavigator() {
         options={{
           tabBarAccessibilityLabel: t.tabs.calendar,
           tabBarLabel: ({ color }) => (
-            <TabBarLabel label={t.tabs.calendar} color={color} />
+            <TabBarLabel label={t.tabs.calendar} color={color} style={styles.tabLabel} />
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
@@ -168,7 +186,7 @@ function MainTabNavigator() {
         options={{
           tabBarAccessibilityLabel: t.tabs.marketplace,
           tabBarLabel: ({ color }) => (
-            <TabBarLabel label={t.tabs.marketplace} color={color} />
+            <TabBarLabel label={t.tabs.marketplace} color={color} style={styles.tabLabel} />
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
@@ -185,28 +203,11 @@ function MainTabNavigator() {
         options={{
           tabBarAccessibilityLabel: t.tabs.orders,
           tabBarLabel: ({ color }) => (
-            <TabBarLabel label={t.tabs.orders} color={color} />
+            <TabBarLabel label={t.tabs.orders} color={color} style={styles.tabLabel} />
           ),
           tabBarIcon: ({ focused, color }) => (
             <AppIcon
               name={focused ? 'orders-filled' : 'orders'}
-              size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
-              color={color}
-            />
-          ),
-        }}
-      />
-      <Tab.Screen
-        name="ProfileTab"
-        component={ProfileScreen}
-        options={{
-          tabBarAccessibilityLabel: t.tabs.profile,
-          tabBarLabel: ({ color }) => (
-            <TabBarLabel label={t.tabs.profile} color={color} />
-          ),
-          tabBarIcon: ({ focused, color }) => (
-            <AppIcon
-              name={focused ? 'user-filled' : 'user'}
               size={focused ? ICON_SIZES.brand : ICON_SIZES.md}
               color={color}
             />
@@ -220,17 +221,30 @@ function MainTabNavigator() {
 export default function AppNavigator() {
   const { isAuthenticated, isLoading } = useAuth();
   const { t } = useLanguage();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const handleDrawerNavigate = useCallback((target: ProfileNavigationTarget) => {
+    if (!navigationRef.isReady()) {
+      return;
+    }
+    if (target === 'OrdersTab') {
+      navigationRef.navigate('MainTabs', { screen: 'OrdersTab' });
+      return;
+    }
+    navigationRef.navigate(target);
+  }, []);
 
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
         <View style={styles.loadingBadge}>
-          <AppIcon name="flame" size={ICON_SIZES.xl} color={COLORS.primary} />
+          <AppIcon name="flame" size={ICON_SIZES.xl} color={colors.primary} />
         </View>
         <Text style={styles.loadingTitle}>{t.app.name}</Text>
         <ActivityIndicator
           size="large"
-          color={COLORS.primary}
+          color={colors.primary}
           style={styles.loadingSpinner}
         />
       </View>
@@ -253,121 +267,127 @@ export default function AppNavigator() {
   }
 
   return (
-    <AppStack.Navigator
-      screenOptions={{
-        headerStyle: {
-          backgroundColor: COLORS.surface,
-        },
-        headerTintColor: COLORS.primary,
-        headerTitleStyle: {
-          ...TYPOGRAPHY.subtitle,
-          fontWeight: FONT_WEIGHTS.bold,
-          color: COLORS.textPrimary,
-        },
-        headerShadowVisible: false,
-        headerBackTitle: t.common.back,
-      }}
-    >
-      <AppStack.Screen
-        name="MainTabs"
-        component={MainTabNavigator}
-        options={{ headerShown: false }}
-      />
-      <AppStack.Screen
-        name="FestivalDetail"
-        component={FestivalDetailScreen}
-        options={{ title: t.festivals.title }}
-      />
-      <AppStack.Screen
-        name="Rituals"
-        component={RitualsScreen}
-        options={{ title: t.rituals.screenTitle }}
-      />
-      <AppStack.Screen
-        name="RitualDetail"
-        component={RitualDetailScreen}
-        options={{ title: t.rituals.detailTitle }}
-      />
-      <AppStack.Screen
-        name="ShopDetail"
-        component={ShopDetailScreen}
-        options={{ title: t.marketplace.shopDetailTitle }}
-      />
-      <AppStack.Screen
-        name="ProductDetail"
-        component={ProductDetailScreen}
-        options={{ title: t.marketplace.productDetailTitle }}
-      />
-      <AppStack.Screen
-        name="Cart"
-        component={CartScreen}
-        options={{ title: t.cart.title }}
-      />
-      <AppStack.Screen
-        name="AiAssistant"
-        component={AiAssistantScreen}
-        options={{ title: t.ai.screenTitle }}
-      />
-      <AppStack.Screen
-        name="SellerOrders"
-        component={SellerOrdersScreen}
-        options={{ title: t.orders.incomingOrders }}
-      />
-      <AppStack.Screen
-        name="MyShop"
-        component={MyShopScreen}
-        options={{ title: t.seller.myShop }}
-      />
-      <AppStack.Screen
-        name="MyProducts"
-        component={MyProductsScreen}
-        options={{ title: t.seller.myProducts }}
-      />
-      <AppStack.Screen
-        name="AdminDashboard"
-        component={AdminDashboardScreen}
-        options={{ title: t.admin.platformOverview }}
-      />
-      <AppStack.Screen
-        name="AdminShops"
-        component={AdminShopsScreen}
-        options={{ title: t.admin.shopApprovals }}
-      />
-      <AppStack.Screen
-        name="AdminUsers"
-        component={AdminUsersScreen}
-        options={{ title: t.admin.manageUsers }}
-      />
-    </AppStack.Navigator>
+    <ProfileDrawerProvider>
+      <AppStack.Navigator
+        screenOptions={{
+          headerStyle: {
+            backgroundColor: colors.surface,
+          },
+          headerTintColor: colors.primary,
+          headerTitleStyle: {
+            ...TYPOGRAPHY.subtitle,
+            fontWeight: FONT_WEIGHTS.bold,
+            color: colors.textPrimary,
+          },
+          headerShadowVisible: false,
+          headerBackTitle: t.common.back,
+        }}
+      >
+        <AppStack.Screen
+          name="MainTabs"
+          component={MainTabNavigator}
+          options={{ headerShown: false }}
+        />
+        <AppStack.Screen
+          name="FestivalDetail"
+          component={FestivalDetailScreen}
+          options={{ title: t.festivals.title }}
+        />
+        <AppStack.Screen
+          name="Rituals"
+          component={RitualsScreen}
+          options={{ title: t.rituals.screenTitle }}
+        />
+        <AppStack.Screen
+          name="RitualDetail"
+          component={RitualDetailScreen}
+          options={{ title: t.rituals.detailTitle }}
+        />
+        <AppStack.Screen
+          name="ShopDetail"
+          component={ShopDetailScreen}
+          options={{ title: t.marketplace.shopDetailTitle }}
+        />
+        <AppStack.Screen
+          name="ProductDetail"
+          component={ProductDetailScreen}
+          options={{ title: t.marketplace.productDetailTitle }}
+        />
+        <AppStack.Screen
+          name="Cart"
+          component={CartScreen}
+          options={{ title: t.cart.title }}
+        />
+        <AppStack.Screen
+          name="AiAssistant"
+          component={AiAssistantScreen}
+          options={{ title: t.ai.screenTitle }}
+        />
+        <AppStack.Screen
+          name="SellerOrders"
+          component={SellerOrdersScreen}
+          options={{ title: t.orders.incomingOrders }}
+        />
+        <AppStack.Screen
+          name="MyShop"
+          component={MyShopScreen}
+          options={{ title: t.seller.myShop }}
+        />
+        <AppStack.Screen
+          name="MyProducts"
+          component={MyProductsScreen}
+          options={{ title: t.seller.myProducts }}
+        />
+        <AppStack.Screen
+          name="AdminDashboard"
+          component={AdminDashboardScreen}
+          options={{ title: t.admin.platformOverview }}
+        />
+        <AppStack.Screen
+          name="AdminShops"
+          component={AdminShopsScreen}
+          options={{ title: t.admin.shopApprovals }}
+        />
+        <AppStack.Screen
+          name="AdminUsers"
+          component={AdminUsersScreen}
+          options={{ title: t.admin.manageUsers }}
+        />
+      </AppStack.Navigator>
+
+      <ProfileDrawer onNavigate={handleDrawerNavigate} />
+    </ProfileDrawerProvider>
   );
 }
 
-const styles = StyleSheet.create({
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: COLORS.background,
-    padding: SPACING.lg,
-  },
-  loadingBadge: {
-    width: COMPONENT_SIZES.badgeContainerSize,
-    height: COMPONENT_SIZES.badgeContainerSize,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primaryLight,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: SPACING.sm,
-  },
-  loadingTitle: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.primary,
-  },
-  loadingSpinner: {
-    marginTop: SPACING.md,
-  },
-  tabLabel: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    loadingContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: colors.background,
+      padding: SPACING.lg,
+    },
+    loadingBadge: {
+      width: COMPONENT_SIZES.badgeContainerSize,
+      height: COMPONENT_SIZES.badgeContainerSize,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primaryLight,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginBottom: SPACING.sm,
+    },
+    loadingTitle: {
+      ...TYPOGRAPHY.heading,
+      color: colors.primary,
+    },
+    loadingSpinner: {
+      marginTop: SPACING.md,
+    },
+    tabLabel: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+  });
+}

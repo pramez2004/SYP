@@ -1,17 +1,18 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   SHADOWS,
   SPACING,
+  ThemeColors,
   TYPOGRAPHY,
 } from '../../constants/theme';
 import { useLanguage } from '../../context/LanguageContext';
+import { useTheme } from '../../context/ThemeContext';
 import { FestivalSummary } from '../../types/api';
 import { getBsMonthName, toNepaliDigits } from '../../utils/bsCalendar';
 import { getDayFromIsoDate } from '../../utils/dateUtils';
@@ -34,6 +35,9 @@ export function FestivalMetaChips({
   featuredLabel,
   style,
 }: FestivalMetaChipsProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const safeTradition = traditionLabel?.trim();
   const showTradition = Boolean(safeTradition);
   const showHoliday = isNationalHoliday && Boolean(holidayLabel);
@@ -50,7 +54,7 @@ export function FestivalMetaChips({
           <AppIcon
             name="tag"
             size={ICON_SIZES.xs}
-            color={COLORS.secondary}
+            color={colors.secondary}
           />
           <Text style={styles.traditionText}>{safeTradition}</Text>
         </View>
@@ -61,7 +65,7 @@ export function FestivalMetaChips({
           <AppIcon
             name="flag"
             size={ICON_SIZES.xs}
-            color={COLORS.textSecondary}
+            color={colors.textSecondary}
           />
           <Text style={styles.holidayText}>{holidayLabel}</Text>
         </View>
@@ -72,7 +76,7 @@ export function FestivalMetaChips({
           <AppIcon
             name="star"
             size={ICON_SIZES.xs}
-            color={COLORS.statusTomorrowText}
+            color={colors.statusTomorrowText}
           />
           <Text style={styles.featuredText}>{featuredLabel}</Text>
         </View>
@@ -107,6 +111,9 @@ export function FestivalListCard({
   onPress,
 }: FestivalListCardProps) {
   const { language } = useLanguage();
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   const hasBsDateParts =
     Number.isFinite(festival.bs_month) &&
     festival.bs_month >= 1 &&
@@ -189,127 +196,129 @@ export function FestivalListCard({
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    marginHorizontal: SPACING.lg,
-    marginBottom: SPACING.sm,
-    borderRadius: BORDER_RADIUS.lg,
-    backgroundColor: COLORS.surface,
-    ...SHADOWS.sm,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.md,
-  },
-  medallionOuter: {
-    width: COMPONENT_SIZES.medallionSize,
-    height: COMPONENT_SIZES.medallionSize,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.medallionBg,
-    borderWidth: BORDER_WIDTH.medium,
-    borderColor: COLORS.medallionRing,
-    padding: SPACING.xs - 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  medallionInner: {
-    width: '100%',
-    height: '100%',
-    borderRadius: BORDER_RADIUS.full,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.medallionInnerRing,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: SPACING.xxs,
-  },
-  medallionMonth: {
-    fontSize: 9.5,
-    lineHeight: 11,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.secondary,
-    textAlign: 'center',
-  },
-  medallionDay: {
-    ...TYPOGRAPHY.subtitle,
-    lineHeight: 20,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.statusUpcomingText,
-    textAlign: 'center',
-  },
-  infoCol: {
-    flex: 1,
-    minWidth: 0,
-  },
-  topRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    marginBottom: SPACING.xs,
-  },
-  name: {
-    ...TYPOGRAPHY.subtitle,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.textPrimary,
-    flexGrow: 1,
-    flexShrink: 1,
-    minWidth: COMPONENT_SIZES.cardTitleMinWidth,
-  },
-  dateLine: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xxs,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.xs,
-    marginTop: SPACING.sm,
-  },
-  traditionChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.medallionInnerRing,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  traditionText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.secondary,
-  },
-  holidayChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.surfaceElevated,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  holidayText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  featuredChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.accentLight,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  featuredText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.statusTomorrowText,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    card: {
+      marginHorizontal: SPACING.lg,
+      marginBottom: SPACING.sm,
+      borderRadius: BORDER_RADIUS.lg,
+      backgroundColor: colors.surface,
+      ...SHADOWS.sm,
+    },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.md,
+    },
+    medallionOuter: {
+      width: COMPONENT_SIZES.medallionSize,
+      height: COMPONENT_SIZES.medallionSize,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.medallionBg,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: colors.medallionRing,
+      padding: SPACING.xs - 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    medallionInner: {
+      width: '100%',
+      height: '100%',
+      borderRadius: BORDER_RADIUS.full,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionInnerRing,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: SPACING.xxs,
+    },
+    medallionMonth: {
+      fontSize: 9.5,
+      lineHeight: 11,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.secondary,
+      textAlign: 'center',
+    },
+    medallionDay: {
+      ...TYPOGRAPHY.subtitle,
+      lineHeight: 20,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.statusUpcomingText,
+      textAlign: 'center',
+    },
+    infoCol: {
+      flex: 1,
+      minWidth: 0,
+    },
+    topRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      marginBottom: SPACING.xs,
+    },
+    name: {
+      ...TYPOGRAPHY.subtitle,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textPrimary,
+      flexGrow: 1,
+      flexShrink: 1,
+      minWidth: COMPONENT_SIZES.cardTitleMinWidth,
+    },
+    dateLine: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginTop: SPACING.xxs,
+    },
+    metaRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.xs,
+      marginTop: SPACING.sm,
+    },
+    traditionChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionInnerRing,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+      borderRadius: BORDER_RADIUS.full,
+    },
+    traditionText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.secondary,
+    },
+    holidayChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.surfaceElevated,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+      borderRadius: BORDER_RADIUS.full,
+    },
+    holidayText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    featuredChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.accentLight,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+      borderRadius: BORDER_RADIUS.full,
+    },
+    featuredText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.statusTomorrowText,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+  });
+}

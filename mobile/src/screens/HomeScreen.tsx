@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -18,23 +18,25 @@ import {
   AppIcon,
   EmptyState,
   ErrorState,
+  ProfileAvatarButton,
   ScreenHeader,
   SectionHeader,
 } from '../components/ui';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SHADOWS,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import {
   getFestivalDetail,
   getTodayFestivals,
@@ -48,6 +50,8 @@ export default function HomeScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { t, language, toggleLanguage } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const [selectedTradition, setSelectedTradition] =
     useState<TraditionFilterValue>('all');
@@ -170,7 +174,7 @@ export default function HomeScreen({ navigation }: any) {
                 <AppIcon
                   name={isHeroToday ? 'flame' : 'star'}
                   size={ICON_SIZES.xs}
-                  color={COLORS.statusUpcomingText}
+                  color={colors.statusUpcomingText}
                 />
                 <Text style={styles.heroEyebrowText}>{eyebrowText}</Text>
               </View>
@@ -186,7 +190,7 @@ export default function HomeScreen({ navigation }: any) {
                   <AppIcon
                     name="flag"
                     size={ICON_SIZES.xs}
-                    color={COLORS.textOnPrimary}
+                    color={colors.textOnPrimary}
                   />
                   <Text style={styles.heroHolidayText}>
                     {t.festivals.holiday}
@@ -216,7 +220,7 @@ export default function HomeScreen({ navigation }: any) {
                 <AppIcon
                   name="chevron-right"
                   size={ICON_SIZES.sm}
-                  color={COLORS.textOnPrimary}
+                  color={colors.textOnSecondary}
                 />
               </View>
             </View>
@@ -243,7 +247,7 @@ export default function HomeScreen({ navigation }: any) {
               <AppIcon
                 name="calendar"
                 size={ICON_SIZES.xs}
-                color={COLORS.statusUpcomingText}
+                color={colors.statusUpcomingText}
               />
               <Text style={styles.heroEyebrowText}>{t.app.name}</Text>
             </View>
@@ -262,7 +266,7 @@ export default function HomeScreen({ navigation }: any) {
               <AppIcon
                 name="chevron-right"
                 size={ICON_SIZES.sm}
-                color={COLORS.textOnPrimary}
+                color={colors.textOnSecondary}
               />
             </View>
           </View>
@@ -280,19 +284,22 @@ export default function HomeScreen({ navigation }: any) {
         titleStyle={styles.homeTitle}
         subtitle={t.app.tagline}
         rightAccessory={
-          <Pressable
-            onPress={toggleLanguage}
-            accessibilityRole="button"
-            accessibilityLabel={t.profile.switchLanguage}
-            style={({ pressed }) => [
-              styles.langMedallion,
-              pressed && styles.langMedallionPressed,
-            ]}
-          >
-            <Text maxFontSizeMultiplier={1.25} style={styles.langMedallionText}>
-              {t.profile.switchShort}
-            </Text>
-          </Pressable>
+          <View style={styles.headerActions}>
+            <Pressable
+              onPress={toggleLanguage}
+              accessibilityRole="button"
+              accessibilityLabel={t.profile.switchLanguage}
+              style={({ pressed }) => [
+                styles.langMedallion,
+                pressed && styles.langMedallionPressed,
+              ]}
+            >
+              <Text maxFontSizeMultiplier={1.25} style={styles.langMedallionText}>
+                {t.profile.switchShort}
+              </Text>
+            </Pressable>
+            <ProfileAvatarButton />
+          </View>
         }
       />
 
@@ -309,7 +316,7 @@ export default function HomeScreen({ navigation }: any) {
           ]}
         >
           <View style={styles.saathiMedallion}>
-            <AppIcon name="sparkle" size={ICON_SIZES.md} color={COLORS.primary} />
+            <AppIcon name="sparkle" size={ICON_SIZES.md} color={colors.primary} />
           </View>
           <View style={styles.saathiTextWrap}>
             <Text numberOfLines={1} style={styles.saathiEyebrow}>
@@ -322,7 +329,7 @@ export default function HomeScreen({ navigation }: any) {
               {t.ai.homeBannerSubtitle}
             </Text>
           </View>
-          <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.secondary} />
+          <AppIcon name="chevron-right" size={ICON_SIZES.md} color={colors.secondary} />
         </Pressable>
       ) : null}
 
@@ -337,7 +344,7 @@ export default function HomeScreen({ navigation }: any) {
           ]}
         >
           <View style={styles.saathiMedallion}>
-            <AppIcon name="flame" size={ICON_SIZES.md} color={COLORS.secondary} />
+            <AppIcon name="flame" size={ICON_SIZES.md} color={colors.secondary} />
           </View>
           <View style={styles.saathiTextWrap}>
             <Text numberOfLines={1} style={styles.saathiEyebrow}>
@@ -350,7 +357,7 @@ export default function HomeScreen({ navigation }: any) {
               {t.rituals.homeBannerSubtitle}
             </Text>
           </View>
-          <AppIcon name="chevron-right" size={ICON_SIZES.md} color={COLORS.secondary} />
+          <AppIcon name="chevron-right" size={ICON_SIZES.md} color={colors.secondary} />
         </Pressable>
       ) : null}
 
@@ -362,7 +369,7 @@ export default function HomeScreen({ navigation }: any) {
               <AppIcon
                 name="calendar"
                 size={ICON_SIZES.md}
-                color={COLORS.secondary}
+                color={colors.secondary}
               />
             }
             action={
@@ -441,238 +448,246 @@ export default function HomeScreen({ navigation }: any) {
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          colors={[COLORS.primary]}
-          tintColor={COLORS.primary}
+          colors={[colors.primary]}
+          tintColor={colors.primary}
         />
       }
     />
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  listContent: {
-    flexGrow: 1,
-  },
-  homeEyebrow: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.medium,
-    color: COLORS.textPrimary,
-  },
-  homeTitle: {
-    ...TYPOGRAPHY.hero,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primary,
-  },
-  langMedallion: {
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.medium,
-    borderColor: COLORS.medallionRing,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...SHADOWS.sm,
-  },
-  langMedallionPressed: {
-    opacity: OPACITY.pressed,
-    backgroundColor: COLORS.medallionBg,
-  },
-  langMedallionText: {
-    ...TYPOGRAPHY.bodyLarge,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primary,
-  },
-  heroCard: {
-    marginHorizontal: SPACING.lg,
-    marginTop: SPACING.xs,
-    marginBottom: SPACING.lg,
-    borderRadius: BORDER_RADIUS.xl,
-    backgroundColor: COLORS.primary,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.primaryDark,
-    overflow: 'hidden',
-    ...SHADOWS.lg,
-  },
-  heroCardPressed: {
-    backgroundColor: COLORS.primaryDark,
-  },
-  ornamentLayer: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-  },
-  ornamentRing: {
-    position: 'absolute',
-    borderRadius: BORDER_RADIUS.full,
-    borderWidth: BORDER_WIDTH.medium,
-    borderColor: COLORS.heroGoldOrnament,
-  },
-  ornamentRightOuter: {
-    width: 148,
-    height: 148,
-    right: -46,
-    top: -32,
-  },
-  ornamentRightInner: {
-    width: 102,
-    height: 102,
-    right: -23,
-    top: -9,
-  },
-  ornamentLeftOuter: {
-    width: 112,
-    height: 112,
-    left: -56,
-    bottom: -44,
-  },
-  ornamentLeftInner: {
-    width: 74,
-    height: 74,
-    left: -37,
-    bottom: -25,
-  },
-  heroContent: {
-    padding: SPACING.lg,
-  },
-  heroTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-    marginBottom: SPACING.sm,
-  },
-  heroEyebrowPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.medallionBg,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  heroEyebrowText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.statusUpcomingText,
-  },
-  heroMetaPill: {
-    backgroundColor: COLORS.secondary,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  heroMetaText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.textOnPrimary,
-  },
-  heroHolidayPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.primaryDark,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-    borderRadius: BORDER_RADIUS.full,
-  },
-  heroHolidayText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textOnPrimary,
-  },
-  heroTitle: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.textOnPrimary,
-  },
-  heroDateLine: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.medallionBg,
-    fontWeight: FONT_WEIGHTS.medium,
-    marginTop: SPACING.xs,
-  },
-  heroDescription: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textOnPrimary,
-    marginTop: SPACING.sm,
-  },
-  heroCtaWrap: {
-    marginTop: SPACING.md,
-    alignItems: 'flex-start',
-  },
-  heroCtaPill: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.secondary,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.lg,
-    ...SHADOWS.sm,
-  },
-  heroCtaText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.textOnPrimary,
-  },
-  sectionHeaderWrap: {
-    paddingHorizontal: SPACING.lg,
-  },
-  sectionHeader: {
-    marginBottom: SPACING.sm,
-  },
-  saathiBanner: {
-    marginHorizontal: SPACING.lg,
-    marginBottom: SPACING.md,
-    minHeight: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.lg,
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.medium,
-    borderColor: COLORS.medallionRing,
-    padding: SPACING.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.md,
-    ...SHADOWS.sm,
-  },
-  saathiBannerPressed: {
-    backgroundColor: COLORS.medallionBg,
-  },
-  saathiMedallion: {
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.medallionBg,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.medallionRing,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  saathiTextWrap: {
-    flex: 1,
-    minWidth: 0,
-    gap: SPACING.xxs,
-  },
-  saathiEyebrow: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.secondary,
-  },
-  saathiTitle: {
-    ...TYPOGRAPHY.subtitle,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primaryDark,
-  },
-  saathiSubtitle: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const solidPrimaryBg = isDark ? colors.primaryDark : colors.primary;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    listContent: {
+      flexGrow: 1,
+    },
+    homeEyebrow: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.medium,
+      color: colors.textPrimary,
+    },
+    homeTitle: {
+      ...TYPOGRAPHY.hero,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.primary,
+    },
+    headerActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+    },
+    langMedallion: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: colors.medallionRing,
+      alignItems: 'center',
+      justifyContent: 'center',
+      ...SHADOWS.sm,
+    },
+    langMedallionPressed: {
+      opacity: OPACITY.pressed,
+      backgroundColor: colors.medallionBg,
+    },
+    langMedallionText: {
+      ...TYPOGRAPHY.bodyLarge,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.primary,
+    },
+    heroCard: {
+      marginHorizontal: SPACING.lg,
+      marginTop: SPACING.xs,
+      marginBottom: SPACING.lg,
+      borderRadius: BORDER_RADIUS.xl,
+      backgroundColor: solidPrimaryBg,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: isDark ? colors.border : colors.primaryDark,
+      overflow: 'hidden',
+      ...SHADOWS.lg,
+    },
+    heroCardPressed: {
+      backgroundColor: colors.primaryDark,
+    },
+    ornamentLayer: {
+      position: 'absolute',
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+    },
+    ornamentRing: {
+      position: 'absolute',
+      borderRadius: BORDER_RADIUS.full,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: colors.heroGoldOrnament,
+    },
+    ornamentRightOuter: {
+      width: 148,
+      height: 148,
+      right: -46,
+      top: -32,
+    },
+    ornamentRightInner: {
+      width: 102,
+      height: 102,
+      right: -23,
+      top: -9,
+    },
+    ornamentLeftOuter: {
+      width: 112,
+      height: 112,
+      left: -56,
+      bottom: -44,
+    },
+    ornamentLeftInner: {
+      width: 74,
+      height: 74,
+      left: -37,
+      bottom: -25,
+    },
+    heroContent: {
+      padding: SPACING.lg,
+    },
+    heroTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+      marginBottom: SPACING.sm,
+    },
+    heroEyebrowPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.medallionBg,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      borderRadius: BORDER_RADIUS.full,
+    },
+    heroEyebrowText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.statusUpcomingText,
+    },
+    heroMetaPill: {
+      backgroundColor: colors.secondary,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      borderRadius: BORDER_RADIUS.full,
+    },
+    heroMetaText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textOnSecondary,
+    },
+    heroHolidayPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.primaryDark,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      borderRadius: BORDER_RADIUS.full,
+    },
+    heroHolidayText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textOnPrimary,
+    },
+    heroTitle: {
+      ...TYPOGRAPHY.heading,
+      color: colors.textOnPrimary,
+    },
+    heroDateLine: {
+      ...TYPOGRAPHY.body,
+      color: isDark ? colors.textOnPrimary : colors.medallionBg,
+      fontWeight: FONT_WEIGHTS.medium,
+      marginTop: SPACING.xs,
+    },
+    heroDescription: {
+      ...TYPOGRAPHY.body,
+      color: colors.textOnPrimary,
+      marginTop: SPACING.sm,
+    },
+    heroCtaWrap: {
+      marginTop: SPACING.md,
+      alignItems: 'flex-start',
+    },
+    heroCtaPill: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.secondary,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.lg,
+      ...SHADOWS.sm,
+    },
+    heroCtaText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textOnSecondary,
+    },
+    sectionHeaderWrap: {
+      paddingHorizontal: SPACING.lg,
+    },
+    sectionHeader: {
+      marginBottom: SPACING.sm,
+    },
+    saathiBanner: {
+      marginHorizontal: SPACING.lg,
+      marginBottom: SPACING.md,
+      minHeight: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.lg,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: colors.medallionRing,
+      padding: SPACING.md,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.md,
+      ...SHADOWS.sm,
+    },
+    saathiBannerPressed: {
+      backgroundColor: colors.medallionBg,
+    },
+    saathiMedallion: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.medallionBg,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionRing,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    saathiTextWrap: {
+      flex: 1,
+      minWidth: 0,
+      gap: SPACING.xxs,
+    },
+    saathiEyebrow: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.secondary,
+    },
+    saathiTitle: {
+      ...TYPOGRAPHY.subtitle,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: isDark ? colors.textPrimary : colors.primaryDark,
+    },
+    saathiSubtitle: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+  });
+}

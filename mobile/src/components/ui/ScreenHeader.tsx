@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   StatusBar,
   StyleProp,
@@ -9,7 +9,8 @@ import {
   ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { COLORS, SPACING, TYPOGRAPHY } from '../../constants/theme';
+import { SPACING, ThemeColors, TYPOGRAPHY } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 
 export interface ScreenHeaderProps {
   title: string;
@@ -32,6 +33,8 @@ export function ScreenHeader({
   eyebrowStyle,
   titleStyle,
 }: ScreenHeaderProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const topPadding = includeTopInset
     ? Math.max(insets.top, StatusBar.currentHeight ?? 0, SPACING.md) + SPACING.md
@@ -63,36 +66,38 @@ export function ScreenHeader({
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    paddingHorizontal: SPACING.lg,
-    paddingBottom: SPACING.md,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: SPACING.md,
-  },
-  textColumn: {
-    flex: 1,
-    minWidth: 0,
-  },
-  eyebrow: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    marginBottom: SPACING.xxs,
-  },
-  title: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.textPrimary,
-  },
-  subtitle: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xs,
-  },
-  rightAccessory: {
-    flexShrink: 0,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: {
+      paddingHorizontal: SPACING.lg,
+      paddingBottom: SPACING.md,
+    },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: SPACING.md,
+    },
+    textColumn: {
+      flex: 1,
+      minWidth: 0,
+    },
+    eyebrow: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginBottom: SPACING.xxs,
+    },
+    title: {
+      ...TYPOGRAPHY.heading,
+      color: colors.textPrimary,
+    },
+    subtitle: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginTop: SPACING.xs,
+    },
+    rightAccessory: {
+      flexShrink: 0,
+    },
+  });
+}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -24,22 +24,24 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  ProfileAvatarButton,
   ScreenHeader,
   SkeletonCard,
 } from '../components/ui';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import {
   cancelOrder,
   getOrdersWithDetails,
@@ -52,6 +54,8 @@ import { formatCurrencyNPR } from '../utils/marketplaceUtils';
 export default function OrdersScreen({ navigation, route }: any) {
   const insets = useSafeAreaInsets();
   const { t, language } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const [selectedStatus, setSelectedStatus] = useState<OrderStatus | null>(null);
   const [orders, setOrders] = useState<OrderDetail[]>([]);
@@ -213,7 +217,10 @@ export default function OrdersScreen({ navigation, route }: any) {
   if (loading) {
     return (
       <View style={styles.container}>
-        <ScreenHeader title={t.orders.title} />
+        <ScreenHeader
+          title={t.orders.title}
+          rightAccessory={<ProfileAvatarButton />}
+        />
         <View style={styles.skeletonWrap}>
           <SkeletonCard />
           <SkeletonCard />
@@ -224,7 +231,10 @@ export default function OrdersScreen({ navigation, route }: any) {
 
   return (
     <View style={styles.container}>
-      <ScreenHeader title={t.orders.title} />
+      <ScreenHeader
+        title={t.orders.title}
+        rightAccessory={<ProfileAvatarButton />}
+      />
 
       <FlatList
         data={errorMessage ? [] : orders}
@@ -238,8 +248,8 @@ export default function OrdersScreen({ navigation, route }: any) {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[COLORS.primary]}
-            tintColor={COLORS.primary}
+            colors={[colors.primary]}
+            tintColor={colors.primary}
           />
         }
         renderItem={({ item }) => {
@@ -264,7 +274,7 @@ export default function OrdersScreen({ navigation, route }: any) {
                     <AppIcon
                       name="storefront"
                       size={ICON_SIZES.xs}
-                      color={COLORS.secondary}
+                      color={colors.secondary}
                     />
                     <Text numberOfLines={1} style={styles.shopNameText}>
                       {item.shop_name}
@@ -357,120 +367,123 @@ export default function OrdersScreen({ navigation, route }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  skeletonWrap: {
-    paddingHorizontal: SPACING.md,
-    gap: SPACING.sm,
-  },
-  listContent: {
-    paddingHorizontal: SPACING.md,
-    flexGrow: 1,
-  },
-  headerBlock: {
-    marginBottom: SPACING.sm,
-    gap: SPACING.sm,
-  },
-  chipsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-  },
-  filterChip: {
-    minHeight: TOUCH_TARGET.min,
-    justifyContent: 'center',
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-  },
-  filterChipActive: {
-    backgroundColor: COLORS.primaryLight,
-    borderColor: COLORS.primary,
-    borderWidth: BORDER_WIDTH.medium,
-  },
-  filterChipText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  filterChipTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  pressedFade: {
-    opacity: OPACITY.pressed,
-  },
-  orderCard: {
-    marginBottom: SPACING.md,
-  },
-  cardTopRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: SPACING.sm,
-  },
-  titleCol: {
-    flex: 1,
-    minWidth: COMPONENT_SIZES.dayBadgeSize * 3,
-  },
-  orderIdText: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-  },
-  shopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    marginTop: SPACING.xxs,
-  },
-  shopNameText: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.secondary,
-  },
-  dateText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xxs,
-  },
-  footerRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    marginTop: SPACING.sm,
-    paddingTop: SPACING.sm,
-    borderTopWidth: BORDER_WIDTH.hairline,
-    borderTopColor: COLORS.divider,
-  },
-  paymentChip: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-  },
-  paymentChipText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textSecondary,
-  },
-  totalText: {
-    ...TYPOGRAPHY.subtitle,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primary,
-  },
-  cancelWrap: {
-    marginTop: SPACING.md,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    skeletonWrap: {
+      paddingHorizontal: SPACING.md,
+      gap: SPACING.sm,
+    },
+    listContent: {
+      paddingHorizontal: SPACING.md,
+      flexGrow: 1,
+    },
+    headerBlock: {
+      marginBottom: SPACING.sm,
+      gap: SPACING.sm,
+    },
+    chipsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+    },
+    filterChip: {
+      minHeight: TOUCH_TARGET.min,
+      justifyContent: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.xs,
+    },
+    filterChipActive: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+      borderWidth: BORDER_WIDTH.medium,
+    },
+    filterChipText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    filterChipTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    pressedFade: {
+      opacity: OPACITY.pressed,
+    },
+    orderCard: {
+      marginBottom: SPACING.md,
+    },
+    cardTopRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      gap: SPACING.sm,
+    },
+    titleCol: {
+      flex: 1,
+      minWidth: COMPONENT_SIZES.dayBadgeSize * 3,
+    },
+    orderIdText: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+    },
+    shopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      marginTop: SPACING.xxs,
+    },
+    shopNameText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.secondary,
+    },
+    dateText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+      marginTop: SPACING.xxs,
+    },
+    footerRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      marginTop: SPACING.sm,
+      paddingTop: SPACING.sm,
+      borderTopWidth: BORDER_WIDTH.hairline,
+      borderTopColor: colors.divider,
+    },
+    paymentChip: {
+      backgroundColor: colors.surfaceElevated,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+    },
+    paymentChipText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textSecondary,
+    },
+    totalText: {
+      ...TYPOGRAPHY.subtitle,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.primary,
+    },
+    cancelWrap: {
+      marginTop: SPACING.md,
+    },
+  });
+}

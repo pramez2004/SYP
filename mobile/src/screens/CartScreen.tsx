@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -27,17 +27,18 @@ import { APP_CONFIG } from '../constants/config';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import { getProductRecommendations } from '../services/aiService';
 import {
   addToCart,
@@ -94,6 +95,9 @@ export default function CartScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { t, language } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
 
   const [cart, setCart] = useState<CartResponse>({
     items: [],
@@ -366,8 +370,8 @@ export default function CartScreen({ navigation }: any) {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[COLORS.primary]}
-            tintColor={COLORS.primary}
+            colors={[colors.primary]}
+            tintColor={colors.primary}
           />
         }
       >
@@ -400,8 +404,8 @@ export default function CartScreen({ navigation }: any) {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            colors={[COLORS.primary]}
-            tintColor={COLORS.primary}
+            colors={[colors.primary]}
+            tintColor={colors.primary}
           />
         }
         showsVerticalScrollIndicator={false}
@@ -427,7 +431,7 @@ export default function CartScreen({ navigation }: any) {
               pressed && styles.pressedFade,
             ]}
           >
-            <AppIcon name="trash" size={ICON_SIZES.xs} color={COLORS.errorDark} />
+            <AppIcon name="trash" size={ICON_SIZES.xs} color={colors.errorDark} />
             <Text style={styles.clearLinkText}>{t.cart.clearCart}</Text>
           </Pressable>
         </View>
@@ -469,7 +473,7 @@ export default function CartScreen({ navigation }: any) {
                     <AppIcon
                       name="storefront"
                       size={ICON_SIZES.xs}
-                      color={COLORS.textSecondary}
+                      color={colors.textSecondary}
                     />
                     <Text numberOfLines={1} style={styles.shopMetaText}>
                       {product.shop_name}
@@ -488,7 +492,7 @@ export default function CartScreen({ navigation }: any) {
                     pressed && styles.pressedFade,
                   ]}
                 >
-                  <AppIcon name="trash" size={ICON_SIZES.sm} color={COLORS.errorDark} />
+                  <AppIcon name="trash" size={ICON_SIZES.sm} color={colors.errorDark} />
                 </Pressable>
               </View>
 
@@ -517,8 +521,8 @@ export default function CartScreen({ navigation }: any) {
                       size={ICON_SIZES.sm}
                       color={
                         isBusy || item.quantity <= 1
-                          ? COLORS.textMuted
-                          : COLORS.textPrimary
+                          ? colors.textMuted
+                          : colors.textPrimary
                       }
                     />
                   </Pressable>
@@ -547,8 +551,8 @@ export default function CartScreen({ navigation }: any) {
                       size={ICON_SIZES.sm}
                       color={
                         isBusy || item.quantity >= product.stock
-                          ? COLORS.textMuted
-                          : COLORS.textPrimary
+                          ? colors.textMuted
+                          : colors.textPrimary
                       }
                     />
                   </Pressable>
@@ -577,7 +581,7 @@ export default function CartScreen({ navigation }: any) {
         <Card variant="default" padding="lg" style={styles.sectionCard}>
           <SectionHeader
             title={t.cart.fulfillmentSectionTitle}
-            icon={<AppIcon name="truck" size={ICON_SIZES.md} color={COLORS.secondary} />}
+            icon={<AppIcon name="truck" size={ICON_SIZES.md} color={colors.secondary} />}
           />
 
           <View style={styles.fulfillmentRow}>
@@ -615,13 +619,13 @@ export default function CartScreen({ navigation }: any) {
                     <AppIcon
                       name={opt.icon}
                       size={ICON_SIZES.md}
-                      color={selected ? COLORS.primary : COLORS.textSecondary}
+                      color={selected ? activeOnLightTint : colors.textSecondary}
                     />
                     {selected ? (
                       <AppIcon
                         name="check-circle"
                         size={ICON_SIZES.sm}
-                        color={COLORS.primary}
+                        color={activeOnLightTint}
                       />
                     ) : null}
                   </View>
@@ -644,7 +648,7 @@ export default function CartScreen({ navigation }: any) {
         <Card variant="default" padding="lg" style={styles.sectionCard}>
           <SectionHeader
             title={isDelivery ? t.cart.deliveryInfoTitle : t.cart.pickupInfoTitle}
-            icon={<AppIcon name="pin" size={ICON_SIZES.md} color={COLORS.secondary} />}
+            icon={<AppIcon name="pin" size={ICON_SIZES.md} color={colors.secondary} />}
           />
 
           <TextInput
@@ -678,7 +682,7 @@ export default function CartScreen({ navigation }: any) {
           <Text style={styles.fieldLabel}>{t.cart.provinceLabel}</Text>
           <View style={styles.provinceRow}>
             <View style={styles.provinceChipActive}>
-              <AppIcon name="check" size={ICON_SIZES.xs} color={COLORS.primaryDark} />
+              <AppIcon name="check" size={ICON_SIZES.xs} color={activeOnLightTint} />
               <Text style={styles.provinceChipText}>{t.cart.provinceKoshi}</Text>
             </View>
           </View>
@@ -768,7 +772,7 @@ export default function CartScreen({ navigation }: any) {
                       <AppIcon
                         name={itemLabel.icon}
                         size={ICON_SIZES.sm}
-                        color={selected ? COLORS.primaryDark : COLORS.textSecondary}
+                        color={selected ? colors.statusUpcomingText : colors.textSecondary}
                       />
                       <Text
                         style={[
@@ -800,7 +804,7 @@ export default function CartScreen({ navigation }: any) {
         <Card variant="default" padding="lg" style={styles.sectionCard}>
           <SectionHeader
             title={t.cart.orderSummaryTitle}
-            icon={<AppIcon name="receipt" size={ICON_SIZES.md} color={COLORS.secondary} />}
+            icon={<AppIcon name="receipt" size={ICON_SIZES.md} color={colors.secondary} />}
           />
 
           <View style={styles.summaryRows}>
@@ -857,7 +861,7 @@ export default function CartScreen({ navigation }: any) {
               <AppIcon
                 name="check"
                 size={ICON_SIZES.sm}
-                color={COLORS.textOnPrimary}
+                color={colors.textOnPrimary}
               />
             }
           />
@@ -867,326 +871,329 @@ export default function CartScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    backgroundColor: COLORS.background,
-  },
-  skeletonWrap: {
-    padding: SPACING.md,
-    gap: SPACING.sm,
-  },
-  emptyWrap: {
-    flexGrow: 1,
-    justifyContent: 'center',
-  },
-  scrollContent: {
-    padding: SPACING.md,
-    flexGrow: 1,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    marginBottom: SPACING.sm,
-  },
-  sectionCount: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-  },
-  clearLinkBtn: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    paddingHorizontal: SPACING.sm,
-  },
-  clearLinkText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.errorDark,
-  },
-  itemCard: {
-    marginBottom: SPACING.sm,
-  },
-  itemTopRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: SPACING.sm,
-  },
-  itemTitleCol: {
-    flex: 1,
-    minWidth: 0,
-  },
-  itemTitle: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-  },
-  shopMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    marginTop: SPACING.xxs,
-  },
-  shopMetaText: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-  removeIconBtn: {
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  itemBottomRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-    marginTop: SPACING.sm,
-    paddingTop: SPACING.sm,
-    borderTopWidth: BORDER_WIDTH.hairline,
-    borderTopColor: COLORS.divider,
-  },
-  priceStack: {
-    flexGrow: 1,
-    minWidth: COMPONENT_SIZES.dayBadgeSize * 2.5,
-  },
-  unitLabel: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-  lineTotalLabel: {
-    ...TYPOGRAPHY.bodyLarge,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primary,
-    marginTop: SPACING.xxs,
-  },
-  stepperGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-  },
-  stepperBtn: {
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.sm,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surfaceElevated,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepperBtnDisabled: {
-    opacity: OPACITY.disabled,
-  },
-  qtyValue: {
-    minWidth: SPACING.lg,
-    textAlign: 'center',
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-  },
-  sectionCard: {
-    marginTop: SPACING.sm,
-  },
-  fulfillmentRow: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
-  },
-  fulfillmentCard: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: TOUCH_TARGET.min * 2,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    padding: SPACING.sm,
-    justifyContent: 'space-between',
-    gap: SPACING.xs,
-  },
-  fulfillmentCardActive: {
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: BORDER_WIDTH.focus,
-    borderColor: COLORS.primary,
-  },
-  fulfillmentCardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  fulfillmentTitle: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textPrimary,
-  },
-  fulfillmentTitleActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  fulfillmentSub: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  phonePrefixBadge: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderRadius: BORDER_RADIUS.xs,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-  },
-  phonePrefixText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.secondary,
-  },
-  fieldLabel: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textPrimary,
-    marginBottom: SPACING.xs,
-  },
-  provinceRow: {
-    flexDirection: 'row',
-    marginBottom: SPACING.md,
-  },
-  provinceChipActive: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.primaryLight,
-    borderWidth: BORDER_WIDTH.medium,
-    borderColor: COLORS.primary,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.md,
-  },
-  provinceChipText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.primaryDark,
-  },
-  cityChipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  cityChip: {
-    minHeight: TOUCH_TARGET.min,
-    minWidth: COMPONENT_SIZES.roleOptionMinWidth,
-    flexGrow: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-  },
-  cityChipActive: {
-    backgroundColor: COLORS.primaryLight,
-    borderColor: COLORS.primary,
-    borderWidth: BORDER_WIDTH.focus,
-  },
-  cityChipText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  cityChipTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  labelToggleRow: {
-    flexDirection: 'row',
-    gap: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  addressLabelChip: {
-    flex: 1,
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.xs,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingHorizontal: SPACING.md,
-  },
-  addressLabelChipActive: {
-    backgroundColor: COLORS.medallionBg,
-    borderColor: COLORS.medallionRing,
-    borderWidth: BORDER_WIDTH.medium,
-  },
-  addressLabelText: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textSecondary,
-  },
-  addressLabelTextActive: {
-    color: COLORS.statusUpcomingText,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  summaryRows: {
-    gap: SPACING.sm,
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  summaryLabel: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    flexShrink: 1,
-  },
-  summaryValue: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.textPrimary,
-  },
-  summaryFree: {
-    ...TYPOGRAPHY.body,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.success,
-  },
-  summaryDivider: {
-    height: BORDER_WIDTH.hairline,
-    backgroundColor: COLORS.divider,
-    marginVertical: SPACING.md,
-  },
-  grandTotalRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'baseline',
-    gap: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  grandTotalLabel: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-    flex: 1,
-  },
-  grandTotalValue: {
-    ...TYPOGRAPHY.heading,
-    color: COLORS.primary,
-  },
-  pressedFade: {
-    opacity: OPACITY.pressed,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    centerContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      backgroundColor: colors.background,
+    },
+    skeletonWrap: {
+      padding: SPACING.md,
+      gap: SPACING.sm,
+    },
+    emptyWrap: {
+      flexGrow: 1,
+      justifyContent: 'center',
+    },
+    scrollContent: {
+      padding: SPACING.md,
+      flexGrow: 1,
+    },
+    sectionHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      marginBottom: SPACING.sm,
+    },
+    sectionCount: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+    },
+    clearLinkBtn: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      paddingHorizontal: SPACING.sm,
+    },
+    clearLinkText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.errorDark,
+    },
+    itemCard: {
+      marginBottom: SPACING.sm,
+    },
+    itemTopRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: SPACING.sm,
+    },
+    itemTitleCol: {
+      flex: 1,
+      minWidth: 0,
+    },
+    itemTitle: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+    },
+    shopMetaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      marginTop: SPACING.xxs,
+    },
+    shopMetaText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    removeIconBtn: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    itemBottomRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: SPACING.sm,
+      marginTop: SPACING.sm,
+      paddingTop: SPACING.sm,
+      borderTopWidth: BORDER_WIDTH.hairline,
+      borderTopColor: colors.divider,
+    },
+    priceStack: {
+      flexGrow: 1,
+      minWidth: COMPONENT_SIZES.dayBadgeSize * 2.5,
+    },
+    unitLabel: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    lineTotalLabel: {
+      ...TYPOGRAPHY.bodyLarge,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.primary,
+      marginTop: SPACING.xxs,
+    },
+    stepperGroup: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+    },
+    stepperBtn: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.sm,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      backgroundColor: colors.surfaceElevated,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stepperBtnDisabled: {
+      opacity: OPACITY.disabled,
+    },
+    qtyValue: {
+      minWidth: SPACING.lg,
+      textAlign: 'center',
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+    },
+    sectionCard: {
+      marginTop: SPACING.sm,
+    },
+    fulfillmentRow: {
+      flexDirection: 'row',
+      gap: SPACING.sm,
+    },
+    fulfillmentCard: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: TOUCH_TARGET.min * 2,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      padding: SPACING.sm,
+      justifyContent: 'space-between',
+      gap: SPACING.xs,
+    },
+    fulfillmentCardActive: {
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.focus,
+      borderColor: colors.primary,
+    },
+    fulfillmentCardTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    fulfillmentTitle: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+    },
+    fulfillmentTitleActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.bold,
+    },
+    fulfillmentSub: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    phonePrefixBadge: {
+      backgroundColor: colors.surfaceElevated,
+      borderRadius: BORDER_RADIUS.xs,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+    },
+    phonePrefixText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.secondary,
+    },
+    fieldLabel: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+      marginBottom: SPACING.xs,
+    },
+    provinceRow: {
+      flexDirection: 'row',
+      marginBottom: SPACING.md,
+    },
+    provinceChipActive: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: colors.primary,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: SPACING.md,
+    },
+    provinceChipText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: activeOnLightTint,
+    },
+    cityChipsRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.sm,
+      marginBottom: SPACING.md,
+    },
+    cityChip: {
+      minHeight: TOUCH_TARGET.min,
+      minWidth: COMPONENT_SIZES.roleOptionMinWidth,
+      flexGrow: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.xs,
+    },
+    cityChipActive: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+      borderWidth: BORDER_WIDTH.focus,
+    },
+    cityChipText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    cityChipTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    labelToggleRow: {
+      flexDirection: 'row',
+      gap: SPACING.sm,
+      marginBottom: SPACING.md,
+    },
+    addressLabelChip: {
+      flex: 1,
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingHorizontal: SPACING.md,
+    },
+    addressLabelChipActive: {
+      backgroundColor: colors.medallionBg,
+      borderColor: colors.medallionRing,
+      borderWidth: BORDER_WIDTH.medium,
+    },
+    addressLabelText: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textSecondary,
+    },
+    addressLabelTextActive: {
+      color: colors.statusUpcomingText,
+      fontWeight: FONT_WEIGHTS.bold,
+    },
+    summaryRows: {
+      gap: SPACING.sm,
+    },
+    summaryRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: SPACING.sm,
+    },
+    summaryLabel: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      flexShrink: 1,
+    },
+    summaryValue: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+    },
+    summaryFree: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.success,
+    },
+    summaryDivider: {
+      height: BORDER_WIDTH.hairline,
+      backgroundColor: colors.divider,
+      marginVertical: SPACING.md,
+    },
+    grandTotalRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'baseline',
+      gap: SPACING.sm,
+      marginBottom: SPACING.md,
+    },
+    grandTotalLabel: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+      flex: 1,
+    },
+    grandTotalValue: {
+      ...TYPOGRAPHY.heading,
+      color: colors.primary,
+    },
+    pressedFade: {
+      opacity: OPACITY.pressed,
+    },
+  });
+}

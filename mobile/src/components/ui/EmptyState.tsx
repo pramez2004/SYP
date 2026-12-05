@@ -1,13 +1,14 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleProp, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import {
   BORDER_RADIUS,
-  COLORS,
   COMPONENT_SIZES,
   ICON_SIZES,
   SPACING,
+  ThemeColors,
   TYPOGRAPHY,
 } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
 import { AppIcon, AppIconName } from './AppIcon';
 import { Button } from './Button';
 
@@ -32,6 +33,9 @@ export function EmptyState({
   style,
   testID,
 }: EmptyStateProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
   return (
     <View style={[styles.container, style]} testID={testID}>
       <View style={styles.iconCircle}>
@@ -39,7 +43,7 @@ export function EmptyState({
           <AppIcon
             name={iconName}
             size={ICON_SIZES.lg}
-            color={COLORS.secondary}
+            color={colors.secondary}
           />
         )}
       </View>
@@ -56,34 +60,36 @@ export function EmptyState({
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.xl,
-  },
-  iconCircle: {
-    width: COMPONENT_SIZES.badgeContainerSize,
-    height: COMPONENT_SIZES.badgeContainerSize,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.surfaceElevated,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: SPACING.md,
-  },
-  title: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-    textAlign: 'center',
-    marginBottom: SPACING.xs,
-  },
-  message: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    textAlign: 'center',
-  },
-  actionWrap: {
-    marginTop: SPACING.md,
-  },
-});
+function createStyles(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: SPACING.lg,
+      paddingVertical: SPACING.xl,
+    },
+    iconCircle: {
+      width: COMPONENT_SIZES.badgeContainerSize,
+      height: COMPONENT_SIZES.badgeContainerSize,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surfaceElevated,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: SPACING.md,
+    },
+    title: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+      textAlign: 'center',
+      marginBottom: SPACING.xs,
+    },
+    message: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      textAlign: 'center',
+    },
+    actionWrap: {
+      marginTop: SPACING.md,
+    },
+  });
+}

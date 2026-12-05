@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -20,17 +20,18 @@ import {
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
   SHADOWS,
   SPACING,
+  ThemeColors,
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import { getLifeRituals } from '../services/ritualService';
 import { LifeRitualCategory, LifeRitualSummary } from '../types/api';
 import { extractReadableError } from '../utils/errorMessages';
@@ -52,6 +53,8 @@ const RITUAL_CATEGORIES: CategoryFilterValue[] = [
 export default function RitualsScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { t, language } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const [selectedCategory, setSelectedCategory] =
     useState<CategoryFilterValue>('all');
@@ -111,13 +114,13 @@ export default function RitualsScreen({ navigation }: any) {
         <AppIcon
           name="search"
           size={ICON_SIZES.sm}
-          color={COLORS.textSecondary}
+          color={colors.textSecondary}
         />
         <RNTextInput
           value={searchQuery}
           onChangeText={setSearchQuery}
           placeholder={t.rituals.searchPlaceholder}
-          placeholderTextColor={COLORS.textMuted}
+          placeholderTextColor={colors.textMuted}
           returnKeyType="search"
           accessibilityLabel={t.rituals.searchPlaceholder}
           style={styles.searchInput}
@@ -135,7 +138,7 @@ export default function RitualsScreen({ navigation }: any) {
             <AppIcon
               name="close"
               size={ICON_SIZES.sm}
-              color={COLORS.textSecondary}
+              color={colors.textSecondary}
             />
           </Pressable>
         ) : null}
@@ -197,7 +200,7 @@ export default function RitualsScreen({ navigation }: any) {
       >
         <View style={styles.cardTopRow}>
           <View style={styles.medallionBadge}>
-            <AppIcon name="flame" size={ICON_SIZES.md} color={COLORS.primary} />
+            <AppIcon name="flame" size={ICON_SIZES.md} color={colors.primary} />
           </View>
 
           <View style={styles.cardTitleCol}>
@@ -218,7 +221,7 @@ export default function RitualsScreen({ navigation }: any) {
                   <AppIcon
                     name="verified"
                     size={ICON_SIZES.xs}
-                    color={COLORS.secondary}
+                    color={colors.secondary}
                   />
                   <Text numberOfLines={1} style={styles.panditTagText}>
                     {t.rituals.panditRecommended}
@@ -231,7 +234,7 @@ export default function RitualsScreen({ navigation }: any) {
           <AppIcon
             name="chevron-right"
             size={ICON_SIZES.md}
-            color={COLORS.textSecondary}
+            color={colors.textSecondary}
           />
         </View>
 
@@ -240,7 +243,7 @@ export default function RitualsScreen({ navigation }: any) {
             <AppIcon
               name="clock"
               size={ICON_SIZES.xs}
-              color={COLORS.secondary}
+              color={colors.secondary}
             />
             <Text style={styles.timingText}>{timingNote}</Text>
           </View>
@@ -293,8 +296,8 @@ export default function RitualsScreen({ navigation }: any) {
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          colors={[COLORS.primary]}
-          tintColor={COLORS.primary}
+          colors={[colors.primary]}
+          tintColor={colors.primary}
         />
       }
       showsVerticalScrollIndicator={false}
@@ -302,175 +305,178 @@ export default function RitualsScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  skeletonWrap: {
-    padding: SPACING.md,
-    gap: SPACING.sm,
-  },
-  listContent: {
-    padding: SPACING.md,
-    flexGrow: 1,
-  },
-  controlsWrap: {
-    gap: SPACING.sm,
-    marginBottom: SPACING.md,
-  },
-  subtitleText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-  searchBar: {
-    minHeight: COMPONENT_SIZES.inputMinHeight,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    paddingLeft: SPACING.md,
-    paddingRight: SPACING.xs,
-    gap: SPACING.sm,
-  },
-  searchInput: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: TOUCH_TARGET.min,
-    ...TYPOGRAPHY.bodyLarge,
-    color: COLORS.textPrimary,
-  },
-  clearBtn: {
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  chipsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-  },
-  filterChip: {
-    minHeight: TOUCH_TARGET.min,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.surface,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.xs,
-  },
-  filterChipActive: {
-    backgroundColor: COLORS.primaryLight,
-    borderColor: COLORS.primary,
-    borderWidth: BORDER_WIDTH.medium,
-  },
-  filterChipText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  filterChipTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  ritualCard: {
-    marginBottom: SPACING.md,
-    gap: SPACING.sm,
-  },
-  cardTopRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: SPACING.md,
-  },
-  medallionBadge: {
-    width: TOUCH_TARGET.min,
-    height: TOUCH_TARGET.min,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.medallionBg,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.medallionRing,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    ...SHADOWS.sm,
-  },
-  cardTitleCol: {
-    flex: 1,
-    minWidth: 0,
-    gap: SPACING.xs,
-  },
-  ritualTitle: {
-    ...TYPOGRAPHY.subtitle,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.textPrimary,
-  },
-  chipsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.xs,
-  },
-  categoryTag: {
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.primaryLight,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-  },
-  categoryTagText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-    color: COLORS.primaryDark,
-  },
-  traditionTag: {
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.border,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-  },
-  traditionTagText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.medium,
-    color: COLORS.textSecondary,
-  },
-  panditTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xxs,
-    borderRadius: BORDER_RADIUS.full,
-    backgroundColor: COLORS.medallionBg,
-    borderWidth: BORDER_WIDTH.hairline,
-    borderColor: COLORS.medallionRing,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-  },
-  panditTagText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.secondary,
-  },
-  timingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    paddingTop: SPACING.xs,
-    borderTopWidth: BORDER_WIDTH.hairline,
-    borderTopColor: COLORS.divider,
-  },
-  timingText: {
-    flex: 1,
-    minWidth: 0,
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-  },
-  pressedFade: {
-    opacity: OPACITY.pressed,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    skeletonWrap: {
+      padding: SPACING.md,
+      gap: SPACING.sm,
+    },
+    listContent: {
+      padding: SPACING.md,
+      flexGrow: 1,
+    },
+    controlsWrap: {
+      gap: SPACING.sm,
+      marginBottom: SPACING.md,
+    },
+    subtitleText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    searchBar: {
+      minHeight: COMPONENT_SIZES.inputMinHeight,
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      paddingLeft: SPACING.md,
+      paddingRight: SPACING.xs,
+      gap: SPACING.sm,
+    },
+    searchInput: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: TOUCH_TARGET.min,
+      ...TYPOGRAPHY.bodyLarge,
+      color: colors.textPrimary,
+    },
+    clearBtn: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    chipsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+    },
+    filterChip: {
+      minHeight: TOUCH_TARGET.min,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.md,
+      paddingVertical: SPACING.xs,
+    },
+    filterChipActive: {
+      backgroundColor: colors.primaryLight,
+      borderColor: colors.primary,
+      borderWidth: BORDER_WIDTH.medium,
+    },
+    filterChipText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    filterChipTextActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    ritualCard: {
+      marginBottom: SPACING.md,
+      gap: SPACING.sm,
+    },
+    cardTopRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: SPACING.md,
+    },
+    medallionBadge: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.medallionBg,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionRing,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+      ...SHADOWS.sm,
+    },
+    cardTitleCol: {
+      flex: 1,
+      minWidth: 0,
+      gap: SPACING.xs,
+    },
+    ritualTitle: {
+      ...TYPOGRAPHY.subtitle,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.textPrimary,
+    },
+    chipsWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.xs,
+    },
+    categoryTag: {
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.primaryLight,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+    },
+    categoryTagText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: activeOnLightTint,
+    },
+    traditionTag: {
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+    },
+    traditionTagText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.medium,
+      color: colors.textSecondary,
+    },
+    panditTag: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xxs,
+      borderRadius: BORDER_RADIUS.full,
+      backgroundColor: colors.medallionBg,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.medallionRing,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+    },
+    panditTagText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.secondary,
+    },
+    timingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      paddingTop: SPACING.xs,
+      borderTopWidth: BORDER_WIDTH.hairline,
+      borderTopColor: colors.divider,
+    },
+    timingText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+    },
+    pressedFade: {
+      opacity: OPACITY.pressed,
+    },
+  });
+}

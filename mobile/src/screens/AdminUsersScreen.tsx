@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -19,15 +19,16 @@ import {
 } from '../components/ui';
 import {
   BORDER_RADIUS,
-  COLORS,
   COMPONENT_SIZES,
   FONT_WEIGHTS,
   ICON_SIZES,
   SPACING,
+  ThemeColors,
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useTheme } from '../context/ThemeContext';
 import { getAdminUsers, updateAdminUser } from '../services/adminService';
 import { AdminUser } from '../types/api';
 import { extractReadableError } from '../utils/errorMessages';
@@ -36,6 +37,9 @@ export default function AdminUsersScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { user: currentUser } = useAuth();
   const { t } = useLanguage();
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
 
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -116,21 +120,21 @@ export default function AdminUsersScreen({ navigation }: any) {
     if (role === 'admin') {
       return {
         label: t.auth.admin,
-        bg: COLORS.accentLight,
-        fg: COLORS.statusTomorrowText,
+        bg: colors.accentLight,
+        fg: colors.statusTomorrowText,
       };
     }
     if (role === 'seller') {
       return {
         label: t.auth.seller,
-        bg: COLORS.primaryLight,
-        fg: COLORS.primaryDark,
+        bg: colors.primaryLight,
+        fg: activeOnLightTint,
       };
     }
     return {
       label: t.auth.customer,
-      bg: COLORS.successLight,
-      fg: COLORS.success,
+      bg: colors.successLight,
+      fg: colors.success,
     };
   };
 
@@ -166,8 +170,8 @@ export default function AdminUsersScreen({ navigation }: any) {
         <RefreshControl
           refreshing={refreshing}
           onRefresh={onRefresh}
-          colors={[COLORS.primary]}
-          tintColor={COLORS.primary}
+          colors={[colors.primary]}
+          tintColor={colors.primary}
         />
       }
       renderItem={({ item }) => {
@@ -208,8 +212,8 @@ export default function AdminUsersScreen({ navigation }: any) {
                     styles.pill,
                     {
                       backgroundColor: item.is_active
-                        ? COLORS.surfaceElevated
-                        : COLORS.errorLight,
+                        ? colors.surfaceElevated
+                        : colors.errorLight,
                     },
                   ]}
                 >
@@ -218,8 +222,8 @@ export default function AdminUsersScreen({ navigation }: any) {
                       styles.pillText,
                       {
                         color: item.is_active
-                          ? COLORS.textSecondary
-                          : COLORS.errorDark,
+                          ? colors.textSecondary
+                          : colors.errorDark,
                       },
                     ]}
                   >
@@ -233,7 +237,7 @@ export default function AdminUsersScreen({ navigation }: any) {
 
             {item.city?.trim() ? (
               <View style={styles.cityRow}>
-                <AppIcon name="pin" size={ICON_SIZES.xs} color={COLORS.textSecondary} />
+                <AppIcon name="pin" size={ICON_SIZES.xs} color={colors.textSecondary} />
                 <Text style={styles.cityText}>{item.city.trim()}</Text>
               </View>
             ) : null}
@@ -271,92 +275,95 @@ export default function AdminUsersScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  skeletonWrap: {
-    padding: SPACING.md,
-    gap: SPACING.sm,
-  },
-  listContent: {
-    padding: SPACING.md,
-    flexGrow: 1,
-  },
-  bannerWrap: {
-    marginBottom: SPACING.sm,
-  },
-  userCard: {
-    marginBottom: SPACING.md,
-  },
-  topRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: SPACING.sm,
-  },
-  identityCol: {
-    flex: 1,
-    minWidth: COMPONENT_SIZES.dayBadgeSize * 3,
-  },
-  usernameRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: SPACING.xs,
-  },
-  usernameText: {
-    ...TYPOGRAPHY.subtitle,
-    color: COLORS.textPrimary,
-  },
-  youBadge: {
-    backgroundColor: COLORS.primaryLight,
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xxs,
-  },
-  youBadgeText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    color: COLORS.primaryDark,
-  },
-  fullNameText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textPrimary,
-    marginTop: SPACING.xxs,
-  },
-  emailText: {
-    ...TYPOGRAPHY.body,
-    color: COLORS.textSecondary,
-    marginTop: SPACING.xxs,
-  },
-  badgesCol: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.xs,
-  },
-  pill: {
-    borderRadius: BORDER_RADIUS.full,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: SPACING.xs,
-  },
-  pillText: {
-    ...TYPOGRAPHY.caption,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  cityRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.xs,
-    marginTop: SPACING.sm,
-  },
-  cityText: {
-    ...TYPOGRAPHY.caption,
-    color: COLORS.textSecondary,
-  },
-  actionWrap: {
-    marginTop: SPACING.md,
-  },
-});
+function createStyles(colors: ThemeColors, isDark: boolean) {
+  const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    skeletonWrap: {
+      padding: SPACING.md,
+      gap: SPACING.sm,
+    },
+    listContent: {
+      padding: SPACING.md,
+      flexGrow: 1,
+    },
+    bannerWrap: {
+      marginBottom: SPACING.sm,
+    },
+    userCard: {
+      marginBottom: SPACING.md,
+    },
+    topRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      gap: SPACING.sm,
+    },
+    identityCol: {
+      flex: 1,
+      minWidth: COMPONENT_SIZES.dayBadgeSize * 3,
+    },
+    usernameRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: SPACING.xs,
+    },
+    usernameText: {
+      ...TYPOGRAPHY.subtitle,
+      color: colors.textPrimary,
+    },
+    youBadge: {
+      backgroundColor: colors.primaryLight,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xxs,
+    },
+    youBadgeText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: activeOnLightTint,
+    },
+    fullNameText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textPrimary,
+      marginTop: SPACING.xxs,
+    },
+    emailText: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginTop: SPACING.xxs,
+    },
+    badgesCol: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: SPACING.xs,
+    },
+    pill: {
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+    },
+    pillText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    cityRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      marginTop: SPACING.sm,
+    },
+    cityText: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+    },
+    actionWrap: {
+      marginTop: SPACING.md,
+    },
+  });
+}
