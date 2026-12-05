@@ -37,7 +37,7 @@ class OrderListSerializer(serializers.ModelSerializer):
         model = Order
         fields = [
             'id', 'status', 'shop_name', 'total', 'item_count',
-            'payment_method', 'is_paid', 'placed_at',
+            'payment_method', 'payment_status', 'is_paid', 'placed_at',
             'recipient_name', 'delivery_province', 'delivery_city',
             'delivery_area', 'delivery_landmark', 'delivery_address',
             'delivery_phone', 'address_label', 'fulfillment_type',
@@ -59,7 +59,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             'delivery_address', 'delivery_phone',
             'address_label', 'fulfillment_type',
             'subtotal', 'delivery_fee', 'total',
-            'payment_method', 'is_paid',
+            'payment_method', 'payment_status', 'is_paid',
             'customer_note', 'items',
             'placed_at', 'confirmed_at', 'delivered_at',
         ]
@@ -121,7 +121,7 @@ class CartItemUpdateSerializer(serializers.Serializer):
 
 
 class CheckoutSerializer(serializers.Serializer):
-    """Serializer for placing Cash-on-Delivery order(s) from the current cart."""
+    """Serializer for placing order(s) from the current cart via COD, eSewa, or Khalti."""
 
     recipient_name = serializers.CharField(
         max_length=120, required=False, allow_blank=True, default=''
@@ -147,6 +147,11 @@ class CheckoutSerializer(serializers.Serializer):
         choices=Order.FulfillmentType.choices,
         required=False,
         default=Order.FulfillmentType.DELIVERY,
+    )
+    payment_method = serializers.ChoiceField(
+        choices=Order.PaymentMethod.choices,
+        required=False,
+        default=Order.PaymentMethod.COD,
     )
     customer_note = serializers.CharField(required=False, allow_blank=True, default='')
 

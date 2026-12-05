@@ -250,4 +250,28 @@ GROQ_VISION_MODEL = config(
     default='meta-llama/llama-4-scout-17b-16e-instruct',
 )
 
+# =============================================================================
+# PAYMENT GATEWAY SETTINGS (eSewa ePay v2 & Khalti KPG-2 Sandbox)
+# =============================================================================
+
+ESEWA_PRODUCT_CODE = config('ESEWA_PRODUCT_CODE', default='EPAYTEST').strip() or 'EPAYTEST'
+ESEWA_SECRET_KEY = config('ESEWA_SECRET_KEY', default='8gBm/:&EnhH.1/q').strip()
+ESEWA_FORM_URL = config(
+    'ESEWA_FORM_URL',
+    default='https://rc-epay.esewa.com.np/api/epay/main/v2/form',
+).strip()
+ESEWA_STATUS_URL = config(
+    'ESEWA_STATUS_URL',
+    default='https://rc.esewa.com.np/api/epay/transaction/status/',
+).strip()
+
+KHALTI_BASE_URL = (
+    config('KHALTI_BASE_URL', default='https://dev.khalti.com/api/v2')
+    .strip()
+    .rstrip('/')
+)
+KHALTI_SECRET_KEY = config('KHALTI_SECRET_KEY', default='').strip()
+
+PUBLIC_BASE_URL = config('PUBLIC_BASE_URL', default='').strip().rstrip('/')
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'

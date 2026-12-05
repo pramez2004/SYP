@@ -55,6 +55,10 @@ export const API_ENDPOINTS = {
   orderDetail: (id: number) => `/api/orders/${id}/`,
   orderUpdateStatus: (id: number) => `/api/orders/${id}/update_status/`,
   orderCancel: (id: number) => `/api/orders/${id}/cancel/`,
+  paymentVerify: (transactionUuid: string) =>
+    `/api/orders/payments/${transactionUuid}/verify/`,
+  paymentCancel: (transactionUuid: string) =>
+    `/api/orders/payments/${transactionUuid}/cancel/`,
 
   // Admin & Moderation (Sprint 5 + Sprint 1 Users)
   AUTH_USERS: '/api/auth/users/',

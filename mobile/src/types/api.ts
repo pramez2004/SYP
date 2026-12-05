@@ -239,6 +239,34 @@ export interface OrderItem {
 
 export type AddressLabel = 'home' | 'office';
 export type FulfillmentType = 'delivery' | 'pickup';
+export type PaymentMethod = 'cod' | 'esewa' | 'khalti';
+export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
+
+export interface PaymentSessionInfo {
+  transaction_uuid: string;
+  gateway: 'esewa' | 'khalti';
+  amount: string;
+  status: string;
+  payment_url: string;
+  pidx?: string;
+}
+
+export interface PaymentVerifyResponse {
+  transaction_uuid: string;
+  gateway: 'esewa' | 'khalti';
+  amount: string;
+  status: string;
+  gateway_ref_id: string;
+  pidx: string;
+  orders: OrderSummary[];
+}
+
+export interface PaymentCancelResponse {
+  transaction_uuid: string;
+  gateway: 'esewa' | 'khalti';
+  status: string;
+  orders: OrderSummary[];
+}
 
 export interface OrderSummary {
   id: number;
@@ -246,7 +274,8 @@ export interface OrderSummary {
   shop_name: string;
   total: string;
   item_count: number;
-  payment_method: string;
+  payment_method?: PaymentMethod;
+  payment_status?: PaymentStatus;
   is_paid: boolean;
   placed_at: string;
   recipient_name?: string;
@@ -278,7 +307,8 @@ export interface OrderDetail {
   subtotal: string;
   delivery_fee: string;
   total: string;
-  payment_method: string;
+  payment_method?: PaymentMethod;
+  payment_status?: PaymentStatus;
   is_paid: boolean;
   customer_note: string;
   items: OrderItem[];
@@ -286,6 +316,8 @@ export interface OrderDetail {
   confirmed_at: string | null;
   delivered_at: string | null;
 }
+
+export type Order = OrderDetail;
 
 export interface CheckoutPayload {
   recipient_name?: string;
@@ -297,12 +329,16 @@ export interface CheckoutPayload {
   delivery_phone: string;
   address_label?: AddressLabel;
   fulfillment_type?: FulfillmentType;
+  payment_method?: PaymentMethod;
   customer_note?: string;
 }
 
 export interface CheckoutResponse {
   message: string;
   orders: OrderSummary[];
+  payment_method?: PaymentMethod;
+  payment_status?: PaymentStatus;
+  payment?: PaymentSessionInfo;
 }
 
 export interface OrderQueryParams {

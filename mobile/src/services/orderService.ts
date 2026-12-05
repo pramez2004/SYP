@@ -10,6 +10,8 @@ import {
   OrderQueryParams,
   OrderStatus,
   OrderSummary,
+  PaymentCancelResponse,
+  PaymentVerifyResponse,
 } from '../types/api';
 
 interface PaginatedResponse<T> {
@@ -106,5 +108,23 @@ export async function updateOrderStatus(
 
 export async function cancelOrder(id: number): Promise<OrderDetail> {
   const { data } = await apiClient.post<OrderDetail>(API_ENDPOINTS.orderCancel(id));
+  return data;
+}
+
+export async function verifyPayment(
+  transactionUuid: string,
+): Promise<PaymentVerifyResponse> {
+  const { data } = await apiClient.post<PaymentVerifyResponse>(
+    API_ENDPOINTS.paymentVerify(transactionUuid),
+  );
+  return data;
+}
+
+export async function cancelPayment(
+  transactionUuid: string,
+): Promise<PaymentCancelResponse> {
+  const { data } = await apiClient.post<PaymentCancelResponse>(
+    API_ENDPOINTS.paymentCancel(transactionUuid),
+  );
   return data;
 }

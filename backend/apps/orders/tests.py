@@ -1,6 +1,10 @@
+import base64
+import json
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import patch
 from django.contrib.auth import get_user_model
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -8,7 +12,13 @@ from rest_framework.test import APITestCase
 
 from apps.festivals.models import Festival
 from apps.marketplace.models import Category, Product, Shop
-from apps.orders.models import CartItem, Order, OrderItem
+from apps.orders.models import CartItem, Order, OrderItem, PaymentTransaction
+from apps.orders.payments import (
+    PaymentGatewayError,
+    build_esewa_form_fields,
+    generate_esewa_signature,
+    verify_esewa_callback_signature,
+)
 
 User = get_user_model()
 
@@ -885,3 +895,474 @@ class OrdersAPITests(APITestCase):
                 'delivered_revenue': '200.00',
             },
         )
+
+
+class PaymentGatewayAPITests(APITestCase):
+    def setUp(self):
+        self.customer1 = User.objects.create_user(
+            username='paycust1',
+            email='paycust1@test.com',
+            password='Password123!',
+            role='customer',
+            city='Damak',
+            first_name='Pay',
+            last_name='Customer',
+        )
+        self.customer2 = User.objects.create_user(
+            username='paycust2',
+            email='paycust2@test.com',
+            password='Password123!',
+            role='customer',
+            city='Damak',
+        )
+        self.seller1 = User.objects.create_user(
+            username='payseller1',
+            email='payseller1@test.com',
+            password='Password123!',
+            role='seller',
+            city='Damak',
+        )
+        self.seller2 = User.objects.create_user(
+            username='payseller2',
+            email='payseller2@test.com',
+            password='Password123!',
+            role='seller',
+            city='Damak',
+        )
+
+        self.shop1 = Shop.objects.create(
+            owner=self.seller1,
+            name='Damak Samagri',
+            city='Damak',
+            is_verified=True,
+            is_active=True,
+        )
+        self.shop2 = Shop.objects.create(
+            owner=self.seller2,
+            name='Damak Brass Works',
+            city='Damak',
+            is_verified=True,
+            is_active=True,
+        )
+        self.category = Category.objects.create(name_en='Puja Kits', name_ne='पूजा सामग्री', slug='puja-kits')
+        self.prod1 = Product.objects.create(
+            shop=self.shop1,
+            category=self.category,
+            name_en='Dhoop Pack',
+            price='100.00',
+            stock=10,
+            is_available=True,
+        )
+        self.prod2 = Product.objects.create(
+            shop=self.shop2,
+            category=self.category,
+            name_en='Brass Diya',
+            price='500.00',
+            stock=5,
+            is_available=True,
+        )
+
+        self.cart_url = reverse('orders:cart-list')
+        self.checkout_url = reverse('orders:cart-checkout')
+        self.checkout_alias_url = reverse('orders:checkout-alias')
+
+    def _checkout_payload(self, payment_method=None):
+        payload = {
+            'recipient_name': 'Pay Customer',
+            'delivery_city': 'Damak',
+            'delivery_address': 'Damak-5, Koshi',
+            'delivery_phone': '9800001122',
+            'fulfillment_type': 'delivery',
+        }
+        if payment_method is not None:
+            payload['payment_method'] = payment_method
+        return payload
+
+    def _add_two_shop_items(self):
+        CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=2)  # 200.00
+        CartItem.objects.create(user=self.customer1, product=self.prod2, quantity=1)  # 500.00
+
+    def test_cod_checkout_backward_compatible_and_checkout_alias(self):
+        """Default checkout and explicit COD on /checkout/ alias keep COD pending semantics."""
+        self.client.force_authenticate(self.customer1)
+        CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=1)
+
+        res1 = self.client.post(self.checkout_url, self._checkout_payload(), format='json')
+        self.assertEqual(res1.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res1.data['payment_method'], 'cod')
+        self.assertEqual(res1.data['payment_status'], 'pending')
+        self.assertNotIn('payment', res1.data)
+        self.assertEqual(PaymentTransaction.objects.count(), 0)
+
+        CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=1)
+        res2 = self.client.post(
+            self.checkout_alias_url,
+            self._checkout_payload(payment_method='cod'),
+            format='json',
+        )
+        self.assertEqual(res2.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res2.data['payment_method'], 'cod')
+        self.assertEqual(PaymentTransaction.objects.count(), 0)
+        order = Order.objects.get(id=res2.data['orders'][0]['id'])
+        self.assertEqual(order.payment_status, Order.PaymentStatus.PENDING)
+        self.assertFalse(order.is_paid)
+
+    def test_esewa_hmac_signature_generation_and_callback_verification(self):
+        """HMAC-SHA256 signatures verify cleanly and reject tampered payloads."""
+        with override_settings(ESEWA_SECRET_KEY='8gBm/:&EnhH.1/q', ESEWA_PRODUCT_CODE='EPAYTEST'):
+            sig = generate_esewa_signature('total_amount=700.00,transaction_uuid=cb-test123,product_code=EPAYTEST')
+            self.assertTrue(bool(sig))
+
+            order = Order.objects.create(
+                customer=self.customer1,
+                shop=self.shop1,
+                delivery_city='Damak',
+                delivery_address='Damak-5',
+                delivery_phone='9800001122',
+                subtotal='700.00',
+                total='700.00',
+                payment_method=Order.PaymentMethod.ESEWA,
+            )
+            tx = PaymentTransaction.objects.create(
+                transaction_uuid='cb-test123',
+                user=self.customer1,
+                gateway=PaymentTransaction.Gateway.ESEWA,
+                amount=Decimal('700.00'),
+            )
+            tx.orders.add(order)
+
+            fields = build_esewa_form_fields(
+                tx,
+                success_url='https://example.com/ok',
+                failure_url='https://example.com/fail',
+            )
+            self.assertEqual(fields['total_amount'], '700.00')
+            self.assertEqual(fields['product_code'], 'EPAYTEST')
+            self.assertEqual(fields['signature'], sig)
+
+            callback_message = (
+                'transaction_code=ESW001,status=COMPLETE,total_amount=700.00,'
+                'transaction_uuid=cb-test123,product_code=EPAYTEST,'
+                'signed_field_names=transaction_code,status,total_amount,transaction_uuid,product_code,signed_field_names'
+            )
+            callback_payload = {
+                'transaction_code': 'ESW001',
+                'status': 'COMPLETE',
+                'total_amount': '700.00',
+                'transaction_uuid': 'cb-test123',
+                'product_code': 'EPAYTEST',
+                'signed_field_names': (
+                    'transaction_code,status,total_amount,transaction_uuid,product_code,signed_field_names'
+                ),
+                'signature': generate_esewa_signature(callback_message),
+            }
+            self.assertTrue(verify_esewa_callback_signature(callback_payload))
+
+            tampered = dict(callback_payload)
+            tampered['total_amount'] = '1.00'
+            self.assertFalse(verify_esewa_callback_signature(tampered))
+
+    @override_settings(
+        ESEWA_SECRET_KEY='8gBm/:&EnhH.1/q',
+        ESEWA_PRODUCT_CODE='EPAYTEST',
+        ESEWA_FORM_URL='https://rc-epay.esewa.com.np/api/epay/main/v2/form',
+    )
+    def test_esewa_multishop_checkout_bridge_callback_and_verify_idempotency(self):
+        """Multi-shop eSewa checkout creates 1 PaymentTransaction for 2 orders and verifies cleanly."""
+        self.client.force_authenticate(self.customer1)
+        self._add_two_shop_items()
+
+        res = self.client.post(
+            self.checkout_url,
+            self._checkout_payload(payment_method='esewa'),
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(len(res.data['orders']), 2)
+        self.assertEqual(res.data['payment_method'], 'esewa')
+        self.assertEqual(res.data['payment_status'], 'pending')
+
+        payment = res.data['payment']
+        tx_uuid = payment['transaction_uuid']
+        self.assertEqual(payment['gateway'], 'esewa')
+        self.assertEqual(payment['amount'], '700.00')
+        self.assertIn(f'/api/orders/payments/esewa/pay/{tx_uuid}/', payment['payment_url'])
+
+        tx = PaymentTransaction.objects.get(transaction_uuid=tx_uuid)
+        self.assertEqual(tx.orders.count(), 2)
+        self.prod1.refresh_from_db()
+        self.prod2.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 8)
+        self.assertEqual(self.prod2.stock, 4)
+        self.assertEqual(CartItem.objects.filter(user=self.customer1).count(), 0)
+
+        # Bridge HTML renders auto-submit POST form with HMAC signature
+        bridge_url = reverse('orders:esewa-pay-bridge', kwargs={'transaction_uuid': tx_uuid})
+        bridge_res = self.client.get(bridge_url)
+        self.assertEqual(bridge_res.status_code, status.HTTP_200_OK)
+        body = bridge_res.content.decode('utf-8')
+        self.assertIn('id="esewa-pay-form"', body)
+        self.assertIn('https://rc-epay.esewa.com.np/api/epay/main/v2/form', body)
+        self.assertIn('value="700.00"', body)
+
+        # Failure URL renders clean mobile-friendly page
+        failure_res = self.client.get(reverse('orders:esewa-failure'), {'transaction_uuid': tx_uuid})
+        self.assertEqual(failure_res.status_code, status.HTTP_200_OK)
+
+        # Signed eSewa callback with tampered signature is rejected with 400
+        signed_names = 'transaction_code,status,total_amount,transaction_uuid,product_code,signed_field_names'
+        msg = (
+            f'transaction_code=ESW900,status=COMPLETE,total_amount=700.00,'
+            f'transaction_uuid={tx_uuid},product_code=EPAYTEST,signed_field_names={signed_names}'
+        )
+        valid_payload = {
+            'transaction_code': 'ESW900',
+            'status': 'COMPLETE',
+            'total_amount': '700.00',
+            'transaction_uuid': tx_uuid,
+            'product_code': 'EPAYTEST',
+            'signed_field_names': signed_names,
+            'signature': generate_esewa_signature(msg),
+        }
+        bad_payload = dict(valid_payload, signature='tampered==')
+        bad_encoded = base64.b64encode(json.dumps(bad_payload).encode('utf-8')).decode('utf-8')
+        bad_cb = self.client.get(reverse('orders:esewa-callback'), {'data': bad_encoded})
+        self.assertEqual(bad_cb.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Valid callback verifies server-to-server and marks both orders paid
+        good_encoded = base64.b64encode(json.dumps(valid_payload).encode('utf-8')).decode('utf-8')
+        with patch(
+            'apps.orders.views.check_esewa_status',
+            return_value={
+                'status': 'COMPLETE',
+                'ref_id': 'ESW-REF-900',
+                'total_amount': '700.00',
+                'raw': {'status': 'COMPLETE', 'ref_id': 'ESW-REF-900'},
+            },
+        ):
+            good_cb = self.client.get(reverse('orders:esewa-callback'), {'data': good_encoded})
+        self.assertEqual(good_cb.status_code, status.HTTP_200_OK)
+        self.assertIn('Payment Successful', good_cb.content.decode('utf-8'))
+
+        tx.refresh_from_db()
+        self.assertEqual(tx.status, PaymentTransaction.Status.COMPLETED)
+        self.assertEqual(tx.gateway_ref_id, 'ESW-REF-900')
+        for order in tx.orders.all():
+            self.assertEqual(order.payment_status, Order.PaymentStatus.PAID)
+            self.assertTrue(order.is_paid)
+
+        # /verify/ by owner is idempotent when already completed (no extra gateway call)
+        verify_url = reverse('orders:payment-verify', kwargs={'transaction_uuid': tx_uuid})
+        with patch('apps.orders.views.check_esewa_status') as mock_check:
+            verify_res = self.client.post(verify_url)
+            mock_check.assert_not_called()
+        self.assertEqual(verify_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(verify_res.data['status'], 'completed')
+        self.assertEqual(len(verify_res.data['orders']), 2)
+        self.assertEqual(verify_res.data['orders'][0]['payment_status'], 'paid')
+
+        # Non-owner gets 403 on verify & cancel
+        self.client.force_authenticate(self.customer2)
+        self.assertEqual(self.client.post(verify_url).status_code, status.HTTP_403_FORBIDDEN)
+        cancel_url = reverse('orders:payment-cancel', kwargs={'transaction_uuid': tx_uuid})
+        self.assertEqual(self.client.post(cancel_url).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Owner cannot cancel an already completed payment
+        self.client.force_authenticate(self.customer1)
+        self.assertEqual(self.client.post(cancel_url).status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_esewa_verify_failed_and_cancel_restores_stock(self):
+        """Unpaid eSewa verification failure + cancel endpoint restores product stock atomically."""
+        self.client.force_authenticate(self.customer1)
+        CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=3)
+
+        res = self.client.post(
+            self.checkout_url,
+            self._checkout_payload(payment_method='esewa'),
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        tx_uuid = res.data['payment']['transaction_uuid']
+
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 7)
+
+        verify_url = reverse('orders:payment-verify', kwargs={'transaction_uuid': tx_uuid})
+        with patch(
+            'apps.orders.views.check_esewa_status',
+            return_value={'status': 'FAILED', 'ref_id': '', 'total_amount': '300.00', 'raw': {'status': 'FAILED'}},
+        ):
+            verify_res = self.client.post(verify_url)
+        self.assertEqual(verify_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(verify_res.data['status'], 'failed')
+
+        cancel_url = reverse('orders:payment-cancel', kwargs={'transaction_uuid': tx_uuid})
+        cancel_res = self.client.post(cancel_url)
+        self.assertEqual(cancel_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(cancel_res.data['status'], 'canceled')
+
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 10)
+        tx = PaymentTransaction.objects.get(transaction_uuid=tx_uuid)
+        order = tx.orders.first()
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.assertEqual(order.payment_status, Order.PaymentStatus.FAILED)
+
+    @override_settings(KHALTI_SECRET_KEY='')
+    def test_khalti_missing_secret_returns_503_and_rolls_back_checkout(self):
+        """Missing KHALTI_SECRET_KEY returns 503 and rolls back orders, stock, and cart."""
+        self.client.force_authenticate(self.customer1)
+        CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=2)
+
+        res = self.client.post(
+            self.checkout_url,
+            self._checkout_payload(payment_method='khalti'),
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+        self.assertEqual(Order.objects.count(), 0)
+        self.assertEqual(PaymentTransaction.objects.count(), 0)
+        self.assertEqual(CartItem.objects.filter(user=self.customer1).count(), 1)
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 10)
+
+    @override_settings(KHALTI_SECRET_KEY='test-khalti-secret')
+    def test_khalti_gateway_error_returns_502_and_rolls_back_checkout(self):
+        """Upstream Khalti initiation error returns 502 and leaves orders/cart/stock untouched."""
+        self.client.force_authenticate(self.customer1)
+        CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=2)
+
+        with patch(
+            'apps.orders.payments._http_json_request',
+            side_effect=PaymentGatewayError('Khalti sandbox unreachable'),
+        ):
+            res = self.client.post(
+                self.checkout_url,
+                self._checkout_payload(payment_method='khalti'),
+                format='json',
+            )
+        self.assertEqual(res.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertEqual(Order.objects.count(), 0)
+        self.assertEqual(PaymentTransaction.objects.count(), 0)
+        self.assertEqual(CartItem.objects.filter(user=self.customer1).count(), 1)
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 10)
+
+    @override_settings(
+        KHALTI_SECRET_KEY='test-khalti-secret',
+        KHALTI_BASE_URL='https://dev.khalti.com/api/v2',
+    )
+    def test_khalti_checkout_paisa_callback_verify_and_cancel(self):
+        """Khalti initiates in paisa, verifies via callback + /verify/, and cancels cleanly."""
+        self.client.force_authenticate(self.customer1)
+        self._add_two_shop_items()
+
+        with patch('apps.orders.payments._http_json_request') as mock_http:
+            mock_http.return_value = {
+                'pidx': 'pidx-cb-001',
+                'payment_url': 'https://test-pay.khalti.com/?pidx=pidx-cb-001',
+            }
+            res = self.client.post(
+                self.checkout_url,
+                self._checkout_payload(payment_method='khalti'),
+                format='json',
+            )
+
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data['payment_method'], 'khalti')
+        self.assertEqual(res.data['payment']['pidx'], 'pidx-cb-001')
+        self.assertEqual(
+            res.data['payment']['payment_url'],
+            'https://test-pay.khalti.com/?pidx=pidx-cb-001',
+        )
+        # Verify paisa conversion (700.00 NPR == 70000 paisa) and Auth header
+        call_kwargs = mock_http.call_args.kwargs
+        self.assertEqual(call_kwargs['payload']['amount'], 70000)
+        self.assertEqual(call_kwargs['headers']['Authorization'], 'Key test-khalti-secret')
+
+        tx_uuid = res.data['payment']['transaction_uuid']
+        tx = PaymentTransaction.objects.get(transaction_uuid=tx_uuid)
+        self.assertEqual(tx.pidx, 'pidx-cb-001')
+        self.assertEqual(tx.orders.count(), 2)
+
+        # Khalti callback verifies server-to-server lookup and marks both orders paid
+        with patch(
+            'apps.orders.payments._http_json_request',
+            return_value={
+                'pidx': 'pidx-cb-001',
+                'status': 'Completed',
+                'transaction_id': 'KHL-TXN-88',
+                'total_amount': 70000,
+            },
+        ):
+            cb_res = self.client.get(
+                reverse('orders:khalti-callback'),
+                {'pidx': 'pidx-cb-001', 'purchase_order_id': tx_uuid},
+            )
+        self.assertEqual(cb_res.status_code, status.HTTP_200_OK)
+        self.assertIn('Payment Successful', cb_res.content.decode('utf-8'))
+
+        tx.refresh_from_db()
+        self.assertEqual(tx.status, PaymentTransaction.Status.COMPLETED)
+        self.assertEqual(tx.gateway_ref_id, 'KHL-TXN-88')
+        for order in tx.orders.all():
+            self.assertEqual(order.payment_status, Order.PaymentStatus.PAID)
+            self.assertTrue(order.is_paid)
+
+        # Second Khalti session: verify via authenticated POST /verify/ endpoint
+        CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=1)
+        with patch('apps.orders.payments._http_json_request') as mock_http:
+            mock_http.return_value = {
+                'pidx': 'pidx-cb-002',
+                'payment_url': 'https://test-pay.khalti.com/?pidx=pidx-cb-002',
+            }
+            res2 = self.client.post(
+                self.checkout_url,
+                self._checkout_payload(payment_method='khalti'),
+                format='json',
+            )
+        tx2_uuid = res2.data['payment']['transaction_uuid']
+
+        with patch(
+            'apps.orders.payments._http_json_request',
+            return_value={
+                'pidx': 'pidx-cb-002',
+                'status': 'Completed',
+                'transaction_id': 'KHL-TXN-89',
+                'total_amount': 10000,
+            },
+        ):
+            verify2 = self.client.post(
+                reverse('orders:payment-verify', kwargs={'transaction_uuid': tx2_uuid})
+            )
+        self.assertEqual(verify2.status_code, status.HTTP_200_OK)
+        self.assertEqual(verify2.data['status'], 'completed')
+        self.assertEqual(verify2.data['gateway_ref_id'], 'KHL-TXN-89')
+        self.assertEqual(verify2.data['orders'][0]['payment_status'], 'paid')
+        self.assertTrue(verify2.data['orders'][0]['is_paid'])
+
+        # Third Khalti session: cancel unpaid session and verify stock restored
+        self.prod1.refresh_from_db()
+        stock_before = self.prod1.stock
+        CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=2)
+        with patch('apps.orders.payments._http_json_request') as mock_http:
+            mock_http.return_value = {
+                'pidx': 'pidx-cb-003',
+                'payment_url': 'https://test-pay.khalti.com/?pidx=pidx-cb-003',
+            }
+            res3 = self.client.post(
+                self.checkout_url,
+                self._checkout_payload(payment_method='khalti'),
+                format='json',
+            )
+        tx3_uuid = res3.data['payment']['transaction_uuid']
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, stock_before - 2)
+
+        cancel3 = self.client.post(
+            reverse('orders:payment-cancel', kwargs={'transaction_uuid': tx3_uuid})
+        )
+        self.assertEqual(cancel3.status_code, status.HTTP_200_OK)
+        self.assertEqual(cancel3.data['status'], 'canceled')
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, stock_before)

@@ -1,7 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import axios from 'axios';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  AppState,
   KeyboardAvoidingView,
+  Linking,
+  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -31,6 +35,7 @@ import {
   FONT_WEIGHTS,
   ICON_SIZES,
   OPACITY,
+  SHADOWS,
   SPACING,
   ThemeColors,
   TOUCH_TARGET,
@@ -42,17 +47,21 @@ import { useTheme } from '../context/ThemeContext';
 import { getProductRecommendations } from '../services/aiService';
 import {
   addToCart,
+  cancelPayment,
   checkoutCart,
   clearCart,
   getCart,
   removeCartItem,
   updateCartItemQuantity,
+  verifyPayment,
 } from '../services/orderService';
 import {
   AddressLabel,
   CartItem,
   CartResponse,
   FulfillmentType,
+  PaymentMethod,
+  PaymentSessionInfo,
   Product,
 } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
@@ -137,6 +146,28 @@ export default function CartScreen({ navigation }: any) {
   const [deliveryLandmark, setDeliveryLandmark] = useState('');
   const [addressLabel, setAddressLabel] = useState<AddressLabel>('home');
   const [customerNote, setCustomerNote] = useState('');
+
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
+  const [pendingPayment, setPendingPayment] = useState<
+    (PaymentSessionInfo & { orderCount: number }) | null
+  >(null);
+  const [verifyingPayment, setVerifyingPayment] = useState(false);
+  const [cancellingPayment, setCancellingPayment] = useState(false);
+  const [paymentModalNotice, setPaymentModalNotice] = useState('');
+  const [paymentModalNoticeTone, setPaymentModalNoticeTone] = useState<
+    'warning' | 'error'
+  >('warning');
+  const verifyingRef = useRef(false);
+  const appStateRef = useRef<string>(AppState.currentState ?? 'active');
+
+  const getPaymentMethodLabel = useCallback(
+    (method: PaymentMethod): string => {
+      if (method === 'esewa') return t.cart.paymentEsewaTitle;
+      if (method === 'khalti') return t.cart.paymentKhaltiTitle;
+      return t.cart.paymentCodTitle;
+    },
+    [t.cart.paymentCodTitle, t.cart.paymentEsewaTitle, t.cart.paymentKhaltiTitle],
+  );
 
   const loadCart = useCallback(async () => {
     setLoadError('');
@@ -321,21 +352,308 @@ export default function CartScreen({ navigation }: any) {
         delivery_phone: deliveryPhone,
         address_label: addressLabel,
         fulfillment_type: fulfillmentType,
+        payment_method: paymentMethod,
         customer_note: customerNote.trim(),
       });
+
+      if (response.payment) {
+        const paymentSession = response.payment;
+        setPendingPayment({
+          ...paymentSession,
+          orderCount: response.orders.length,
+        });
+        setPaymentModalNotice('');
+        try {
+          await Linking.openURL(paymentSession.payment_url);
+        } catch {
+          setPaymentModalNoticeTone('error');
+          setPaymentModalNotice(t.cart.paymentOpenUrlFailed);
+        }
+        return;
+      }
+
       setCart({ items: [], item_count: 0, cart_total: '0.00' });
       navigation.navigate('MainTabs', {
         screen: 'OrdersTab',
         params: { justPlacedCount: response.orders.length },
       });
     } catch (error) {
-      setActionError(
-        extractReadableError(error, t.common.error, t.common.networkError),
-      );
+      const selectedGatewayLabel = getPaymentMethodLabel(paymentMethod);
+      if (axios.isAxiosError(error) && error.response?.status === 503) {
+        const title = t.cart.gatewayUnavailableTitle.replace(
+          '{gateway}',
+          selectedGatewayLabel,
+        );
+        const msg = t.cart.gatewayUnavailableMessage.replace(
+          '{gateway}',
+          selectedGatewayLabel,
+        );
+        setActionError(msg);
+        Alert.alert(title, msg);
+      } else if (axios.isAxiosError(error) && error.response?.status === 502) {
+        const title = t.cart.gatewayErrorTitle.replace(
+          '{gateway}',
+          selectedGatewayLabel,
+        );
+        const msg = t.cart.gatewayErrorMessage.replace(
+          '{gateway}',
+          selectedGatewayLabel,
+        );
+        setActionError(msg);
+        Alert.alert(title, msg);
+      } else {
+        setActionError(
+          extractReadableError(error, t.common.error, t.common.networkError),
+        );
+      }
     } finally {
       setCheckingOut(false);
     }
   };
+
+  const handleVerifyPayment = useCallback(
+    async (_isAuto: boolean) => {
+      if (!pendingPayment || verifyingRef.current || cancellingPayment) {
+        return;
+      }
+      verifyingRef.current = true;
+      setVerifyingPayment(true);
+      setPaymentModalNotice('');
+      try {
+        const res = await verifyPayment(pendingPayment.transaction_uuid);
+        if (res.status === 'completed') {
+          const gatewayLabel = getPaymentMethodLabel(pendingPayment.gateway);
+          const placedCount = res.orders.length || pendingPayment.orderCount;
+          setPendingPayment(null);
+          setCart({ items: [], item_count: 0, cart_total: '0.00' });
+          loadCart();
+          Alert.alert(
+            t.cart.paymentSuccessTitle,
+            t.cart.paymentSuccessMessage.replace('{gateway}', gatewayLabel),
+          );
+          navigation.navigate('MainTabs', {
+            screen: 'OrdersTab',
+            params: { justPlacedCount: placedCount },
+          });
+        } else if (res.status === 'failed') {
+          setPaymentModalNoticeTone('error');
+          setPaymentModalNotice(t.cart.paymentFailedMessage);
+        } else {
+          setPaymentModalNoticeTone('warning');
+          setPaymentModalNotice(t.cart.paymentStillPending);
+        }
+      } catch (error) {
+        setPaymentModalNoticeTone('error');
+        setPaymentModalNotice(
+          extractReadableError(
+            error,
+            t.cart.paymentVerifyError,
+            t.common.networkError,
+          ),
+        );
+      } finally {
+        verifyingRef.current = false;
+        setVerifyingPayment(false);
+      }
+    },
+    [
+      cancellingPayment,
+      getPaymentMethodLabel,
+      loadCart,
+      navigation,
+      pendingPayment,
+      t.cart.paymentFailedMessage,
+      t.cart.paymentStillPending,
+      t.cart.paymentSuccessMessage,
+      t.cart.paymentSuccessTitle,
+      t.cart.paymentVerifyError,
+      t.common.networkError,
+    ],
+  );
+
+  useEffect(() => {
+    if (!pendingPayment) {
+      return;
+    }
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const wasBackgrounded =
+        appStateRef.current === 'background' ||
+        appStateRef.current === 'inactive';
+      appStateRef.current = nextState;
+      if (wasBackgrounded && nextState === 'active') {
+        handleVerifyPayment(true);
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [handleVerifyPayment, pendingPayment]);
+
+  const handleReopenPaymentPage = async () => {
+    if (!pendingPayment) {
+      return;
+    }
+    setPaymentModalNotice('');
+    try {
+      await Linking.openURL(pendingPayment.payment_url);
+    } catch {
+      setPaymentModalNoticeTone('error');
+      setPaymentModalNotice(t.cart.paymentOpenUrlFailed);
+    }
+  };
+
+  const handleCancelPayment = async () => {
+    if (!pendingPayment || cancellingPayment || verifyingPayment) {
+      return;
+    }
+    setCancellingPayment(true);
+    setPaymentModalNotice('');
+    try {
+      await cancelPayment(pendingPayment.transaction_uuid);
+      setPendingPayment(null);
+      await loadCart();
+      Alert.alert(t.cart.paymentCanceledTitle, t.cart.paymentCanceledMessage);
+    } catch (error) {
+      setPaymentModalNoticeTone('error');
+      setPaymentModalNotice(
+        extractReadableError(
+          error,
+          t.cart.paymentVerifyError,
+          t.common.networkError,
+        ),
+      );
+    } finally {
+      setCancellingPayment(false);
+    }
+  };
+
+  const paymentModal = (
+    <Modal
+      visible={Boolean(pendingPayment)}
+      transparent
+      animationType="fade"
+      onRequestClose={handleCancelPayment}
+    >
+      <View style={styles.modalBackdrop}>
+        <View style={styles.modalCard}>
+          <View style={styles.modalHeaderRow}>
+            <View style={styles.modalGatewayBadge}>
+              <AppIcon
+                name={
+                  pendingPayment?.gateway === 'khalti' ? 'credit-card' : 'wallet'
+                }
+                size={ICON_SIZES.sm}
+                color={activeOnLightTint}
+              />
+              <Text style={styles.modalGatewayText}>
+                {pendingPayment ? getPaymentMethodLabel(pendingPayment.gateway) : ''}
+              </Text>
+            </View>
+          </View>
+
+          <Text style={styles.modalTitle}>{t.cart.completePaymentTitle}</Text>
+          <Text style={styles.modalMessage}>
+            {t.cart.completePaymentInstructions}
+          </Text>
+
+          {pendingPayment ? (
+            <View style={styles.modalAmountBox}>
+              <Text style={styles.modalAmountLabel}>
+                {t.cart.paymentAmountLabel}
+              </Text>
+              <Text style={styles.modalAmountValue}>
+                {formatCurrencyNPR(
+                  pendingPayment.amount,
+                  t.marketplace.currencyPrefix,
+                  language,
+                )}
+              </Text>
+            </View>
+          ) : null}
+
+          {paymentModalNotice ? (
+            <View
+              accessibilityLiveRegion="polite"
+              style={[
+                styles.modalNoticeBox,
+                paymentModalNoticeTone === 'error'
+                  ? styles.modalNoticeError
+                  : styles.modalNoticeWarning,
+              ]}
+            >
+              <AppIcon
+                name="alert"
+                size={ICON_SIZES.sm}
+                color={
+                  paymentModalNoticeTone === 'error'
+                    ? colors.errorDark
+                    : colors.warning
+                }
+              />
+              <Text
+                style={[
+                  styles.modalNoticeText,
+                  paymentModalNoticeTone === 'error'
+                    ? styles.modalNoticeTextError
+                    : styles.modalNoticeTextWarning,
+                ]}
+              >
+                {paymentModalNotice}
+              </Text>
+            </View>
+          ) : null}
+
+          <View style={styles.modalActions}>
+            <Button
+              title={t.cart.verifyPayment}
+              onPress={() => handleVerifyPayment(false)}
+              variant="primary"
+              fullWidth
+              loading={verifyingPayment}
+              disabled={verifyingPayment || cancellingPayment}
+              icon={
+                <AppIcon
+                  name="check-circle"
+                  size={ICON_SIZES.sm}
+                  color={colors.textOnPrimary}
+                />
+              }
+            />
+            <Button
+              title={t.cart.reopenPaymentPage}
+              onPress={handleReopenPaymentPage}
+              variant="secondary"
+              fullWidth
+              disabled={verifyingPayment || cancellingPayment}
+              icon={
+                <AppIcon
+                  name="open-in-new"
+                  size={ICON_SIZES.sm}
+                  color={colors.secondary}
+                />
+              }
+            />
+            <Button
+              title={t.cart.cancelPayment}
+              onPress={handleCancelPayment}
+              variant="destructiveOutline"
+              fullWidth
+              loading={cancellingPayment}
+              disabled={verifyingPayment || cancellingPayment}
+            />
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+
+  const selectedMethodLabel = getPaymentMethodLabel(paymentMethod);
+  const checkoutCtaLabel =
+    paymentMethod === 'esewa'
+      ? t.cart.payWithEsewa
+      : paymentMethod === 'khalti'
+        ? t.cart.payWithKhalti
+        : t.cart.placeOrderCta;
 
   if (loading) {
     return (
@@ -363,28 +681,31 @@ export default function CartScreen({ navigation }: any) {
 
   if (cart.items.length === 0) {
     return (
-      <ScrollView
-        style={styles.container}
-        contentContainerStyle={styles.emptyWrap}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            colors={[colors.primary]}
-            tintColor={colors.primary}
-          />
-        }
-      >
-        <EmptyState
-          iconName="cart"
-          title={t.cart.emptyTitle}
-          message={t.cart.emptyMessage}
-          actionLabel={t.cart.browseMarketplace}
-          onAction={() =>
-            navigation.navigate('MainTabs', { screen: 'MarketplaceTab' })
+      <View style={styles.container}>
+        <ScrollView
+          style={styles.container}
+          contentContainerStyle={styles.emptyWrap}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              colors={[colors.primary]}
+              tintColor={colors.primary}
+            />
           }
-        />
-      </ScrollView>
+        >
+          <EmptyState
+            iconName="cart"
+            title={t.cart.emptyTitle}
+            message={t.cart.emptyMessage}
+            actionLabel={t.cart.browseMarketplace}
+            onAction={() =>
+              navigation.navigate('MainTabs', { screen: 'MarketplaceTab' })
+            }
+          />
+        </ScrollView>
+        {paymentModal}
+      </View>
     );
   }
 
@@ -800,7 +1121,91 @@ export default function CartScreen({ navigation }: any) {
           />
         </Card>
 
-        {/* Card 3: Order Summary & COD Place Order */}
+        {/* Card 3: Payment Method Selector */}
+        <Card variant="default" padding="lg" style={styles.sectionCard}>
+          <SectionHeader
+            title={t.cart.paymentMethodSectionTitle}
+            icon={<AppIcon name="wallet" size={ICON_SIZES.md} color={colors.secondary} />}
+          />
+
+          <View style={styles.paymentOptionsList}>
+            {(
+              [
+                {
+                  key: 'cod' as PaymentMethod,
+                  title: t.cart.paymentCodTitle,
+                  sub: t.cart.paymentCodSubtitle,
+                  icon: 'cash' as const,
+                },
+                {
+                  key: 'esewa' as PaymentMethod,
+                  title: t.cart.paymentEsewaTitle,
+                  sub: t.cart.paymentEsewaSubtitle,
+                  icon: 'wallet' as const,
+                },
+                {
+                  key: 'khalti' as PaymentMethod,
+                  title: t.cart.paymentKhaltiTitle,
+                  sub: t.cart.paymentKhaltiSubtitle,
+                  icon: 'credit-card' as const,
+                },
+              ]
+            ).map((opt) => {
+              const selected = paymentMethod === opt.key;
+              return (
+                <Pressable
+                  key={opt.key}
+                  onPress={() => setPaymentMethod(opt.key)}
+                  disabled={checkingOut}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected }}
+                  style={({ pressed }) => [
+                    styles.paymentOptionCard,
+                    selected && styles.paymentOptionCardActive,
+                    pressed && styles.pressedFade,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.paymentOptionIconWrap,
+                      selected && styles.paymentOptionIconWrapActive,
+                    ]}
+                  >
+                    <AppIcon
+                      name={opt.icon}
+                      size={ICON_SIZES.md}
+                      color={selected ? colors.primary : colors.textSecondary}
+                    />
+                  </View>
+
+                  <View style={styles.paymentOptionTextCol}>
+                    <Text
+                      style={[
+                        styles.paymentOptionTitle,
+                        selected && styles.paymentOptionTitleActive,
+                      ]}
+                    >
+                      {opt.title}
+                    </Text>
+                    <Text style={styles.paymentOptionSub}>{opt.sub}</Text>
+                  </View>
+
+                  {selected ? (
+                    <AppIcon
+                      name="check-circle"
+                      size={ICON_SIZES.md}
+                      color={activeOnLightTint}
+                    />
+                  ) : (
+                    <View style={styles.radioOuter} />
+                  )}
+                </Pressable>
+              );
+            })}
+          </View>
+        </Card>
+
+        {/* Card 4: Order Summary & Checkout CTA */}
         <Card variant="default" padding="lg" style={styles.sectionCard}>
           <SectionHeader
             title={t.cart.orderSummaryTitle}
@@ -833,7 +1238,7 @@ export default function CartScreen({ navigation }: any) {
 
             <View style={styles.summaryRow}>
               <Text style={styles.summaryLabel}>{t.cart.paymentMethodLabel}</Text>
-              <Text style={styles.summaryValue}>{t.cart.codShortLabel}</Text>
+              <Text style={styles.summaryValue}>{selectedMethodLabel}</Text>
             </View>
           </View>
 
@@ -851,7 +1256,7 @@ export default function CartScreen({ navigation }: any) {
           </View>
 
           <Button
-            title={t.cart.placeOrderCod}
+            title={checkoutCtaLabel}
             onPress={handleCheckout}
             variant="primary"
             fullWidth
@@ -859,7 +1264,7 @@ export default function CartScreen({ navigation }: any) {
             disabled={checkingOut}
             icon={
               <AppIcon
-                name="check"
+                name={paymentMethod === 'cod' ? 'check' : 'open-in-new'}
                 size={ICON_SIZES.sm}
                 color={colors.textOnPrimary}
               />
@@ -867,6 +1272,7 @@ export default function CartScreen({ navigation }: any) {
           />
         </Card>
       </ScrollView>
+      {paymentModal}
     </KeyboardAvoidingView>
   );
 }
@@ -1191,6 +1597,162 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     grandTotalValue: {
       ...TYPOGRAPHY.heading,
       color: colors.primary,
+    },
+    paymentOptionsList: {
+      gap: SPACING.sm,
+    },
+    paymentOptionCard: {
+      minHeight: TOUCH_TARGET.min + SPACING.md,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.md,
+      backgroundColor: colors.surfaceElevated,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      borderRadius: BORDER_RADIUS.md,
+      padding: SPACING.md,
+    },
+    paymentOptionCardActive: {
+      backgroundColor: colors.primaryLight,
+      borderWidth: BORDER_WIDTH.focus,
+      borderColor: colors.primary,
+    },
+    paymentOptionIconWrap: {
+      width: TOUCH_TARGET.min,
+      height: TOUCH_TARGET.min,
+      borderRadius: BORDER_RADIUS.md,
+      backgroundColor: colors.surface,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    paymentOptionIconWrapActive: {
+      borderColor: colors.primary,
+    },
+    paymentOptionTextCol: {
+      flex: 1,
+      minWidth: 0,
+    },
+    paymentOptionTitle: {
+      ...TYPOGRAPHY.bodyLarge,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
+    },
+    paymentOptionTitleActive: {
+      color: activeOnLightTint,
+      fontWeight: FONT_WEIGHTS.bold,
+    },
+    paymentOptionSub: {
+      ...TYPOGRAPHY.caption,
+      color: colors.textSecondary,
+      marginTop: SPACING.xxs,
+    },
+    radioOuter: {
+      width: COMPONENT_SIZES.checkboxSize,
+      height: COMPONENT_SIZES.checkboxSize,
+      borderRadius: BORDER_RADIUS.full,
+      borderWidth: BORDER_WIDTH.medium,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      flexShrink: 0,
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: colors.modalBackdrop,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: SPACING.md,
+    },
+    modalCard: {
+      width: '100%',
+      maxWidth: COMPONENT_SIZES.authCardMaxWidth,
+      backgroundColor: colors.surface,
+      borderRadius: BORDER_RADIUS.lg,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      padding: SPACING.lg,
+      ...SHADOWS.lg,
+    },
+    modalHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: SPACING.sm,
+    },
+    modalGatewayBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      backgroundColor: colors.primaryLight,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+    },
+    modalGatewayText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: activeOnLightTint,
+    },
+    modalTitle: {
+      ...TYPOGRAPHY.title,
+      color: colors.textPrimary,
+      marginBottom: SPACING.xs,
+    },
+    modalMessage: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      marginBottom: SPACING.md,
+    },
+    modalAmountBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.surfaceElevated,
+      borderRadius: BORDER_RADIUS.md,
+      borderWidth: BORDER_WIDTH.hairline,
+      borderColor: colors.border,
+      padding: SPACING.md,
+      marginBottom: SPACING.md,
+    },
+    modalAmountLabel: {
+      ...TYPOGRAPHY.body,
+      color: colors.textSecondary,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    modalAmountValue: {
+      ...TYPOGRAPHY.title,
+      fontWeight: FONT_WEIGHTS.bold,
+      color: colors.primary,
+    },
+    modalNoticeBox: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: SPACING.sm,
+      borderRadius: BORDER_RADIUS.md,
+      padding: SPACING.sm,
+      marginBottom: SPACING.md,
+    },
+    modalNoticeWarning: {
+      backgroundColor: colors.warningLight,
+    },
+    modalNoticeError: {
+      backgroundColor: colors.errorLight,
+    },
+    modalNoticeText: {
+      flex: 1,
+      minWidth: 0,
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.medium,
+    },
+    modalNoticeTextWarning: {
+      color: colors.warning,
+    },
+    modalNoticeTextError: {
+      color: colors.errorDark,
+    },
+    modalActions: {
+      gap: SPACING.sm,
     },
     pressedFade: {
       opacity: OPACITY.pressed,

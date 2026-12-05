@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { AppIcon } from '../ui';
+import { AppIcon, AppIconName } from '../ui/AppIcon';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
@@ -13,7 +13,13 @@ import {
   TYPOGRAPHY,
 } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { OrderDetail, OrderItem, OrderStatus } from '../../types/api';
+import {
+  OrderDetail,
+  OrderItem,
+  OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
+} from '../../types/api';
 import { toNepaliDigits } from '../../utils/bsCalendar';
 import { formatCurrencyNPR, localizeCity } from '../../utils/marketplaceUtils';
 
@@ -80,6 +86,89 @@ export function OrderStatusBadge({
         style={[styles.statusBadgeText, { color: palette.fg }]}
       >
         {label}
+      </Text>
+    </View>
+  );
+}
+
+export interface OrderPaymentBadgeLabels {
+  cod: string;
+  esewa: string;
+  khalti: string;
+  paid: string;
+  pending: string;
+  failed: string;
+  refunded: string;
+  payOnDelivery: string;
+}
+
+export function OrderPaymentBadge({
+  paymentMethod,
+  paymentStatus,
+  isPaid,
+  labels,
+}: {
+  paymentMethod?: PaymentMethod;
+  paymentStatus?: PaymentStatus;
+  isPaid: boolean;
+  labels: OrderPaymentBadgeLabels;
+}) {
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+
+  const method: PaymentMethod =
+    paymentMethod === 'esewa' || paymentMethod === 'khalti'
+      ? paymentMethod
+      : 'cod';
+  const normalizedStatus: PaymentStatus = isPaid
+    ? 'paid'
+    : paymentStatus || 'pending';
+
+  const methodLabel =
+    method === 'esewa'
+      ? labels.esewa
+      : method === 'khalti'
+        ? labels.khalti
+        : labels.cod;
+
+  const statusLabel =
+    normalizedStatus === 'paid'
+      ? labels.paid
+      : normalizedStatus === 'failed'
+        ? labels.failed
+        : normalizedStatus === 'refunded'
+          ? labels.refunded
+          : method === 'cod'
+            ? labels.payOnDelivery
+            : labels.pending;
+
+  let bg: string = colors.surfaceElevated;
+  let fg: string = colors.textSecondary;
+  let icon: AppIconName = method === 'cod' ? 'cash' : 'info';
+
+  if (normalizedStatus === 'paid') {
+    bg = colors.successLight;
+    fg = colors.success;
+    icon = 'check-circle';
+  } else if (normalizedStatus === 'failed') {
+    bg = colors.errorLight;
+    fg = colors.errorDark;
+    icon = 'alert';
+  } else if (normalizedStatus === 'pending' && method !== 'cod') {
+    bg = colors.warningLight;
+    fg = colors.warning;
+    icon = 'clock';
+  }
+
+  return (
+    <View style={[styles.paymentBadge, { backgroundColor: bg }]}>
+      <AppIcon name={icon} size={ICON_SIZES.xs} color={fg} />
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={1.35}
+        style={[styles.paymentBadgeText, { color: fg }]}
+      >
+        {methodLabel} · {statusLabel}
       </Text>
     </View>
   );
@@ -308,6 +397,19 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       flexShrink: 0,
     },
     statusBadgeText: {
+      ...TYPOGRAPHY.caption,
+      fontWeight: FONT_WEIGHTS.semibold,
+    },
+    paymentBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: SPACING.xs,
+      borderRadius: BORDER_RADIUS.full,
+      paddingHorizontal: SPACING.sm,
+      paddingVertical: SPACING.xs,
+      flexShrink: 1,
+    },
+    paymentBadgeText: {
       ...TYPOGRAPHY.caption,
       fontWeight: FONT_WEIGHTS.semibold,
     },
