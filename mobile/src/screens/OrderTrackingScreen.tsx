@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Linking,
   RefreshControl,
@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LiveRiderMap } from '../components/orders/LiveRiderMap';
 import {
   ORDER_PROGRESS_STEPS,
   OrderPaymentBadge,
@@ -48,7 +49,8 @@ const ACTIVE_TRACKING_STATUSES: OrderStatus[] = [
   'packed',
   'out_for_delivery',
 ];
-const POLL_INTERVAL_MS = 15000;
+const ACTIVE_POLL_INTERVAL_MS = 15000;
+const GPS_POLL_INTERVAL_MS = 5000;
 
 export default function OrderTrackingScreen({ route }: any) {
   const orderId: number = route?.params?.orderId;
@@ -62,6 +64,7 @@ export default function OrderTrackingScreen({ route }: any) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const trackingRequest = useRef<AbortController | null>(null);
 
   const paymentBadgeLabels: OrderPaymentBadgeLabels = {
     cod: t.orders.codBadge,
@@ -77,15 +80,20 @@ export default function OrderTrackingScreen({ route }: any) {
   const loadTracking = useCallback(
     async (silent = false) => {
       if (!orderId) return;
+      if (silent && trackingRequest.current) return;
+      trackingRequest.current?.abort();
+      const controller = new AbortController();
+      trackingRequest.current = controller;
       if (!silent) {
         setErrorMessage('');
       }
       try {
-        const data = await fetchOrderTracking(orderId);
+        const data = await fetchOrderTracking(orderId, controller.signal);
+        if (controller.signal.aborted) return;
         setTracking(data);
         setErrorMessage('');
       } catch (error) {
-        if (!silent) {
+        if (!silent && !controller.signal.aborted) {
           setErrorMessage(
             extractReadableError(
               error,
@@ -95,20 +103,32 @@ export default function OrderTrackingScreen({ route }: any) {
           );
         }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (trackingRequest.current === controller) {
+          trackingRequest.current = null;
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [orderId, t.common.loadFailed, t.common.networkError],
   );
 
   useEffect(() => {
+    if (!isFocused) return;
     loadTracking(false);
-  }, [loadTracking]);
+    return () => {
+      trackingRequest.current?.abort();
+      trackingRequest.current = null;
+    };
+  }, [isFocused, loadTracking]);
 
+  const currentStatus = tracking?.order_id === orderId ? tracking.status : undefined;
   const isOrderActive = Boolean(
-    tracking && ACTIVE_TRACKING_STATUSES.includes(tracking.status),
+    currentStatus && ACTIVE_TRACKING_STATUSES.includes(currentStatus),
   );
+  const pollInterval = currentStatus === 'out_for_delivery'
+    ? GPS_POLL_INTERVAL_MS
+    : ACTIVE_POLL_INTERVAL_MS;
 
   useEffect(() => {
     if (!isFocused || !isOrderActive) {
@@ -116,11 +136,11 @@ export default function OrderTrackingScreen({ route }: any) {
     }
     const timer = setInterval(() => {
       loadTracking(true);
-    }, POLL_INTERVAL_MS);
+    }, pollInterval);
     return () => {
       clearInterval(timer);
     };
-  }, [isFocused, isOrderActive, loadTracking]);
+  }, [isFocused, isOrderActive, loadTracking, pollInterval]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -182,7 +202,7 @@ export default function OrderTrackingScreen({ route }: any) {
     Linking.openURL(url).catch(() => {});
   };
 
-  if (loading) {
+  if (loading || (tracking && tracking.order_id !== orderId && !errorMessage)) {
     return (
       <View style={styles.container}>
         <View style={styles.skeletonWrap}>
@@ -215,10 +235,11 @@ export default function OrderTrackingScreen({ route }: any) {
     (tracking.status === 'packed' || tracking.status === 'out_for_delivery');
   const pinDigits = (tracking.delivery_otp || '').split('');
   const etaDisplay = formatTimeOnly(tracking.estimated_delivery_at);
-  const hasCoords = Boolean(
-    tracking.delivery_partner?.current_lat &&
-      tracking.delivery_partner?.current_lng,
-  );
+  const latitude = Number(tracking.delivery_partner?.current_lat ?? NaN);
+  const longitude = Number(tracking.delivery_partner?.current_lng ?? NaN);
+  const hasCoords = Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
+  const showLiveMap = hasCoords
+    && (currentStatus === 'packed' || currentStatus === 'out_for_delivery');
   const eventsDesc = [...(tracking.tracking_events || [])].reverse();
 
   return (
@@ -253,7 +274,12 @@ export default function OrderTrackingScreen({ route }: any) {
                   color={colors.textSecondary}
                 />
                 <Text style={styles.liveHintText}>
-                  {t.delivery.liveRefreshingHint}
+                  {t.delivery.liveRefreshingHint.replace(
+                    '{seconds}',
+                    language === 'ne'
+                      ? toNepaliDigits(pollInterval / 1000)
+                      : String(pollInterval / 1000),
+                  )}
                 </Text>
               </View>
             ) : null}
@@ -368,6 +394,16 @@ export default function OrderTrackingScreen({ route }: any) {
         </Card>
       ) : null}
 
+      {showLiveMap ? (
+        <LiveRiderMap
+          latitude={latitude}
+          longitude={longitude}
+          shopLocation={tracking.shop_location}
+          lastUpdatedAt={tracking.delivery_partner?.last_location_updated_at}
+          isFocused={isFocused}
+        />
+      ) : null}
+
       {/* Assigned Rider Card */}
       {tracking.delivery_partner ? (
         <Card variant="default" padding="lg" style={styles.sectionCard}>
@@ -420,7 +456,7 @@ export default function OrderTrackingScreen({ route }: any) {
                 />
               </View>
             ) : null}
-            {hasCoords ? (
+            {hasCoords && !showLiveMap ? (
               <View style={styles.riderActionBtnWrap}>
                 <Button
                   title={t.delivery.viewOnMap}

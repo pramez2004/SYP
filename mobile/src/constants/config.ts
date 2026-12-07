@@ -71,6 +71,7 @@ export const API_ENDPOINTS = {
   RIDER_DELIVERIES: '/api/orders/rider/deliveries/',
   orderRiderPickup: (id: number) => `/api/orders/${id}/rider-pickup/`,
   orderRiderLocation: (id: number) => `/api/orders/${id}/rider-location/`,
+  orderRiderGps: (id: number) => `/api/orders/${id}/rider-gps/`,
   orderRiderDeliver: (id: number) => `/api/orders/${id}/rider-deliver/`,
 
   // Admin & Moderation (Sprint 5 + Sprint 1 Users)

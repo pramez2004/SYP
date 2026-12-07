@@ -317,6 +317,23 @@ export interface OrderTrackingEvent {
   created_at: string;
 }
 
+export interface GpsCoordinates {
+  latitude: number;
+  longitude: number;
+}
+
+export interface RiderGpsResponse {
+  latitude: string;
+  longitude: string;
+  last_location_updated_at: string;
+}
+
+export interface ShopLocation {
+  city: string;
+  latitude: number | null;
+  longitude: number | null;
+}
+
 export interface OrderTrackingResponse {
   order_id: number;
   status: OrderStatus;
@@ -329,7 +346,10 @@ export interface OrderTrackingResponse {
   assigned_at: string | null;
   picked_up_at: string | null;
   delivered_at: string | null;
-  delivery_partner: DeliveryPartnerSummary | null;
+  delivery_partner: (DeliveryPartnerSummary & Pick<
+    RiderProfile, 'current_lat' | 'current_lng' | 'last_location_updated_at'
+  >) | null;
+  shop_location: ShopLocation;
   tracking_events: OrderTrackingEvent[];
   delivery_otp: string | null;
 }
@@ -340,6 +360,7 @@ export interface RiderDeliveryOrder {
   shop: number;
   shop_name: string;
   shop_city: string;
+  shop_location: ShopLocation;
   shop_address: string;
   shop_phone: string;
   customer_name: string;
