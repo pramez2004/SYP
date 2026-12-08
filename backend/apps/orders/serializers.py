@@ -6,6 +6,19 @@ from .models import Order, OrderItem, OrderTrackingEvent, CartItem
 
 NEPAL_MOBILE_REGEX = re.compile(r'^(96|97|98)\d{8}$')
 
+SHOP_CITY_COORDINATES = {
+    'damak': (26.6586, 87.7000),
+    'birtamod': (26.6435, 87.9896),
+    'itahari': (26.6646, 87.2718),
+}
+
+
+def build_shop_location(shop):
+    latitude, longitude = SHOP_CITY_COORDINATES.get(
+        shop.city.strip().casefold(), (None, None)
+    )
+    return {'city': shop.city, 'latitude': latitude, 'longitude': longitude}
+
 
 def _validate_cart_product_and_stock(product, quantity):
     """Validate that a product can be placed into a cart at the requested quantity."""
@@ -39,13 +52,27 @@ def build_delivery_partner_summary(order, include_location=False):
         'vehicle_number': profile.vehicle_number if profile else '',
     }
     if include_location:
+        if order.status in (Order.Status.DELIVERED, Order.Status.CANCELLED):
+            # Historical orders keep their last recorded fix when the rider moves on.
+            fix = next(
+                (
+                    event for event in reversed(order.tracking_events.all())
+                    if event.latitude is not None and event.longitude is not None
+                ),
+                None,
+            )
+            latitude = fix.latitude if fix else None
+            longitude = fix.longitude if fix else None
+            updated_at = fix.created_at if fix else None
+        else:
+            latitude = profile.current_lat if profile else None
+            longitude = profile.current_lng if profile else None
+            updated_at = profile.last_location_updated_at if profile else None
         data.update({
             'city': profile.city if profile else (rider.city or ''),
-            'current_lat': str(profile.current_lat) if profile and profile.current_lat is not None else None,
-            'current_lng': str(profile.current_lng) if profile and profile.current_lng is not None else None,
-            'last_location_updated_at': (
-                profile.last_location_updated_at if profile else None
-            ),
+            'current_lat': str(latitude) if latitude is not None else None,
+            'current_lng': str(longitude) if longitude is not None else None,
+            'last_location_updated_at': updated_at,
         })
     return data
 
@@ -180,6 +207,7 @@ class RiderOrderSerializer(serializers.ModelSerializer):
     tracking_events = OrderTrackingEventSerializer(many=True, read_only=True)
     shop_name = serializers.CharField(source='shop.name', read_only=True)
     shop_city = serializers.CharField(source='shop.city', read_only=True)
+    shop_location = serializers.SerializerMethodField()
     shop_address = serializers.CharField(source='shop.address', read_only=True)
     shop_phone = serializers.CharField(source='shop.phone', read_only=True)
     customer_name = serializers.SerializerMethodField()
@@ -188,7 +216,7 @@ class RiderOrderSerializer(serializers.ModelSerializer):
         model = Order
         fields = [
             'id', 'status', 'shop', 'shop_name', 'shop_city',
-            'shop_address', 'shop_phone', 'customer_name',
+            'shop_location', 'shop_address', 'shop_phone', 'customer_name',
             'recipient_name', 'delivery_province', 'delivery_city',
             'delivery_area', 'delivery_landmark', 'delivery_address',
             'delivery_phone', 'address_label', 'fulfillment_type',
@@ -201,6 +229,9 @@ class RiderOrderSerializer(serializers.ModelSerializer):
     def get_customer_name(self, obj):
         return (obj.customer.get_full_name() or obj.customer.username).strip()
 
+    def get_shop_location(self, obj):
+        return build_shop_location(obj.shop)
+
 
 class RiderLocationUpdateSerializer(serializers.Serializer):
     note = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
@@ -210,6 +241,16 @@ class RiderLocationUpdateSerializer(serializers.Serializer):
     longitude = serializers.DecimalField(
         max_digits=9, decimal_places=6, required=False, allow_null=True
     )
+
+
+class RiderGPSUpdateSerializer(serializers.Serializer):
+    latitude = serializers.DecimalField(
+        max_digits=9, decimal_places=6, min_value=-90, max_value=90
+    )
+    longitude = serializers.DecimalField(
+        max_digits=9, decimal_places=6, min_value=-180, max_value=180
+    )
+    last_location_updated_at = serializers.DateTimeField(read_only=True)
 
 
 class RiderDeliverSerializer(serializers.Serializer):

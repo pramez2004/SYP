@@ -9,6 +9,7 @@ from django.db import transaction
 from django.db.models import Case, Count, IntegerField, Q, Sum, When
 from django.db.models.functions import Coalesce
 from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import escape
@@ -51,9 +52,11 @@ from .serializers import (
     RiderProfileSerializer,
     RiderAvailabilityUpdateSerializer,
     RiderOrderSerializer,
+    RiderGPSUpdateSerializer,
     RiderLocationUpdateSerializer,
     RiderDeliverSerializer,
     build_delivery_partner_summary,
+    build_shop_location,
 )
 
 
@@ -1771,8 +1774,44 @@ class RiderPickupView(APIView):
         return Response(RiderOrderSerializer(order).data)
 
 
+class RiderGPSView(APIView):
+    """POST /api/orders/<id>/rider-gps/ — Store the rider's latest GPS fix."""
+
+    permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
+
+    @transaction.atomic
+    def post(self, request, pk):
+        order = get_object_or_404(
+            Order.objects.select_for_update(),
+            pk=pk,
+            delivery_partner=request.user,
+        )
+        if order.status != Order.Status.OUT_FOR_DELIVERY:
+            return Response(
+                {'detail': 'Location updates are only allowed while order is out for delivery.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = RiderGPSUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        profile = _get_or_create_rider_profile(request.user)
+        profile.current_lat = serializer.validated_data['latitude']
+        profile.current_lng = serializer.validated_data['longitude']
+        profile.last_location_updated_at = timezone.now()
+        profile.save(update_fields=[
+            'current_lat', 'current_lng', 'last_location_updated_at', 'updated_at',
+        ])
+
+        return Response(RiderGPSUpdateSerializer({
+            'latitude': profile.current_lat,
+            'longitude': profile.current_lng,
+            'last_location_updated_at': profile.last_location_updated_at,
+        }).data)
+
+
 class RiderLocationView(APIView):
-    """POST /api/orders/<id>/rider-location/ — Log live checkpoint / GPS update."""
+    """POST /api/orders/<id>/rider-location/ — Log a delivery checkpoint."""
 
     permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
 
@@ -1875,7 +1914,7 @@ class RiderDeliverView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            profile = getattr(request.user, 'delivery_profile', None)
+            profile = DeliveryPartnerProfile.objects.filter(user_id=request.user.id).first()
             now = timezone.now()
             order.status = Order.Status.DELIVERED
             order.delivered_at = now
@@ -1964,6 +2003,7 @@ class OrderTrackingView(APIView):
                 'delivery_partner': build_delivery_partner_summary(
                     order, include_location=True
                 ),
+                'shop_location': build_shop_location(order.shop),
                 'tracking_events': OrderTrackingEventSerializer(
                     order.tracking_events.all(), many=True
                 ).data,

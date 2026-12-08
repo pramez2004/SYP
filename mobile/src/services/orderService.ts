@@ -7,6 +7,7 @@ import {
   CheckoutPayload,
   CheckoutResponse,
   DeliveryPartnerOption,
+  GpsCoordinates,
   OrderDetail,
   OrderQueryParams,
   OrderStatus,
@@ -16,6 +17,7 @@ import {
   PaymentCancelResponse,
   PaymentVerifyResponse,
   RiderDeliveryOrder,
+  RiderGpsResponse,
   RiderProfile,
 } from '../types/api';
 
@@ -157,9 +159,11 @@ export async function assignRider(
 
 export async function fetchOrderTracking(
   orderId: number,
+  signal?: AbortSignal,
 ): Promise<OrderTrackingResponse> {
   const { data } = await apiClient.get<OrderTrackingResponse>(
     API_ENDPOINTS.orderTracking(orderId),
+    { signal },
   );
   return data;
 }
@@ -208,6 +212,17 @@ export async function riderSendLocation(
   const { data } = await apiClient.post<OrderTrackingEvent>(
     API_ENDPOINTS.orderRiderLocation(orderId),
     payload,
+  );
+  return data;
+}
+
+export async function riderSendGps(
+  orderId: number,
+  { latitude, longitude }: GpsCoordinates,
+): Promise<RiderGpsResponse> {
+  const { data } = await apiClient.post<RiderGpsResponse>(
+    API_ENDPOINTS.orderRiderGps(orderId),
+    { latitude: latitude.toFixed(6), longitude: longitude.toFixed(6) },
   );
   return data;
 }

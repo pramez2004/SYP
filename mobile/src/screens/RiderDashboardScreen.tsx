@@ -21,6 +21,7 @@ import {
   OrderPaymentBadgeLabels,
   OrderStatusBadge,
 } from '../components/orders/OrderCards';
+import { useRiderGps } from '../components/orders/useRiderGps';
 import {
   AppIcon,
   AppIconName,
@@ -72,6 +73,7 @@ export default function RiderDashboardScreen({ navigation }: any) {
 
   const [profile, setProfile] = useState<RiderProfile | null>(null);
   const [deliveries, setDeliveries] = useState<RiderDeliveryOrder[]>([]);
+  const riderGps = useRiderGps(deliveries);
   const [activeTab, setActiveTab] = useState<RiderFilterTab>('active');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -262,6 +264,7 @@ export default function RiderDashboardScreen({ navigation }: any) {
         otp: cleanPin,
         cod_collected: needsCodCollection ? codCollected : true,
       });
+      riderGps.stop(completedId);
       setDeliverOrder(null);
       setActionFeedback(
         t.delivery.deliveryCompletedSuccess.replace(
@@ -461,6 +464,10 @@ export default function RiderDashboardScreen({ navigation }: any) {
           />
         }
         renderItem={({ item }) => {
+          const sharingMode = riderGps.sharing?.orderId === item.id ? riderGps.sharing.mode : null;
+          const gpsError = riderGps.error?.orderId === item.id
+            ? t.delivery.gpsErrors[riderGps.error.reason]
+            : '';
           const isBusy = busyOrderId === item.id;
           const isUnpaidCod =
             (item.payment_method ?? 'cod') === 'cod' && !item.is_paid;
@@ -622,6 +629,26 @@ export default function RiderDashboardScreen({ navigation }: any) {
 
               {item.status === 'out_for_delivery' ? (
                 <View style={styles.actionsStack}>
+                  <Button
+                    title={sharingMode === 'gps' ? t.delivery.stopLiveGps : t.delivery.shareLiveGps}
+                    onPress={() => { void riderGps.toggle(item, 'gps'); }}
+                    variant={sharingMode === 'gps' ? 'destructiveOutline' : 'secondary'}
+                    fullWidth
+                    icon={<AppIcon
+                      name="pin"
+                      size={ICON_SIZES.sm}
+                      color={sharingMode === 'gps' ? colors.errorDark : colors.secondary}
+                    />}
+                  />
+                  <Button
+                    title={sharingMode === 'demo' ? t.delivery.stopDemoRide : t.delivery.simulateLiveRide}
+                    onPress={() => { void riderGps.toggle(item, 'demo'); }}
+                    variant="ghost"
+                    style={styles.demoGpsButton}
+                  />
+                  {gpsError ? (
+                    <Text accessibilityLiveRegion="polite" style={styles.gpsError}>{gpsError}</Text>
+                  ) : null}
                   <Button
                     title={t.delivery.completeDeliveryPin}
                     onPress={() => openDeliverModal(item)}
@@ -1110,6 +1137,13 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     actionsStack: {
       gap: SPACING.sm,
       marginTop: SPACING.md,
+    },
+    demoGpsButton: {
+      alignSelf: 'flex-start',
+    },
+    gpsError: {
+      ...TYPOGRAPHY.caption,
+      color: colors.errorDark,
     },
     modalBackdrop: {
       flex: 1,

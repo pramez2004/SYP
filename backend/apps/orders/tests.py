@@ -9,6 +9,7 @@ from django.core.management import call_command
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -1685,6 +1686,85 @@ class DeliveryTrackingAPITests(APITestCase):
                 User.objects.get(username='rider_itahari').id,
             ],
         )
+
+    def test_rider_gps_updates_tracking_without_adding_timeline_events(self):
+        call_command('seed_riders', stdout=StringIO())
+        rider = User.objects.get(username='rider_damak')
+        other_rider = User.objects.get(username='rider_birtamod')
+        order = self._create_packed_order()
+        assign_url = reverse('orders:order-assign-rider', kwargs={'pk': order.id})
+        self.assertEqual(
+            self.client.post(assign_url, {'rider_id': rider.id}, format='json').status_code,
+            status.HTTP_200_OK,
+        )
+
+        gps_url = reverse('orders:order-rider-gps', kwargs={'pk': order.id})
+        pickup_url = reverse('orders:order-rider-pickup', kwargs={'pk': order.id})
+        fix = {'latitude': '26.662500', 'longitude': '87.705000'}
+        self.client.force_authenticate(rider)
+        self.assertEqual(
+            self.client.post(gps_url, fix, format='json').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(self.client.post(pickup_url).status_code, status.HTTP_200_OK)
+        event_ids = list(order.tracking_events.values_list('id', flat=True))
+
+        for fix in (
+            fix,
+            {'latitude': '26.662800', 'longitude': '87.705200'},
+        ):
+            response = self.client.post(gps_url, fix, format='json')
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(response.data['latitude'], fix['latitude'])
+            self.assertEqual(response.data['longitude'], fix['longitude'])
+            self.assertIsNotNone(response.data['last_location_updated_at'])
+
+        updated_at = response.json()['last_location_updated_at']
+        self.assertEqual(
+            self.client.post(gps_url, {'latitude': 91, 'longitude': 87}, format='json').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.client.force_authenticate(other_rider)
+        self.assertIn(
+            self.client.post(gps_url, {'latitude': 25, 'longitude': 86}, format='json').status_code,
+            (status.HTTP_403_FORBIDDEN, status.HTTP_404_NOT_FOUND),
+        )
+
+        profile = DeliveryPartnerProfile.objects.get(user=rider)
+        self.assertEqual(profile.current_lat, Decimal('26.662800'))
+        self.assertEqual(profile.current_lng, Decimal('87.705200'))
+        self.assertEqual(list(order.tracking_events.values_list('id', flat=True)), event_ids)
+
+        self.client.force_authenticate(self.customer)
+        tracking_url = reverse('orders:order-tracking', kwargs={'pk': order.id})
+        tracking = self.client.get(tracking_url)
+        self.assertEqual(tracking.status_code, status.HTTP_200_OK)
+        self.assertEqual(tracking.data['shop_location'], {
+            'city': 'Damak', 'latitude': 26.6586, 'longitude': 87.7000,
+        })
+        partner = tracking.json()['delivery_partner']
+        self.assertEqual(partner['current_lat'], '26.662800')
+        self.assertEqual(partner['current_lng'], '87.705200')
+        self.assertEqual(parse_datetime(updated_at), profile.last_location_updated_at)
+        self.assertEqual(parse_datetime(partner['last_location_updated_at']), profile.last_location_updated_at)
+
+        order.refresh_from_db()
+        self.client.force_authenticate(rider)
+        deliver_url = reverse('orders:order-rider-deliver', kwargs={'pk': order.id})
+        self.assertEqual(
+            self.client.post(
+                deliver_url, {'otp': order.delivery_otp, 'cod_collected': True}, format='json',
+            ).status_code,
+            status.HTTP_200_OK,
+        )
+        DeliveryPartnerProfile.objects.filter(user=rider).update(
+            current_lat=Decimal('26.670000'), current_lng=Decimal('87.710000'),
+            last_location_updated_at=timezone.now(),
+        )
+        self.client.force_authenticate(self.customer)
+        archived_partner = self.client.get(tracking_url).data['delivery_partner']
+        self.assertEqual(archived_partner['current_lat'], '26.662800')
+        self.assertEqual(archived_partner['current_lng'], '87.705200')
 
     def test_otp_visibility_security_and_rider_full_delivery_lifecycle(self):
         """Customer sees OTP on tracking; rider cannot see OTP; full pickup/location/OTP handoff works."""

@@ -15,6 +15,7 @@ from .views import (
     RiderAvailabilityView,
     RiderDeliverView,
     RiderDeliveriesView,
+    RiderGPSView,
     RiderLocationView,
     RiderPickupView,
     RiderProfileView,
@@ -61,6 +62,11 @@ urlpatterns = [
         '<int:pk>/rider-pickup/',
         RiderPickupView.as_view(),
         name='order-rider-pickup',
+    ),
+    path(
+        '<int:pk>/rider-gps/',
+        RiderGPSView.as_view(),
+        name='order-rider-gps',
     ),
     path(
         '<int:pk>/rider-location/',
