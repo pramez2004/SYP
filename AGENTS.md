@@ -25,6 +25,8 @@ Chaad Baad (चाडबाड) is a bilingual Nepali cultural and religious lif
 | CI/CD and operations | [DevOps Engineer](docs/engineering/roles/devops-engineer.md) |
 | Technical and academic records | [Technical Writer](docs/engineering/roles/technical-writer.md) |
 
+When delegation is assigned, select the named project specialist if the session exposes it. If named selection is unavailable, delegate to a generic subagent with the exact role file and assignment. [Native specialist agents](docs/engineering/native-agents.md)
+
 ## Execution and handoff
 
 - Work within the assigned scope. Planning leaves application source untouched. Independent review is read-only. Any shared-tree writes, including documentation and test authoring, require an assigned write slot. Follow the [write-slot and snapshot rules](docs/engineering/development-workflow.md#shared-write-slot) before editing or reviewing.

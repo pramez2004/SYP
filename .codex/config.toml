@@ -1,0 +1,4 @@
+# Limit specialist concurrency. max_depth applies to the V1 backend only.
+[agents]
+max_concurrent_threads_per_session = 3
+max_depth = 1
