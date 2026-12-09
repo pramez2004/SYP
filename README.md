@@ -93,10 +93,14 @@ cd mobile && npx tsc --noEmit
 
 API docs (Swagger): http://localhost:8000/api/docs/
 
-Run the tests (uses in-memory SQLite, no PostgreSQL needed):
+Run the backend tests from `backend/` with the existing virtual environment.
+
 ```bash
-python manage.py test --settings=config.settings_test
+./venv/bin/python -E -B manage.py test --noinput
 ```
+
+The default test profile uses in-memory SQLite and synthetic configuration.
+The testing guide covers individual tests, SQLite isolation, and the optional native and Docker PostgreSQL 16 procedures. [Backend testing](docs/engineering/testing-standards.md#isolated-backend-verification) · [Disposable Docker PostgreSQL 16](docs/engineering/testing-standards.md#disposable-docker-postgresql-16)
 
 ## How it works
 - **Registration:** anyone can register as `customer` or `seller`. The `admin`
