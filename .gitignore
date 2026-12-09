@@ -15,6 +15,9 @@ backend/venv/
 # Environment variables
 .env
 *.env
+.env.*
+!/backend/.env.example
+!/mobile/.env.example
 
 # Django
 *.sqlite3
