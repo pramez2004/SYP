@@ -103,6 +103,7 @@ export const API_ENDPOINTS = {
   panditBookingMessages: (id: number) => `/api/pandits/bookings/${id}/messages/`,
   panditBookingPropose: (id: number) => `/api/pandits/bookings/${id}/propose/`,
   panditBookingConfirm: (id: number) => `/api/pandits/bookings/${id}/confirm/`,
+  panditBookingAcknowledge: (id: number) => `/api/pandits/bookings/${id}/acknowledge/`,
   panditBookingComplete: (id: number) => `/api/pandits/bookings/${id}/complete/`,
   panditBookingCancel: (id: number) => `/api/pandits/bookings/${id}/cancel/`,
   panditBookingDecline: (id: number) => `/api/pandits/bookings/${id}/decline/`,

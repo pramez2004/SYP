@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -10,6 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { uuid } from 'expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import {
@@ -37,29 +38,37 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
-import { createPanditBooking, fetchPanditDetail } from '../services/panditService';
+import { isAuthSessionCurrent } from '../services/apiClient';
+import {
+  createPanditBooking,
+  fetchPanditDetail,
+  isValidKathmanduBookingInterval,
+} from '../services/panditService';
 import { getLifeRituals } from '../services/ritualService';
 import {
   LifeRitualSummary,
   PanditBookingType,
   PanditDetail,
   PanditServiceMode,
-  PanditTimeSlot,
 } from '../types/api';
-import { toNepaliDigits } from '../utils/bsCalendar';
+import { getKathmanduTodayIso, toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR, localizeCity } from '../utils/marketplaceUtils';
 import {
-  formatDefaultTomorrowIsoDate,
   getLocalizedPanditBio,
   getLocalizedPanditName,
   getPanditTraditionLabel,
 } from '../utils/panditUtils';
 
-export default function PanditDetailScreen({ route, navigation }: any) {
+export default function PanditDetailScreen(props: any) {
+  const { authSession } = useAuth();
+  return <PanditDetailContent key={`${authSession}:${props.route.params.panditId}`} {...props} />;
+}
+
+function PanditDetailContent({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const { panditId, preselectedRitualId } = route.params;
-  const { user } = useAuth();
+  const { user, authSession } = useAuth();
   const { t, language } = useLanguage();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
@@ -79,25 +88,30 @@ export default function PanditDetailScreen({ route, navigation }: any) {
   );
   const [customRitualName, setCustomRitualName] = useState('');
   const [serviceMode, setServiceMode] = useState<PanditServiceMode>('home_visit');
-  const [preferredDateAd, setPreferredDateAd] = useState(formatDefaultTomorrowIsoDate());
-  const [timeSlot, setTimeSlot] = useState<PanditTimeSlot>('morning');
+  const [preferredDateAd, setPreferredDateAd] = useState(getKathmanduTodayIso);
+  const [startTime, setStartTime] = useState('');
+  const [endTime, setEndTime] = useState('');
   const [city, setCity] = useState(user?.city || APP_CONFIG.SUPPORTED_CITIES[0]);
   const [address, setAddress] = useState(user?.address || '');
   const [customerPhone, setCustomerPhone] = useState(user?.phone_number || '');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+  const requestRef = useRef<{ body: string; key: string } | null>(null);
+  const submittingRef = useRef(false);
 
   const loadData = useCallback(async () => {
     setErrorMessage('');
     try {
       const [detailData, ritualList] = await Promise.all([
-        fetchPanditDetail(panditId),
+        fetchPanditDetail(panditId, authSession),
         getLifeRituals().catch(() => [] as LifeRitualSummary[]),
       ]);
+      if (!isAuthSessionCurrent(authSession)) return;
       setPandit(detailData);
       setRituals(ritualList);
     } catch (error) {
+      if (!isAuthSessionCurrent(authSession)) return;
       setErrorMessage(
         extractReadableError(error, t.common.loadFailed, t.common.networkError),
       );
@@ -105,7 +119,7 @@ export default function PanditDetailScreen({ route, navigation }: any) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [panditId, t.common.loadFailed, t.common.networkError]);
+  }, [authSession, panditId, t.common.loadFailed, t.common.networkError]);
 
   useEffect(() => {
     loadData();
@@ -131,12 +145,12 @@ export default function PanditDetailScreen({ route, navigation }: any) {
   };
 
   const handleSubmitBooking = async () => {
-    if (!pandit) {
-      return;
-    }
+    if (!pandit || user?.role !== 'customer' || submittingRef.current || !isAuthSessionCurrent(authSession)) return;
     const cleanDate = preferredDateAd.trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
-      setFormError(t.common.required);
+    const start = startTime.trim();
+    const end = endTime.trim();
+    if (!isValidKathmanduBookingInterval(cleanDate, start, end) || cleanDate < getKathmanduTodayIso()) {
+      setFormError(t.pandits.invalidInterval);
       return;
     }
     if (!city.trim()) {
@@ -144,30 +158,39 @@ export default function PanditDetailScreen({ route, navigation }: any) {
       return;
     }
 
+    const payload = {
+      pandit: pandit.id,
+      life_ritual: selectedRitualId,
+      custom_ritual_name: customRitualName.trim(),
+      booking_type: bookingType,
+      service_mode: serviceMode,
+      preferred_date_ad: cleanDate,
+      start_time: start,
+      end_time: end,
+      city: city.trim(),
+      address: address.trim(),
+      customer_phone: customerPhone.trim(),
+      notes: notes.trim(),
+    };
+    submittingRef.current = true;
     setSubmitting(true);
     setFormError('');
     try {
-      const created = await createPanditBooking({
-        pandit: pandit.id,
-        life_ritual: selectedRitualId,
-        custom_ritual_name: customRitualName.trim(),
-        booking_type: bookingType,
-        service_mode: serviceMode,
-        preferred_date_ad: cleanDate,
-        time_slot: timeSlot,
-        city: city.trim(),
-        address: address.trim(),
-        customer_phone: customerPhone.trim(),
-        notes: notes.trim(),
-      });
+      const body = JSON.stringify(payload);
+      if (requestRef.current?.body !== body) {
+        requestRef.current = { body, key: uuid.v4() };
+      }
+      const created = await createPanditBooking(payload, requestRef.current.key, authSession);
+      if (!isAuthSessionCurrent(authSession) || !navigation.isFocused()) return;
+      requestRef.current = null;
       setModalVisible(false);
       navigation.navigate('PanditBookingDetail', { bookingId: created.id });
     } catch (error) {
-      setFormError(
-        extractReadableError(error, t.common.error, t.common.networkError),
-      );
+      if (!isAuthSessionCurrent(authSession)) return;
+      setFormError(extractReadableError(error, t.common.error, t.common.networkError));
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (isAuthSessionCurrent(authSession)) setSubmitting(false);
     }
   };
 
@@ -218,12 +241,9 @@ export default function PanditDetailScreen({ route, navigation }: any) {
       ? toNepaliDigits(pandit.total_reviews)
       : String(pandit.total_reviews);
 
-  const selectedFeeNum =
-    bookingType === 'consultation'
-      ? Number(pandit.consultation_fee)
-      : Number(pandit.ceremony_base_fee);
-  const estCommission = (selectedFeeNum * 0.1).toFixed(2);
-  const estAdvance = (selectedFeeNum * 0.2).toFixed(2);
+  const estimatedFee = bookingType === 'consultation'
+    ? pandit.consultation_fee
+    : pandit.ceremony_base_fee;
 
   return (
     <View style={styles.container}>
@@ -455,7 +475,7 @@ export default function PanditDetailScreen({ route, navigation }: any) {
         visible={modalVisible}
         animationType="slide"
         transparent
-        onRequestClose={() => setModalVisible(false)}
+        onRequestClose={() => { if (!submittingRef.current) setModalVisible(false); }}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -471,6 +491,7 @@ export default function PanditDetailScreen({ route, navigation }: any) {
               <Text style={styles.modalTitle}>{t.pandits.bookingModalTitle}</Text>
               <Pressable
                 onPress={() => setModalVisible(false)}
+                disabled={submitting}
                 accessibilityRole="button"
                 accessibilityLabel={t.common.close}
                 style={({ pressed }) => [
@@ -607,30 +628,22 @@ export default function PanditDetailScreen({ route, navigation }: any) {
                 editable={!submitting}
               />
 
-              {/* Time Slot */}
-              <Text style={styles.fieldLabel}>{t.pandits.timeSlot}</Text>
-              <View style={styles.optionsRow}>
-                {(['morning', 'midday', 'evening'] as PanditTimeSlot[]).map((slot) => {
-                  const active = timeSlot === slot;
-                  return (
-                    <Pressable
-                      key={slot}
-                      onPress={() => setTimeSlot(slot)}
-                      style={[styles.optionPill, active && styles.optionPillActive]}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.optionPillText,
-                          active && styles.optionPillTextActive,
-                        ]}
-                      >
-                        {t.pandits[slot]}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <TextInput
+                label={t.pandits.appointmentStart}
+                placeholder={t.pandits.timePlaceholder}
+                value={startTime}
+                onChangeText={setStartTime}
+                required
+                editable={!submitting}
+              />
+              <TextInput
+                label={t.pandits.appointmentEnd}
+                placeholder={t.pandits.timePlaceholder}
+                value={endTime}
+                onChangeText={setEndTime}
+                required
+                editable={!submitting}
+              />
 
               {/* City */}
               <Text style={styles.fieldLabel}>{t.pandits.cityLabel}</Text>
@@ -684,38 +697,14 @@ export default function PanditDetailScreen({ route, navigation }: any) {
                 editable={!submitting}
               />
 
-              {/* Transparent Fee Summary */}
               <View style={styles.ledgerPreviewBox}>
                 <View style={styles.ledgerRow}>
-                  <Text style={styles.ledgerLabel}>{t.pandits.agreedFee}</Text>
+                  <Text style={styles.ledgerLabel}>{t.pandits.estimatedFee}</Text>
                   <Text style={styles.ledgerVal}>
-                    {formatCurrencyNPR(
-                      selectedFeeNum,
-                      t.marketplace.currencyPrefix,
-                      language,
-                    )}
+                    {formatCurrencyNPR(estimatedFee, t.marketplace.currencyPrefix, language)}
                   </Text>
                 </View>
-                <View style={styles.ledgerRow}>
-                  <Text style={styles.ledgerLabel}>{t.pandits.advance20}</Text>
-                  <Text style={styles.ledgerVal}>
-                    {formatCurrencyNPR(
-                      estAdvance,
-                      t.marketplace.currencyPrefix,
-                      language,
-                    )}
-                  </Text>
-                </View>
-                <View style={styles.ledgerRow}>
-                  <Text style={styles.ledgerLabel}>{t.pandits.platformFee10}</Text>
-                  <Text style={styles.ledgerVal}>
-                    {formatCurrencyNPR(
-                      estCommission,
-                      t.marketplace.currencyPrefix,
-                      language,
-                    )}
-                  </Text>
-                </View>
+                <Text style={styles.fieldLabel}>{t.pandits.requestTimingNote}</Text>
               </View>
 
               <Button

@@ -199,70 +199,70 @@ SEED_PANDITS = [
 class Command(BaseCommand):
     help = 'Seed 5 verified Koshi Province Pandits / Priests idempotently.'
 
-    @transaction.atomic
     def handle(self, *args, **options):
         created_count = 0
         updated_count = 0
         rituals_by_slug = {r.slug: r for r in LifeRitual.objects.all()}
 
         for spec in SEED_PANDITS:
-            user, created = User.objects.update_or_create(
-                username=spec['username'],
-                defaults={
-                    'email': spec['email'],
-                    'first_name': spec['first_name'],
-                    'last_name': spec['last_name'],
-                    'role': User.Role.PANDIT,
+            with transaction.atomic():
+                user, created = User.objects.update_or_create(
+                    username=spec['username'],
+                    defaults={
+                        'email': spec['email'],
+                        'first_name': spec['first_name'],
+                        'last_name': spec['last_name'],
+                        'role': User.Role.PANDIT,
+                        'city': spec['city'],
+                        'phone_number': spec['phone'],
+                        'address': spec['address'],
+                        'preferred_language': 'ne',
+                        'is_active': True,
+                    },
+                )
+                if created or not user.has_usable_password():
+                    user.set_password('PanditPass123!')
+                    user.save(update_fields=['password'])
+
+                profile_defaults = {
+                    'display_name': spec['display_name'],
+                    'display_name_ne': spec['display_name_ne'],
+                    'tradition': spec['tradition'],
                     'city': spec['city'],
-                    'phone_number': spec['phone'],
                     'address': spec['address'],
-                    'preferred_language': 'ne',
-                    'is_active': True,
-                },
-            )
-            if created or not user.has_usable_password():
-                user.set_password('PanditPass123!')
-                user.save(update_fields=['password'])
+                    'service_areas': spec['service_areas'],
+                    'latitude': spec['latitude'],
+                    'longitude': spec['longitude'],
+                    'phone': spec['phone'],
+                    'years_experience': spec['years_experience'],
+                    'qualification': spec['qualification'],
+                    'languages': spec['languages'],
+                    'bio_en': spec['bio_en'],
+                    'bio_ne': spec['bio_ne'],
+                    'consultation_fee': spec['consultation_fee'],
+                    'ceremony_base_fee': spec['ceremony_base_fee'],
+                    'is_verified': True,
+                    'is_available': True,
+                }
 
-            profile_defaults = {
-                'display_name': spec['display_name'],
-                'display_name_ne': spec['display_name_ne'],
-                'tradition': spec['tradition'],
-                'city': spec['city'],
-                'address': spec['address'],
-                'service_areas': spec['service_areas'],
-                'latitude': spec['latitude'],
-                'longitude': spec['longitude'],
-                'phone': spec['phone'],
-                'years_experience': spec['years_experience'],
-                'qualification': spec['qualification'],
-                'languages': spec['languages'],
-                'bio_en': spec['bio_en'],
-                'bio_ne': spec['bio_ne'],
-                'consultation_fee': spec['consultation_fee'],
-                'ceremony_base_fee': spec['ceremony_base_fee'],
-                'is_verified': True,
-                'is_available': True,
-            }
-
-            profile, profile_created = PanditProfile.objects.update_or_create(
-                user=user,
-                defaults=profile_defaults,
-            )
-
-            # Seed initial rating metrics only if no customer reviews exist yet
-            if profile.reviews.count() == 0:
-                PanditProfile.objects.filter(pk=profile.pk).update(
-                    average_rating=spec['average_rating'],
-                    total_reviews=spec['total_reviews'],
+                profile, profile_created = PanditProfile.objects.update_or_create(
+                    user=user,
+                    defaults=profile_defaults,
                 )
 
-            specialties = [
-                rituals_by_slug[slug]
-                for slug in spec['specialty_slugs']
-                if slug in rituals_by_slug
-            ]
-            profile.specialties.set(specialties)
+                # Seed initial rating metrics only if no customer reviews exist yet
+                if profile.reviews.count() == 0:
+                    PanditProfile.objects.filter(pk=profile.pk).update(
+                        average_rating=spec['average_rating'],
+                        total_reviews=spec['total_reviews'],
+                    )
+
+                specialties = [
+                    rituals_by_slug[slug]
+                    for slug in spec['specialty_slugs']
+                    if slug in rituals_by_slug
+                ]
+                profile.specialties.set(specialties)
 
             if profile_created:
                 created_count += 1

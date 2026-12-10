@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { AppState, FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppIcon,
@@ -20,7 +20,12 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
-import { fetchPanditBookings } from '../services/panditService';
+import { isAuthSessionCurrent } from '../services/apiClient';
+import {
+  fetchPanditBookings,
+  formatKathmanduBookingInterval,
+  getPanditBookingDisplayState,
+} from '../services/panditService';
 import { PanditBookingSummary } from '../types/api';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR, localizeCity } from '../utils/marketplaceUtils';
@@ -29,9 +34,14 @@ import {
   getPanditBookingStatusStyle,
 } from '../utils/panditUtils';
 
-export default function PanditBookingsScreen({ navigation }: any) {
+export default function PanditBookingsScreen(props: any) {
+  const { authSession } = useAuth();
+  return <PanditBookingsContent key={authSession} {...props} />;
+}
+
+function PanditBookingsContent({ navigation }: any) {
   const insets = useSafeAreaInsets();
-  const { user } = useAuth();
+  const { user, authSession } = useAuth();
   const { t, language } = useLanguage();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -44,9 +54,10 @@ export default function PanditBookingsScreen({ navigation }: any) {
   const loadBookings = useCallback(async () => {
     setErrorMessage('');
     try {
-      const list = await fetchPanditBookings();
-      setBookings(list);
+      const list = await fetchPanditBookings(authSession);
+      if (isAuthSessionCurrent(authSession)) setBookings(list);
     } catch (error) {
+      if (!isAuthSessionCurrent(authSession)) return;
       setErrorMessage(
         extractReadableError(error, t.common.loadFailed, t.common.networkError),
       );
@@ -54,14 +65,18 @@ export default function PanditBookingsScreen({ navigation }: any) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [t.common.loadFailed, t.common.networkError]);
+  }, [authSession, t.common.loadFailed, t.common.networkError]);
 
   useEffect(() => {
     loadBookings();
-    const unsubscribe = navigation.addListener('focus', () => {
-      loadBookings();
+    const unsubscribe = navigation.addListener('focus', loadBookings);
+    const foreground = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && navigation.isFocused()) void loadBookings();
     });
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      foreground.remove();
+    };
   }, [loadBookings, navigation]);
 
   const onRefresh = () => {
@@ -99,7 +114,12 @@ export default function PanditBookingsScreen({ navigation }: any) {
         />
       }
       renderItem={({ item }) => {
-        const statusStyle = getPanditBookingStatusStyle(item.status, colors, isDark);
+        const state = getPanditBookingDisplayState(item);
+        const statusStyle = getPanditBookingStatusStyle(
+          state === 'expired' ? 'declined' : state === 'review' ? 'requested' : item.status,
+          colors,
+          isDark,
+        );
         const ritualTitle = item.life_ritual_summary
           ? language === 'ne'
             ? item.life_ritual_summary.name_ne
@@ -112,9 +132,10 @@ export default function PanditBookingsScreen({ navigation }: any) {
           user?.role === 'pandit'
             ? item.customer_summary.full_name || item.customer_summary.username
             : getLocalizedPanditName(item.pandit_summary, language);
-        const dateLine =
-          item.confirmed_sait_note?.trim() ||
-          `${item.confirmed_date_ad || item.preferred_date_ad} · ${t.pandits[item.time_slot]}`;
+        const dateLine = item.scheduled_start_at && item.scheduled_end_at
+          ? formatKathmanduBookingInterval(item.scheduled_start_at, item.scheduled_end_at, language)
+          : item.confirmed_date_ad || item.preferred_date_ad;
+        const bookingFee = item.agreed_service_fee ?? item.quoted_fee;
 
         return (
           <Card
@@ -123,14 +144,14 @@ export default function PanditBookingsScreen({ navigation }: any) {
             onPress={() =>
               navigation.navigate('PanditBookingDetail', { bookingId: item.id })
             }
-            accessibilityLabel={`${item.booking_code}, ${ritualTitle}, ${t.pandits.statuses[item.status]}`}
+            accessibilityLabel={`${item.booking_code}, ${ritualTitle}, ${t.pandits.statuses[state]}`}
             style={styles.card}
           >
             <View style={styles.topRow}>
               <Text style={styles.codeText}>{item.booking_code}</Text>
               <View style={[styles.statusBadge, { backgroundColor: statusStyle.bg }]}>
                 <Text style={[styles.statusText, { color: statusStyle.fg }]}>
-                  {t.pandits.statuses[item.status]}
+                  {t.pandits.statuses[state]}
                 </Text>
               </View>
             </View>
@@ -156,18 +177,16 @@ export default function PanditBookingsScreen({ navigation }: any) {
                 size={ICON_SIZES.xs}
                 color={colors.textSecondary}
               />
-              <Text numberOfLines={1} style={styles.metaText}>
+              <Text style={styles.metaText}>
                 {dateLine}
               </Text>
             </View>
 
             <View style={styles.footerRow}>
               <Text style={styles.feeText}>
-                {formatCurrencyNPR(
-                  item.quoted_fee,
-                  t.marketplace.currencyPrefix,
-                  language,
-                )}
+                {bookingFee == null
+                  ? t.pandits.unavailableValue
+                  : formatCurrencyNPR(bookingFee, t.marketplace.currencyPrefix, language)}
               </Text>
               <View style={styles.modeRow}>
                 <Text style={styles.modeText}>

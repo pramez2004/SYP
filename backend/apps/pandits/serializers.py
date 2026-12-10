@@ -1,9 +1,12 @@
+from datetime import time
 from decimal import Decimal
+
 from django.utils import timezone
 from rest_framework import serializers
 
 from apps.festivals.models import Festival, LifeRitual
 
+from .booking_lifecycle import allowed_actions, lifecycle_state, nepal_interval, requires_review
 from .models import BookingMessage, PanditBooking, PanditProfile, PanditReview
 
 
@@ -159,6 +162,23 @@ class PanditBookingListSerializer(serializers.ModelSerializer):
     life_ritual_summary = SpecialtyRitualSerializer(source='life_ritual', read_only=True)
     festival_summary = FestivalRefSerializer(source='festival', read_only=True)
     has_review = serializers.SerializerMethodField()
+    lifecycle_state = serializers.SerializerMethodField()
+    allowed_actions = serializers.SerializerMethodField()
+    review_required = serializers.SerializerMethodField()
+    financial_status = serializers.SerializerMethodField()
+    agreed_service_fee = serializers.SerializerMethodField()
+    estimated_platform_commission = serializers.DecimalField(
+        source='platform_commission_amount', max_digits=10, decimal_places=2, read_only=True,
+    )
+    estimated_pandit_entitlement = serializers.DecimalField(
+        source='pandit_payout_amount', max_digits=10, decimal_places=2, read_only=True,
+    )
+    advance_amount = serializers.SerializerMethodField(method_name='get_unavailable')
+    payment_method = serializers.SerializerMethodField()
+    is_paid = serializers.SerializerMethodField(method_name='get_unavailable')
+    pandit_payout_amount = serializers.SerializerMethodField(method_name='get_unavailable')
+    verified_collections = serializers.SerializerMethodField(method_name='get_unavailable')
+    actual_payouts = serializers.SerializerMethodField(method_name='get_unavailable')
 
     class Meta:
         model = PanditBooking
@@ -166,6 +186,10 @@ class PanditBookingListSerializer(serializers.ModelSerializer):
             'id',
             'booking_code',
             'status',
+            'lifecycle_state',
+            'allowed_actions',
+            'review_required',
+            'financial_status',
             'booking_type',
             'service_mode',
             'preferred_date_ad',
@@ -179,6 +203,11 @@ class PanditBookingListSerializer(serializers.ModelSerializer):
             'custom_ritual_name',
             'notes',
             'quoted_fee',
+            'agreed_service_fee',
+            'estimated_platform_commission',
+            'estimated_pandit_entitlement',
+            'verified_collections',
+            'actual_payouts',
             'platform_commission_rate',
             'platform_commission_amount',
             'pandit_payout_amount',
@@ -197,10 +226,45 @@ class PanditBookingListSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at',
             'completed_at',
+            'scheduled_start_at',
+            'scheduled_end_at',
+            'accepted_at',
+            'hold_expires_at',
+            'customer_confirmed_at',
+            'service_declared_at',
         ]
 
     def get_has_review(self, obj):
         return hasattr(obj, 'review')
+
+    def get_lifecycle_state(self, obj):
+        return lifecycle_state(obj, self.context.get('now') or timezone.now())
+
+    def get_allowed_actions(self, obj):
+        request = self.context.get('request')
+        return allowed_actions(
+            obj, obj.pandit, request.user if request else None,
+            self.context.get('now') or timezone.now(), pandit_owner=obj.pandit.user,
+        )
+
+    def get_review_required(self, obj):
+        return requires_review(obj)
+
+    def get_financial_status(self, obj):
+        if obj.scheduled_start_at is None and obj.is_paid:
+            return 'unverified_legacy'
+        return 'unavailable'
+
+    def get_agreed_service_fee(self, obj):
+        if obj.customer_confirmed_at is not None:
+            return f'{obj.quoted_fee:.2f}'
+        return None
+
+    def get_unavailable(self, obj):
+        return None
+
+    def get_payment_method(self, obj):
+        return 'unavailable'
 
 
 class PanditBookingDetailSerializer(PanditBookingListSerializer):
@@ -211,11 +275,39 @@ class PanditBookingDetailSerializer(PanditBookingListSerializer):
         fields = [*PanditBookingListSerializer.Meta.fields, 'messages', 'review']
 
 
-class PanditBookingCreateSerializer(serializers.ModelSerializer):
+class StrictBookingInput:
+    """Reject deprecated payment flags and other unsupported write fields."""
+
+    def to_internal_value(self, data):
+        if hasattr(data, 'keys'):
+            unknown = set(data.keys()) - set(self.fields)
+            if unknown:
+                raise serializers.ValidationError({field: 'Unsupported field.' for field in sorted(unknown)})
+        return super().to_internal_value(data)
+
+
+class AppointmentIntervalSerializer(serializers.Serializer):
+    preferred_date_ad = serializers.DateField()
+    start_time = serializers.RegexField(r'\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\Z', trim_whitespace=False)
+    end_time = serializers.RegexField(r'\A(?:[01][0-9]|2[0-3]):[0-5][0-9]\Z', trim_whitespace=False)
+
+    def validate(self, attrs):
+        start, end = nepal_interval(
+            attrs['preferred_date_ad'],
+            time.fromisoformat(attrs.pop('start_time')),
+            time.fromisoformat(attrs.pop('end_time')),
+        )
+        return {**attrs, 'scheduled_start_at': start, 'scheduled_end_at': end}
+
+
+class PanditBookingCreateSerializer(StrictBookingInput, AppointmentIntervalSerializer, serializers.ModelSerializer):
     """Customer input for creating a mediated Pandit consultation or ceremony booking."""
 
-    city = serializers.CharField(required=False, allow_blank=True)
-    customer_phone = serializers.CharField(required=False, allow_blank=True)
+    city = serializers.CharField(required=False, allow_blank=True, max_length=100, default='')
+    customer_phone = serializers.CharField(required=False, allow_blank=True, max_length=20, default='')
+    booking_type = serializers.ChoiceField(
+        choices=PanditBooking.BookingType.choices, default=PanditBooking.BookingType.CEREMONY,
+    )
 
     class Meta:
         model = PanditBooking
@@ -227,58 +319,21 @@ class PanditBookingCreateSerializer(serializers.ModelSerializer):
             'booking_type',
             'service_mode',
             'preferred_date_ad',
+            'start_time',
+            'end_time',
             'preferred_date_bs',
             'time_slot',
             'city',
             'address',
             'customer_phone',
             'notes',
-            'payment_method',
         ]
-
-    def validate_pandit(self, value):
-        if not value.is_verified:
-            raise serializers.ValidationError('You can only book verified Pandits.')
-        return value
-
-    def validate_preferred_date_ad(self, value):
-        if value < timezone.localdate():
-            raise serializers.ValidationError('Preferred date cannot be in the past.')
-        return value
-
-    def validate(self, attrs):
-        request = self.context.get('request')
-        user = getattr(request, 'user', None)
-        city = (attrs.get('city') or '').strip()
-        if not city and user is not None:
-            city = (user.city or '').strip()
-        if not city:
-            raise serializers.ValidationError({'city': 'City is required for booking mediation.'})
-        attrs['city'] = city
-
-        phone = (attrs.get('customer_phone') or '').strip()
-        if not phone and user is not None:
-            phone = (user.phone_number or '').strip()
-        attrs['customer_phone'] = phone
-
-        if (
-            attrs.get('service_mode', PanditBooking.ServiceMode.HOME_VISIT)
-            == PanditBooking.ServiceMode.HOME_VISIT
-            and not (attrs.get('address') or '').strip()
-            and user is not None
-            and (user.address or '').strip()
-        ):
-            attrs['address'] = user.address.strip()
-
-        return attrs
-
 
 class BookingMessageCreateSerializer(serializers.Serializer):
     message = serializers.CharField(min_length=1, max_length=2000, trim_whitespace=True)
 
 
-class BookingProposeSerializer(serializers.Serializer):
-    confirmed_date_ad = serializers.DateField(required=False, allow_null=True)
+class BookingProposeSerializer(StrictBookingInput, serializers.Serializer):
     confirmed_sait_note = serializers.CharField(max_length=255, required=False, allow_blank=True)
     quoted_fee = serializers.DecimalField(max_digits=10, decimal_places=2, required=False)
     message = serializers.CharField(max_length=2000, required=False, allow_blank=True)
@@ -289,14 +344,11 @@ class BookingProposeSerializer(serializers.Serializer):
         return value
 
 
-class BookingConfirmSerializer(serializers.Serializer):
-    payment_method = serializers.ChoiceField(
-        choices=PanditBooking.PaymentMethod.choices,
-        default=PanditBooking.PaymentMethod.COD,
-    )
+class BookingSchedulingActionSerializer(StrictBookingInput, serializers.Serializer):
+    """Schedule-only actions accept an empty body."""
 
 
-class BookingDeclineSerializer(serializers.Serializer):
+class BookingDeclineSerializer(StrictBookingInput, serializers.Serializer):
     reason = serializers.CharField(max_length=500, required=False, allow_blank=True)
 
 

@@ -3,6 +3,7 @@ from django.urls import path
 from .views import (
     BookingMessageCreateView,
     MyPanditProfileView,
+    PanditBookingAcknowledgeView,
     PanditBookingCancelView,
     PanditBookingCompleteView,
     PanditBookingConfirmView,
@@ -28,6 +29,7 @@ urlpatterns = [
     path('bookings/<int:pk>/propose/', PanditBookingProposeView.as_view(), name='booking-propose'),
     path('bookings/<int:pk>/confirm/', PanditBookingConfirmView.as_view(), name='booking-confirm'),
     path('bookings/<int:pk>/complete/', PanditBookingCompleteView.as_view(), name='booking-complete'),
+    path('bookings/<int:pk>/acknowledge/', PanditBookingAcknowledgeView.as_view(), name='booking-acknowledge'),
     path('bookings/<int:pk>/cancel/', PanditBookingCancelView.as_view(), name='booking-cancel'),
     path('bookings/<int:pk>/decline/', PanditBookingDeclineView.as_view(), name='booking-decline'),
     path('bookings/<int:pk>/review/', PanditBookingReviewView.as_view(), name='booking-review'),

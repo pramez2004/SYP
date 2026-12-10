@@ -29,16 +29,24 @@ import {
   ThemeColors,
   TYPOGRAPHY,
 } from '../constants/theme';
+import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
+import { isAuthSessionCurrent } from '../services/apiClient';
 import { getAdminSummary } from '../services/adminService';
 import { AdminSummaryResponse, OrderStatus } from '../types/api';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR } from '../utils/marketplaceUtils';
 
-export default function AdminDashboardScreen({ navigation }: any) {
+export default function AdminDashboardScreen(props: any) {
+  const { authSession } = useAuth();
+  return <AdminDashboardContent key={authSession} {...props} />;
+}
+
+function AdminDashboardContent({ navigation }: any) {
+  const { authSession } = useAuth();
   const insets = useSafeAreaInsets();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
@@ -48,11 +56,13 @@ export default function AdminDashboardScreen({ navigation }: any) {
   const [errorMessage, setErrorMessage] = useState('');
 
   const loadSummary = useCallback(async () => {
+    if (!isAuthSessionCurrent(authSession)) return;
     setErrorMessage('');
     try {
       const data = await getAdminSummary();
-      setSummary(data);
+      if (isAuthSessionCurrent(authSession)) setSummary(data);
     } catch (error) {
+      if (!isAuthSessionCurrent(authSession)) return;
       setErrorMessage(
         extractReadableError(error, t.common.loadFailed, t.common.networkError),
       );
@@ -60,7 +70,7 @@ export default function AdminDashboardScreen({ navigation }: any) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [t.common.loadFailed, t.common.networkError]);
+  }, [authSession, t.common.loadFailed, t.common.networkError]);
 
   useEffect(() => {
     loadSummary();
@@ -270,34 +280,25 @@ export default function AdminDashboardScreen({ navigation }: any) {
           </View>
 
           <View style={styles.metricRow}>
-            <Text style={styles.metricLabel}>{t.pandits.adminGrossVolume}</Text>
-            <Text style={styles.metricValue}>
-              {formatCurrencyNPR(
-                summary.pandit_mediation.gross_booking_volume,
-                t.marketplace.currencyPrefix,
-              )}
-            </Text>
+            <Text style={styles.metricLabel}>{t.pandits.legacyCompletedBookings}</Text>
+            <Text style={styles.metricValue}>{summary.pandit_mediation.legacy_completed_bookings}</Text>
           </View>
-
-          <View style={styles.metricRow}>
-            <Text style={styles.metricLabel}>{t.pandits.adminCommission10}</Text>
-            <Text style={[styles.metricValue, styles.revenueText]}>
-              {formatCurrencyNPR(
-                summary.pandit_mediation.pandit_commission_earned,
-                t.marketplace.currencyPrefix,
-              )}
-            </Text>
-          </View>
-
-          <View style={[styles.metricRow, styles.metricRowLast]}>
-            <Text style={styles.metricLabel}>{t.pandits.adminPanditPayouts}</Text>
-            <Text style={styles.metricValue}>
-              {formatCurrencyNPR(
-                summary.pandit_mediation.total_pandit_payouts,
-                t.marketplace.currencyPrefix,
-              )}
-            </Text>
-          </View>
+          {([
+            [t.pandits.agreedServiceFees, summary.pandit_mediation.agreed_service_fees],
+            [t.pandits.completedBookingValue, summary.pandit_mediation.completed_booking_value],
+            [t.pandits.estimatedCommission, summary.pandit_mediation.estimated_platform_commission],
+            [t.pandits.estimatedEntitlement, summary.pandit_mediation.estimated_pandit_entitlement],
+            [t.pandits.verifiedCollections, summary.pandit_mediation.verified_collections],
+            [t.pandits.actualPayouts, summary.pandit_mediation.actual_payouts],
+          ] as const).map(([label, amount]) => (
+            <View style={styles.metricRow} key={label}>
+              <Text style={styles.metricLabel}>{label}</Text>
+              <Text style={styles.metricValue}>
+                {amount == null ? t.pandits.unavailableValue
+                  : formatCurrencyNPR(amount, t.marketplace.currencyPrefix, language)}
+              </Text>
+            </View>
+          ))}
         </Card>
       ) : null}
 

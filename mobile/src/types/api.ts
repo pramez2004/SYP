@@ -614,14 +614,9 @@ export interface AdminSummaryResponse {
     estimated_commission_10pct: string;
   };
   top_shops: AdminTopShop[];
-  pandit_mediation?: {
+  pandit_mediation?: PanditEarningsSummary & {
     total_pandits: number;
     verified_pandits: number;
-    total_bookings: number;
-    completed_bookings: number;
-    gross_booking_volume: string;
-    pandit_commission_earned: string;
-    total_pandit_payouts: string;
   };
 }
 
@@ -878,9 +873,13 @@ export interface PanditEarningsSummary {
   pending_bookings: number;
   confirmed_bookings: number;
   completed_bookings: number;
-  gross_booking_volume: string;
-  total_payout: string;
-  platform_commission_total: string;
+  legacy_completed_bookings: number;
+  agreed_service_fees: string;
+  completed_booking_value: string;
+  estimated_platform_commission: string;
+  estimated_pandit_entitlement: string;
+  verified_collections: null;
+  actual_payouts: null;
 }
 
 export interface PanditMyProfile extends PanditDetail {
@@ -898,6 +897,20 @@ export type PanditBookingStatus =
   | 'cancelled'
   | 'declined';
 
+export type PanditBookingLifecycle =
+  | PanditBookingStatus
+  | 'accepted'
+  | 'expired'
+  | 'awaiting_acknowledgement';
+
+export type PanditBookingAction =
+  | 'propose'
+  | 'confirm'
+  | 'complete'
+  | 'acknowledge'
+  | 'cancel'
+  | 'decline';
+
 export interface BookingMessage {
   id: number;
   booking: number;
@@ -912,6 +925,16 @@ export interface PanditBookingSummary {
   id: number;
   booking_code: string;
   status: PanditBookingStatus;
+  lifecycle_state: PanditBookingLifecycle;
+  allowed_actions: PanditBookingAction[];
+  review_required: boolean;
+  financial_status: 'unavailable' | 'unverified_legacy';
+  scheduled_start_at: string | null;
+  scheduled_end_at: string | null;
+  accepted_at: string | null;
+  hold_expires_at: string | null;
+  customer_confirmed_at: string | null;
+  service_declared_at: string | null;
   booking_type: PanditBookingType;
   service_mode: PanditServiceMode;
   preferred_date_ad: string;
@@ -924,13 +947,12 @@ export interface PanditBookingSummary {
   customer_phone: string;
   custom_ritual_name: string;
   notes: string;
-  quoted_fee: string;
-  platform_commission_rate: string;
-  platform_commission_amount: string;
-  pandit_payout_amount: string;
-  advance_amount: string;
-  payment_method: PaymentMethod;
-  is_paid: boolean;
+  quoted_fee: string | null;
+  agreed_service_fee: string | null;
+  estimated_platform_commission: string | null;
+  estimated_pandit_entitlement: string | null;
+  verified_collections: null;
+  actual_payouts: null;
   has_review: boolean;
   pandit: number;
   pandit_summary: {
@@ -994,16 +1016,15 @@ export interface PanditBookingCreatePayload {
   service_mode: PanditServiceMode;
   preferred_date_ad: string;
   preferred_date_bs?: string;
-  time_slot: PanditTimeSlot;
+  start_time: string;
+  end_time: string;
   city?: string;
   address?: string;
   customer_phone?: string;
   notes?: string;
-  payment_method?: PaymentMethod;
 }
 
 export interface PanditProposePayload {
-  confirmed_date_ad?: string;
   confirmed_sait_note?: string;
   quoted_fee?: string;
   message?: string;

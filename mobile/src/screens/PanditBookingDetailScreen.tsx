@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  AppState,
   KeyboardAvoidingView,
   Linking,
   Modal,
@@ -13,6 +14,7 @@ import {
   TextInput as RNTextInput,
   View,
 } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import {
@@ -38,17 +40,17 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
+import { isAuthSessionCurrent } from '../services/apiClient';
 import {
-  cancelPanditBooking,
-  completePanditBooking,
-  confirmPanditBooking,
-  declinePanditBooking,
   fetchPanditBookingDetail,
-  proposePanditBooking,
+  formatKathmanduBookingDateTime,
+  formatKathmanduBookingInterval,
+  getPanditBookingDisplayState,
+  performPanditBookingAction,
   sendBookingMessage,
   submitPanditReview,
 } from '../services/panditService';
-import { PanditBookingDetail, PaymentMethod } from '../types/api';
+import { PanditBookingAction, PanditBookingDetail, PanditProposePayload } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR, localizeCity } from '../utils/marketplaceUtils';
@@ -57,10 +59,16 @@ import {
   getPanditBookingStatusStyle,
 } from '../utils/panditUtils';
 
-export default function PanditBookingDetailScreen({ route, navigation }: any) {
+export default function PanditBookingDetailScreen(props: any) {
+  const { authSession } = useAuth();
+  return <PanditBookingDetailContent key={`${authSession}:${props.route.params.bookingId}`} {...props} />;
+}
+
+function PanditBookingDetailContent({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const { bookingId } = route.params;
-  const { user } = useAuth();
+  const { user, authSession } = useAuth();
+  const isFocused = useIsFocused();
   const { t, language } = useLanguage();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
@@ -73,17 +81,16 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
   const [actionError, setActionError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
   const [mutating, setMutating] = useState(false);
+  const mutationInFlight = useRef(false);
+  const messageInFlight = useRef(false);
+  const loadVersion = useRef(0);
 
   // Mediated chat state
   const [msgText, setMsgText] = useState('');
   const [sendingMsg, setSendingMsg] = useState(false);
 
-  // Confirm payment choice
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
-
   // Propose modal (Pandit)
   const [proposeVisible, setProposeVisible] = useState(false);
-  const [propDate, setPropDate] = useState('');
   const [propSaitNote, setPropSaitNote] = useState('');
   const [propFee, setPropFee] = useState('');
   const [propMsg, setPropMsg] = useState('');
@@ -93,26 +100,52 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
   const [reviewComment, setReviewComment] = useState('');
 
   const loadBooking = useCallback(async () => {
-    setErrorMessage('');
+    const version = ++loadVersion.current;
+    const isCurrent = () => version === loadVersion.current && isAuthSessionCurrent(authSession);
     try {
-      const data = await fetchPanditBookingDetail(bookingId);
+      const data = await fetchPanditBookingDetail(bookingId, authSession);
+      if (!isCurrent()) return;
+      setErrorMessage('');
       setBooking(data);
-      setPaymentMethod(data.payment_method || 'cod');
     } catch (error) {
-      setErrorMessage(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
+      if (!isCurrent()) return;
+      setErrorMessage(extractReadableError(error, t.common.loadFailed, t.common.networkError));
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (isCurrent()) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [bookingId, t.common.loadFailed, t.common.networkError]);
+  }, [authSession, bookingId, t.common.loadFailed, t.common.networkError]);
 
   useEffect(() => {
-    loadBooking();
-  }, [loadBooking]);
+    if (!isFocused) return;
+    void loadBooking();
+    const stateListener = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && !mutationInFlight.current) void loadBooking();
+    });
+    return () => {
+      loadVersion.current += 1;
+      stateListener.remove();
+    };
+  }, [isFocused, loadBooking]);
+
+  const refreshAt = booking?.review_required ? null
+    : booking?.lifecycle_state === 'accepted' ? booking.hold_expires_at
+    : booking?.lifecycle_state === 'confirmed' ? booking.scheduled_end_at
+    : null;
+  useEffect(() => {
+    if (!isFocused || !refreshAt) return;
+    const delay = Date.parse(refreshAt) - Date.now();
+    if (!Number.isFinite(delay) || delay > 2_147_483_000) return;
+    const timer = setTimeout(() => {
+      if (!mutationInFlight.current) void loadBooking();
+    }, Math.max(0, delay) + 100);
+    return () => clearTimeout(timer);
+  }, [isFocused, loadBooking, refreshAt]);
 
   const onRefresh = () => {
+    if (mutationInFlight.current) return;
     setRefreshing(true);
     setActionError('');
     setActionSuccess('');
@@ -139,27 +172,28 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
   };
 
   const handleSendMessage = async () => {
-    if (!booking || !msgText.trim() || sendingMsg) {
-      return;
-    }
+    const message = msgText.trim();
+    if (!booking || !message || messageInFlight.current || !isAuthSessionCurrent(authSession)) return;
+    messageInFlight.current = true;
     setSendingMsg(true);
     setActionError('');
     try {
-      await sendBookingMessage(booking.id, msgText.trim());
+      await sendBookingMessage(booking.id, message, authSession);
+      if (!isAuthSessionCurrent(authSession)) return;
       setMsgText('');
-      await loadBooking();
+      if (!mutationInFlight.current) await loadBooking();
     } catch (error) {
-      setActionError(
-        extractReadableError(error, t.common.error, t.common.networkError),
-      );
+      if (isAuthSessionCurrent(authSession)) {
+        setActionError(extractReadableError(error, t.common.error, t.common.networkError));
+      }
     } finally {
-      setSendingMsg(false);
+      messageInFlight.current = false;
+      if (isAuthSessionCurrent(authSession)) setSendingMsg(false);
     }
   };
 
   const openProposeModal = () => {
-    if (!booking) return;
-    setPropDate(booking.confirmed_date_ad || booking.preferred_date_ad);
+    if (!booking?.allowed_actions?.includes('propose')) return;
     setPropSaitNote(booking.confirmed_sait_note || '');
     setPropFee(booking.quoted_fee || '');
     setPropMsg('');
@@ -167,154 +201,80 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
     setProposeVisible(true);
   };
 
-  const handleSendProposal = async () => {
-    if (!booking) return;
-    const feeNum = Number(propFee);
-    if (!Number.isFinite(feeNum) || feeNum <= 0) {
+  const runBookingAction = async (action: PanditBookingAction, proposal?: PanditProposePayload) => {
+    if (!booking?.allowed_actions?.includes(action) || mutationInFlight.current
+        || !isAuthSessionCurrent(authSession)) return;
+    mutationInFlight.current = true;
+    loadVersion.current += 1;
+    setRefreshing(false);
+    setMutating(true);
+    setActionError('');
+    setActionSuccess('');
+    try {
+      const updated = await performPanditBookingAction(booking.id, action, authSession, proposal);
+      if (!isAuthSessionCurrent(authSession)) return;
+      loadVersion.current += 1;
+      setBooking(updated);
+      setErrorMessage('');
+      if (action === 'propose') setProposeVisible(false);
+    } catch (error) {
+      if (!isAuthSessionCurrent(authSession)) return;
+      setActionError(extractReadableError(error, t.common.error, t.common.networkError));
+      await loadBooking();
+    } finally {
+      mutationInFlight.current = false;
+      if (isAuthSessionCurrent(authSession)) setMutating(false);
+    }
+  };
+
+  const handleSendProposal = () => {
+    const fee = propFee.trim();
+    if (fee && (!/^\d{1,8}(?:\.\d{1,2})?$/.test(fee) || !/[1-9]/.test(fee))) {
       setActionError(t.seller.invalidPrice);
       return;
     }
-    setMutating(true);
-    setActionError('');
-    try {
-      const updated = await proposePanditBooking(booking.id, {
-        confirmed_date_ad: propDate.trim() || undefined,
-        confirmed_sait_note: propSaitNote.trim(),
-        quoted_fee: feeNum.toFixed(2),
-        message: propMsg.trim() || undefined,
-      });
-      setBooking(updated);
-      setProposeVisible(false);
-    } catch (error) {
-      setActionError(
-        extractReadableError(error, t.common.error, t.common.networkError),
-      );
-    } finally {
-      setMutating(false);
-    }
+    void runBookingAction('propose', {
+      quoted_fee: fee || undefined,
+      confirmed_sait_note: propSaitNote.trim(),
+      message: propMsg.trim() || undefined,
+    });
   };
 
-  const handleConfirmBooking = async () => {
-    if (!booking || mutating) return;
-    setMutating(true);
-    setActionError('');
-    setActionSuccess('');
-    try {
-      const updated = await confirmPanditBooking(booking.id, paymentMethod);
-      setBooking(updated);
-    } catch (error) {
-      setActionError(
-        extractReadableError(error, t.common.error, t.common.networkError),
-      );
-    } finally {
-      setMutating(false);
-    }
-  };
-
-  const confirmCancel = () => {
-    if (!booking) return;
-    Alert.alert(
-      t.pandits.cancelConfirmTitle,
-      t.pandits.cancelConfirmBody.replace('{code}', booking.booking_code),
-      [
-        { text: t.common.back, style: 'cancel' },
-        {
-          text: t.pandits.cancelBooking,
-          style: 'destructive',
-          onPress: async () => {
-            setMutating(true);
-            setActionError('');
-            try {
-              const updated = await cancelPanditBooking(booking.id);
-              setBooking(updated);
-            } catch (error) {
-              setActionError(
-                extractReadableError(error, t.common.error, t.common.networkError),
-              );
-            } finally {
-              setMutating(false);
-            }
-          },
-        },
-      ],
-    );
-  };
-
-  const confirmDecline = () => {
-    if (!booking) return;
-    Alert.alert(
-      t.pandits.declineConfirmTitle,
-      t.pandits.declineConfirmBody.replace('{code}', booking.booking_code),
-      [
-        { text: t.common.back, style: 'cancel' },
-        {
-          text: t.pandits.declineBooking,
-          style: 'destructive',
-          onPress: async () => {
-            setMutating(true);
-            setActionError('');
-            try {
-              const updated = await declinePanditBooking(booking.id);
-              setBooking(updated);
-            } catch (error) {
-              setActionError(
-                extractReadableError(error, t.common.error, t.common.networkError),
-              );
-            } finally {
-              setMutating(false);
-            }
-          },
-        },
-      ],
-    );
-  };
-
-  const confirmComplete = () => {
-    if (!booking) return;
-    Alert.alert(
-      t.pandits.completeConfirmTitle,
-      t.pandits.completeConfirmBody.replace('{code}', booking.booking_code),
-      [
-        { text: t.common.back, style: 'cancel' },
-        {
-          text: t.pandits.markCompleted,
-          onPress: async () => {
-            setMutating(true);
-            setActionError('');
-            try {
-              const updated = await completePanditBooking(booking.id);
-              setBooking(updated);
-            } catch (error) {
-              setActionError(
-                extractReadableError(error, t.common.error, t.common.networkError),
-              );
-            } finally {
-              setMutating(false);
-            }
-          },
-        },
-      ],
-    );
+  const confirmAction = (
+    action: PanditBookingAction,
+    title: string,
+    body: string,
+    destructive = false,
+  ) => {
+    if (!booking?.allowed_actions?.includes(action)) return;
+    Alert.alert(title, body.replace('{code}', booking.booking_code), [
+      { text: t.common.back, style: 'cancel' },
+      {
+        text: title,
+        style: destructive ? 'destructive' : 'default',
+        onPress: () => { void runBookingAction(action); },
+      },
+    ]);
   };
 
   const handleSubmitReview = async () => {
-    if (!booking || mutating) return;
+    if (!booking || mutationInFlight.current || !isAuthSessionCurrent(authSession)) return;
+    mutationInFlight.current = true;
     setMutating(true);
     setActionError('');
     setActionSuccess('');
     try {
-      await submitPanditReview(booking.id, {
-        rating,
-        comment: reviewComment.trim(),
-      });
+      await submitPanditReview(booking.id, { rating, comment: reviewComment.trim() }, authSession);
+      if (!isAuthSessionCurrent(authSession)) return;
       setActionSuccess(t.pandits.reviewSubmittedSuccess);
       await loadBooking();
     } catch (error) {
-      setActionError(
-        extractReadableError(error, t.common.error, t.common.networkError),
-      );
+      if (isAuthSessionCurrent(authSession)) {
+        setActionError(extractReadableError(error, t.common.error, t.common.networkError));
+      }
     } finally {
-      setMutating(false);
+      mutationInFlight.current = false;
+      if (isAuthSessionCurrent(authSession)) setMutating(false);
     }
   };
 
@@ -344,8 +304,13 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
   }
 
   const isPanditUser = user?.role === 'pandit';
-  const isCustomerOwner = user?.id === booking.customer;
-  const statusStyle = getPanditBookingStatusStyle(booking.status, colors, isDark);
+  const isCustomerOwner = user?.role === 'customer' && user.id === booking.customer;
+  const displayState = getPanditBookingDisplayState(booking);
+  const statusStyle = getPanditBookingStatusStyle(
+    displayState === 'expired' ? 'declined' : displayState === 'review' ? 'requested' : booking.status,
+    colors,
+    isDark,
+  );
   const ritualTitle = booking.life_ritual_summary
     ? language === 'ne'
       ? booking.life_ritual_summary.name_ne
@@ -362,11 +327,15 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
     : booking.pandit_summary.phone;
   const callLabel = isPanditUser ? t.pandits.callCustomer : t.pandits.callPandit;
 
-  const canConsultOrConfirm =
-    booking.status === 'requested' || booking.status === 'consulted';
-  const canComplete = booking.status === 'confirmed';
-  const canReview =
-    isCustomerOwner && booking.status === 'completed' && !booking.review;
+  const allowed = displayState === 'review' ? [] : booking.allowed_actions ?? [];
+  const canReview = isCustomerOwner && displayState === 'completed' && !booking.review;
+  const exactInterval = booking.scheduled_start_at && booking.scheduled_end_at
+    ? formatKathmanduBookingInterval(booking.scheduled_start_at, booking.scheduled_end_at, language)
+    : null;
+  const shownFee = booking.agreed_service_fee ?? booking.quoted_fee;
+  const money = (amount: string | null) => amount == null
+    ? t.pandits.unavailableValue
+    : formatCurrencyNPR(amount, t.marketplace.currencyPrefix, language);
 
   return (
     <KeyboardAvoidingView
@@ -398,8 +367,8 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
           <View style={styles.statusHeaderRow}>
             <Text style={styles.bookingCodeText}>{booking.booking_code}</Text>
             <View style={[styles.statusBadge, { backgroundColor: statusStyle.bg }]}>
-              <Text style={[styles.statusBadgeText, { color: statusStyle.fg }]}>
-                {t.pandits.statuses[booking.status]}
+              <Text accessibilityLiveRegion="polite" style={[styles.statusBadgeText, { color: statusStyle.fg }]}>
+                {t.pandits.statuses[displayState]}
               </Text>
             </View>
           </View>
@@ -447,23 +416,31 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
           </View>
         </Card>
 
-        {/* Confirmed Sait & Date Highlight */}
         <Card variant="outlined" padding="lg" style={styles.saitCard}>
           <SectionHeader
-            title={t.pandits.confirmedSaitTitle}
+            title={booking.customer_confirmed_at ? t.pandits.confirmedAppointment : t.pandits.requestedAppointment}
             icon={<AppIcon name="clock" size={ICON_SIZES.md} color={colors.secondary} />}
           />
           <Text style={styles.saitDateText}>
-            {booking.confirmed_date_ad || booking.preferred_date_ad} ·{' '}
-            {t.pandits[booking.time_slot]}
+            {exactInterval
+              ? `${exactInterval} · ${t.pandits.nepalTime}`
+              : booking.confirmed_date_ad || booking.preferred_date_ad}
           </Text>
-          {booking.confirmed_sait_note?.trim() ? (
-            <Text style={styles.saitNoteHighlight}>
-              {booking.confirmed_sait_note.trim()}
+          {displayState === 'accepted' && booking.hold_expires_at ? (
+            <Text style={styles.saitPendingText}>
+              {t.pandits.confirmBy.replace('{deadline}',
+                formatKathmanduBookingDateTime(booking.hold_expires_at, language))}
             </Text>
-          ) : (
-            <Text style={styles.saitPendingText}>{t.pandits.saitPendingNote}</Text>
-          )}
+          ) : null}
+          {displayState === 'expired' ? (
+            <Text style={styles.saitPendingText}>{t.pandits.expiredNote}</Text>
+          ) : null}
+          {displayState === 'review' ? (
+            <Text style={styles.saitPendingText}>{t.pandits.reviewRequiredNote}</Text>
+          ) : null}
+          {booking.confirmed_sait_note?.trim() ? (
+            <Text style={styles.saitNoteHighlight}>{booking.confirmed_sait_note.trim()}</Text>
+          ) : null}
         </Card>
 
         {/* One-Tap Ritual Samagri Checklist Link */}
@@ -483,171 +460,71 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
           </View>
         ) : null}
 
-        {/* Transparent Fee & Mediation Ledger */}
         <Card variant="default" padding="lg" style={styles.sectionCard}>
           <SectionHeader
             title={t.pandits.feeBreakdownTitle}
             icon={<AppIcon name="receipt" size={ICON_SIZES.md} color={colors.secondary} />}
           />
-
-          <View style={styles.ledgerRow}>
-            <Text style={styles.ledgerLabel}>{t.pandits.agreedFee}</Text>
-            <Text style={styles.ledgerBoldValue}>
-              {formatCurrencyNPR(
-                booking.quoted_fee,
-                t.marketplace.currencyPrefix,
-                language,
-              )}
-            </Text>
-          </View>
-
-          <View style={styles.ledgerRow}>
-            <Text style={styles.ledgerLabel}>{t.pandits.advance20}</Text>
-            <Text style={styles.ledgerValue}>
-              {formatCurrencyNPR(
-                booking.advance_amount,
-                t.marketplace.currencyPrefix,
-                language,
-              )}
-            </Text>
-          </View>
-
-          <View style={styles.ledgerRow}>
-            <Text style={styles.ledgerLabel}>{t.pandits.platformFee10}</Text>
-            <Text style={styles.ledgerValue}>
-              {formatCurrencyNPR(
-                booking.platform_commission_amount,
-                t.marketplace.currencyPrefix,
-                language,
-              )}
-            </Text>
-          </View>
-
-          <View style={[styles.ledgerRow, styles.ledgerLastRow]}>
-            <Text style={styles.ledgerLabel}>{t.pandits.panditPayout90}</Text>
-            <Text style={styles.ledgerPayoutValue}>
-              {formatCurrencyNPR(
-                booking.pandit_payout_amount,
-                t.marketplace.currencyPrefix,
-                language,
-              )}
-            </Text>
-          </View>
-
-          <View
-            style={[
-              styles.paidPill,
-              {
-                backgroundColor: booking.is_paid
-                  ? colors.successLight
-                  : colors.warningLight,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.paidPillText,
-                { color: booking.is_paid ? colors.success : colors.warning },
-              ]}
-            >
-              {booking.is_paid ? t.pandits.paidBadge : t.pandits.unpaidBadge} ·{' '}
-              {booking.payment_method.toUpperCase()}
-            </Text>
-          </View>
+          {([
+            [booking.agreed_service_fee != null ? t.pandits.agreedFee : t.pandits.quotedFeeLabel, shownFee],
+            [t.pandits.estimatedCommission, booking.estimated_platform_commission],
+            [t.pandits.estimatedEntitlement, booking.estimated_pandit_entitlement],
+          ] as const).map(([label, amount]) => (
+            <View style={styles.ledgerRow} key={label}>
+              <Text style={styles.ledgerLabel}>{label}</Text>
+              <Text style={styles.ledgerValue}>{money(amount)}</Text>
+            </View>
+          ))}
+          <Text style={styles.saitPendingText}>
+            {booking.financial_status === 'unverified_legacy'
+              ? t.pandits.unverifiedLegacyPayment
+              : t.pandits.bookingOnlyPaymentNote}
+          </Text>
         </Card>
 
-        {/* Contextual Workflow Actions */}
-        {isCustomerOwner && canConsultOrConfirm ? (
-          <Card variant="default" padding="lg" style={styles.sectionCard}>
-            <Text style={styles.fieldLabel}>{t.pandits.choosePayment}</Text>
-            <View style={styles.paymentRow}>
-              {(['cod', 'esewa', 'khalti'] as PaymentMethod[]).map((method) => {
-                const active = paymentMethod === method;
-                const label =
-                  method === 'cod'
-                    ? t.pandits.payCod
-                    : method === 'esewa'
-                      ? t.pandits.payEsewa
-                      : t.pandits.payKhalti;
-                return (
-                  <Pressable
-                    key={method}
-                    onPress={() => setPaymentMethod(method)}
-                    style={[styles.payPill, active && styles.payPillActive]}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.payPillText,
-                        active && styles.payPillTextActive,
-                      ]}
-                    >
-                      {label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <View style={styles.actionBtnsStack}>
-              <Button
-                title={t.pandits.confirmBooking}
-                onPress={handleConfirmBooking}
-                variant="primary"
-                fullWidth
-                loading={mutating}
-                disabled={mutating}
-              />
-              <Button
-                title={t.pandits.cancelBooking}
-                onPress={confirmCancel}
-                variant="ghost"
-                fullWidth
-                disabled={mutating}
-              />
-            </View>
-          </Card>
-        ) : null}
-
-        {isPanditUser && canConsultOrConfirm ? (
+        {allowed.length ? (
           <Card variant="default" padding="lg" style={styles.sectionCard}>
             <View style={styles.actionBtnsStack}>
-              <Button
-                title={t.pandits.proposeSaitCta}
-                onPress={openProposeModal}
-                variant="primary"
-                fullWidth
-                disabled={mutating}
-              />
-              <Button
-                title={t.pandits.declineBooking}
-                onPress={confirmDecline}
-                variant="ghost"
-                fullWidth
-                disabled={mutating}
-              />
-            </View>
-          </Card>
-        ) : null}
-
-        {canComplete ? (
-          <View style={styles.checklistCtaWrap}>
-            <Button
-              title={t.pandits.markCompleted}
-              onPress={confirmComplete}
-              variant="primary"
-              fullWidth
-              loading={mutating}
-              disabled={mutating}
-              icon={
-                <AppIcon
-                  name="check-circle"
-                  size={ICON_SIZES.sm}
-                  color={colors.textOnPrimary}
+              {allowed.includes('propose') ? (
+                <Button title={t.pandits.proposeSaitCta} onPress={openProposeModal} fullWidth disabled={mutating} />
+              ) : null}
+              {allowed.includes('confirm') ? (
+                <Button
+                  title={t.pandits.confirmBooking}
+                  onPress={() => { void runBookingAction('confirm'); }}
+                  fullWidth loading={mutating} disabled={mutating}
                 />
-              }
-            />
-          </View>
+              ) : null}
+              {allowed.includes('complete') ? (
+                <Button
+                  title={t.pandits.markCompleted}
+                  onPress={() => confirmAction('complete', t.pandits.completeConfirmTitle, t.pandits.completeConfirmBody)}
+                  fullWidth loading={mutating} disabled={mutating}
+                />
+              ) : null}
+              {allowed.includes('acknowledge') ? (
+                <Button
+                  title={t.pandits.acknowledgeService}
+                  onPress={() => confirmAction('acknowledge', t.pandits.acknowledgeService, t.pandits.acknowledgeBody)}
+                  fullWidth loading={mutating} disabled={mutating}
+                />
+              ) : null}
+              {allowed.includes('decline') ? (
+                <Button
+                  title={t.pandits.declineBooking}
+                  onPress={() => confirmAction('decline', t.pandits.declineConfirmTitle, t.pandits.declineConfirmBody, true)}
+                  variant="ghost" fullWidth disabled={mutating}
+                />
+              ) : null}
+              {allowed.includes('cancel') ? (
+                <Button
+                  title={t.pandits.cancelBooking}
+                  onPress={() => confirmAction('cancel', t.pandits.cancelConfirmTitle, t.pandits.cancelConfirmBody, true)}
+                  variant="ghost" fullWidth disabled={mutating}
+                />
+              ) : null}
+            </View>
+          </Card>
         ) : null}
 
         {/* Mediated Consultation Thread */}
@@ -682,7 +559,7 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
             </View>
           )}
 
-          {booking.status !== 'cancelled' && booking.status !== 'declined' ? (
+          {(isCustomerOwner || isPanditUser) && booking.status !== 'cancelled' && booking.status !== 'declined' ? (
             <View style={styles.chatComposerRow}>
               <RNTextInput
                 value={msgText}
@@ -692,6 +569,7 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
                 multiline
                 style={styles.chatInput}
                 editable={!sendingMsg}
+                accessibilityLabel={t.pandits.messagePlaceholder}
               />
               <Pressable
                 onPress={handleSendMessage}
@@ -781,7 +659,7 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
         visible={proposeVisible}
         animationType="slide"
         transparent
-        onRequestClose={() => setProposeVisible(false)}
+        onRequestClose={() => { if (!mutationInFlight.current) setProposeVisible(false); }}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -797,6 +675,7 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
               <Text style={styles.modalTitle}>{t.pandits.proposeModalTitle}</Text>
               <Pressable
                 onPress={() => setProposeVisible(false)}
+                disabled={mutating}
                 accessibilityRole="button"
                 accessibilityLabel={t.common.close}
                 style={styles.modalCloseBtn}
@@ -811,13 +690,9 @@ export default function PanditBookingDetailScreen({ route, navigation }: any) {
             >
               <FeedbackBanner message={actionError} variant="error" />
 
-              <TextInput
-                label={t.pandits.confirmedDateLabel}
-                placeholder={t.pandits.datePlaceholder}
-                value={propDate}
-                onChangeText={setPropDate}
-                editable={!mutating}
-              />
+              {exactInterval ? (
+                <Text style={styles.saitDateText}>{exactInterval} · {t.pandits.nepalTime}</Text>
+              ) : null}
 
               <TextInput
                 label={t.pandits.saitNoteLabel}
@@ -984,10 +859,6 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       borderBottomWidth: BORDER_WIDTH.hairline,
       borderBottomColor: colors.divider,
     },
-    ledgerLastRow: {
-      borderBottomWidth: 0,
-      marginBottom: SPACING.sm,
-    },
     ledgerLabel: {
       ...TYPOGRAPHY.body,
       color: colors.textSecondary,
@@ -997,63 +868,11 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       fontWeight: FONT_WEIGHTS.semibold,
       color: colors.textPrimary,
     },
-    ledgerBoldValue: {
-      ...TYPOGRAPHY.subtitle,
-      fontWeight: FONT_WEIGHTS.bold,
-      color: colors.primary,
-    },
-    ledgerPayoutValue: {
-      ...TYPOGRAPHY.bodyLarge,
-      fontWeight: FONT_WEIGHTS.bold,
-      color: colors.success,
-    },
-    paidPill: {
-      alignSelf: 'flex-start',
-      borderRadius: BORDER_RADIUS.full,
-      paddingHorizontal: SPACING.sm,
-      paddingVertical: 4,
-    },
-    paidPillText: {
-      ...TYPOGRAPHY.caption,
-      fontWeight: FONT_WEIGHTS.bold,
-    },
     fieldLabel: {
       ...TYPOGRAPHY.body,
       fontWeight: FONT_WEIGHTS.semibold,
       color: colors.textPrimary,
       marginBottom: SPACING.xs,
-    },
-    paymentRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: SPACING.xs,
-      marginBottom: SPACING.md,
-    },
-    payPill: {
-      flex: 1,
-      minWidth: 96,
-      minHeight: TOUCH_TARGET.min,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: colors.surfaceElevated,
-      borderWidth: BORDER_WIDTH.hairline,
-      borderColor: colors.border,
-      borderRadius: BORDER_RADIUS.md,
-      paddingHorizontal: SPACING.sm,
-    },
-    payPillActive: {
-      backgroundColor: colors.primaryLight,
-      borderColor: colors.primary,
-      borderWidth: BORDER_WIDTH.medium,
-    },
-    payPillText: {
-      ...TYPOGRAPHY.body,
-      fontWeight: FONT_WEIGHTS.medium,
-      color: colors.textSecondary,
-    },
-    payPillTextActive: {
-      color: activeOnLightTint,
-      fontWeight: FONT_WEIGHTS.bold,
     },
     actionBtnsStack: {
       gap: SPACING.xs,

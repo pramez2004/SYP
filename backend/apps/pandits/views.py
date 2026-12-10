@@ -1,25 +1,32 @@
-from decimal import Decimal
-
-from django.db import transaction
-from django.db.models import Count, Q, Sum
-from django.db.models.functions import Coalesce
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import permissions, status
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.fields import UUIDField
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.authentication.permissions import IsCustomer, IsPandit
 from apps.festivals.models import LifeRitual
 
-from .models import BookingMessage, PanditBooking, PanditProfile, PanditReview
+from .booking_lifecycle import (
+    booking_value_summary,
+    create_booking,
+    create_booking_message,
+    create_booking_review,
+    interval_available,
+    transition_booking,
+    update_profile_intake,
+)
+from .models import PanditBooking, PanditProfile
 from .serializers import (
-    BookingConfirmSerializer,
+    AppointmentIntervalSerializer,
     BookingDeclineSerializer,
     BookingMessageCreateSerializer,
     BookingMessageSerializer,
     BookingProposeSerializer,
+    BookingSchedulingActionSerializer,
     PanditBookingCreateSerializer,
     PanditBookingDetailSerializer,
     PanditBookingListSerializer,
@@ -76,12 +83,22 @@ def _base_booking_queryset():
 
 def _get_accessible_booking_or_403(user, pk, allow_admin=True):
     booking = get_object_or_404(_base_booking_queryset(), pk=pk)
-    is_customer = booking.customer_id == user.id
-    is_assigned_pandit = booking.pandit.user_id == user.id
+    is_customer = user.role == 'customer' and booking.customer_id == user.id
+    is_assigned_pandit = user.role == 'pandit' and booking.pandit.user_id == user.id
     is_admin = allow_admin and getattr(user, 'role', None) == 'admin'
-    if not (is_customer or is_assigned_pandit or is_admin):
+    if not user.is_active or not (is_customer or is_assigned_pandit or is_admin):
         raise PermissionDenied('You do not have permission to access this booking.')
     return booking
+
+
+def _booking_response(request, booking_id, response_status=200):
+    booking = _base_booking_queryset().get(pk=booking_id)
+    return Response(
+        PanditBookingDetailSerializer(
+            booking, context={'request': request, 'now': timezone.now()},
+        ).data,
+        status=response_status,
+    )
 
 
 class PanditListView(APIView):
@@ -189,11 +206,21 @@ class PanditDetailView(APIView):
 
     def get(self, request, pk):
         pandit = get_object_or_404(
-            PanditProfile.objects.filter(is_verified=True)
+            PanditProfile.objects.filter(is_verified=True).select_related('user')
             .prefetch_related('specialties', 'reviews__customer'),
             pk=pk,
         )
-        return Response(PanditDetailSerializer(pandit).data)
+        payload = PanditDetailSerializer(pandit).data
+        interval_fields = ('preferred_date_ad', 'start_time', 'end_time')
+        if any(field in request.query_params for field in interval_fields):
+            if not (request.user.is_authenticated and request.user.is_active and request.user.role == 'customer'):
+                raise PermissionDenied('Only customers can check appointment availability.')
+            interval = AppointmentIntervalSerializer(data=request.query_params)
+            interval.is_valid(raise_exception=True)
+            payload['interval_available'] = interval_available(
+                pandit, interval.validated_data['scheduled_start_at'], interval.validated_data['scheduled_end_at'],
+            )
+        return Response(payload)
 
 
 class MyPanditProfileView(APIView):
@@ -205,38 +232,9 @@ class MyPanditProfileView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsPandit]
 
     def _build_payload(self, profile: PanditProfile):
-        agg = profile.bookings.aggregate(
-            total_bookings=Count('id'),
-            pending_bookings=Count(
-                'id',
-                filter=Q(status__in=[PanditBooking.Status.REQUESTED, PanditBooking.Status.CONSULTED]),
-            ),
-            confirmed_bookings=Count('id', filter=Q(status=PanditBooking.Status.CONFIRMED)),
-            completed_bookings=Count('id', filter=Q(status=PanditBooking.Status.COMPLETED)),
-            gross_booking_volume=Coalesce(
-                Sum('quoted_fee', filter=Q(status=PanditBooking.Status.COMPLETED)),
-                Decimal('0.00'),
-            ),
-            total_payout=Coalesce(
-                Sum('pandit_payout_amount', filter=Q(status=PanditBooking.Status.COMPLETED)),
-                Decimal('0.00'),
-            ),
-            platform_commission_total=Coalesce(
-                Sum('platform_commission_amount', filter=Q(status=PanditBooking.Status.COMPLETED)),
-                Decimal('0.00'),
-            ),
-        )
-        data = PanditDetailSerializer(profile).data
-        data['earnings_summary'] = {
-            'total_bookings': agg['total_bookings'],
-            'pending_bookings': agg['pending_bookings'],
-            'confirmed_bookings': agg['confirmed_bookings'],
-            'completed_bookings': agg['completed_bookings'],
-            'gross_booking_volume': f"{agg['gross_booking_volume']:.2f}",
-            'total_payout': f"{agg['total_payout']:.2f}",
-            'platform_commission_total': f"{agg['platform_commission_total']:.2f}",
-        }
-        return data
+        payload = PanditDetailSerializer(profile).data
+        payload['earnings_summary'] = booking_value_summary(profile.bookings)
+        return payload
 
     def get(self, request):
         profile = get_object_or_404(
@@ -246,14 +244,9 @@ class MyPanditProfileView(APIView):
         return Response(self._build_payload(profile))
 
     def patch(self, request):
-        profile = get_object_or_404(
-            PanditProfile.objects.prefetch_related('specialties', 'reviews__customer'),
-            user=request.user,
-        )
-        serializer = PanditProfileUpdateSerializer(profile, data=request.data, partial=True)
+        serializer = PanditProfileUpdateSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(self._build_payload(profile))
+        return Response(self._build_payload(update_profile_intake(request.user.pk, serializer)))
 
 
 class PanditBookingListCreateView(APIView):
@@ -270,36 +263,39 @@ class PanditBookingListCreateView(APIView):
     def get(self, request):
         qs = _base_booking_queryset()
         user = request.user
+        if not user.is_active:
+            raise PermissionDenied()
         role = getattr(user, 'role', None)
 
         if role == 'admin':
             pass
         elif role == 'pandit':
             qs = qs.filter(pandit__user=user)
-        else:
+        elif role == 'customer':
             qs = qs.filter(customer=user)
+        else:
+            qs = qs.none()
 
         status_param = request.query_params.get('status')
         if status_param and status_param.strip():
             qs = qs.filter(status=status_param.strip())
 
-        return Response(PanditBookingListSerializer(qs, many=True).data)
+        return Response(PanditBookingListSerializer(
+            qs, many=True, context={'request': request, 'now': timezone.now()},
+        ).data)
 
     def post(self, request):
-        serializer = PanditBookingCreateSerializer(
-            data=request.data,
-            context={'request': request},
-        )
+        raw_key = request.headers.get('Idempotency-Key')
+        if not raw_key:
+            raise ValidationError({'Idempotency-Key': 'A UUID request key is required.'})
+        try:
+            request_key = UUIDField().run_validation(raw_key)
+        except ValidationError as exc:
+            raise ValidationError({'Idempotency-Key': exc.detail}) from exc
+        serializer = PanditBookingCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        booking = serializer.save(
-            customer=request.user,
-            status=PanditBooking.Status.REQUESTED,
-        )
-        booking = _base_booking_queryset().get(pk=booking.pk)
-        return Response(
-            PanditBookingDetailSerializer(booking).data,
-            status=status.HTTP_201_CREATED,
-        )
+        booking, created = create_booking(request.user.pk, request_key, serializer.validated_data)
+        return _booking_response(request, booking.pk, status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 
 class PanditBookingDetailView(APIView):
@@ -309,7 +305,9 @@ class PanditBookingDetailView(APIView):
 
     def get(self, request, pk):
         booking = _get_accessible_booking_or_403(request.user, pk, allow_admin=True)
-        return Response(PanditBookingDetailSerializer(booking).data)
+        return Response(PanditBookingDetailSerializer(
+            booking, context={'request': request, 'now': timezone.now()},
+        ).data)
 
 
 class BookingMessageCreateView(APIView):
@@ -318,206 +316,54 @@ class BookingMessageCreateView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, pk):
-        booking = _get_accessible_booking_or_403(request.user, pk, allow_admin=False)
         serializer = BookingMessageCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        msg = BookingMessage.objects.create(
-            booking=booking,
-            sender=request.user,
-            message=serializer.validated_data['message'],
-        )
+        msg = create_booking_message(request.user.pk, pk, serializer.validated_data['message'])
         return Response(BookingMessageSerializer(msg).data, status=status.HTTP_201_CREATED)
 
 
-class PanditBookingProposeView(APIView):
-    """
-    POST /api/pandits/bookings/<id>/propose/
-    Assigned Pandit proposes/confirms Sait date, note, and fee during consultation.
-    """
-
-    permission_classes = [permissions.IsAuthenticated, IsPandit]
-
-    def post(self, request, pk):
-        booking = get_object_or_404(_base_booking_queryset(), pk=pk)
-        if booking.pandit.user_id != request.user.id:
-            return Response(
-                {'detail': 'Only the assigned Pandit can propose Sait and fee.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if booking.status not in (
-            PanditBooking.Status.REQUESTED,
-            PanditBooking.Status.CONSULTED,
-        ):
-            return Response(
-                {'detail': f'Cannot propose Sait/fee when booking status is "{booking.status}".'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        serializer = BookingProposeSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        with transaction.atomic():
-            if 'confirmed_date_ad' in data:
-                booking.confirmed_date_ad = data['confirmed_date_ad']
-            elif booking.confirmed_date_ad is None:
-                booking.confirmed_date_ad = booking.preferred_date_ad
-
-            if 'confirmed_sait_note' in data:
-                booking.confirmed_sait_note = data['confirmed_sait_note'].strip()
-
-            if 'quoted_fee' in data:
-                booking.quoted_fee = data['quoted_fee']
-
-            booking.status = PanditBooking.Status.CONSULTED
-            booking.save()
-
-            note_text = (data.get('message') or '').strip()
-            if note_text:
-                BookingMessage.objects.create(
-                    booking=booking,
-                    sender=request.user,
-                    message=note_text,
-                )
-
-        booking = _base_booking_queryset().get(pk=booking.pk)
-        return Response(PanditBookingDetailSerializer(booking).data)
-
-
-class PanditBookingConfirmView(APIView):
-    """
-    POST /api/pandits/bookings/<id>/confirm/
-    Customer locks booking with chosen payment method (`cod | esewa | khalti`).
-    """
-
+class PanditBookingActionView(APIView):
     permission_classes = [permissions.IsAuthenticated]
+    action_serializer = BookingSchedulingActionSerializer
 
     def post(self, request, pk):
-        booking = get_object_or_404(_base_booking_queryset(), pk=pk)
-        if booking.customer_id != request.user.id:
-            return Response(
-                {'detail': 'Only the booking customer can confirm this booking.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if booking.status not in (
-            PanditBooking.Status.REQUESTED,
-            PanditBooking.Status.CONSULTED,
-        ):
-            return Response(
-                {'detail': f'Cannot confirm booking with status "{booking.status}".'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        serializer = BookingConfirmSerializer(data=request.data)
+        serializer = self.action_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-
-        booking.payment_method = serializer.validated_data['payment_method']
-        if booking.confirmed_date_ad is None:
-            booking.confirmed_date_ad = booking.preferred_date_ad
-        booking.status = PanditBooking.Status.CONFIRMED
-        booking.save()
-
-        booking = _base_booking_queryset().get(pk=booking.pk)
-        return Response(PanditBookingDetailSerializer(booking).data)
+        booking = transition_booking(request.user.pk, pk, self.booking_action, serializer.validated_data)
+        return _booking_response(request, booking.pk)
 
 
-class PanditBookingCompleteView(APIView):
-    """
-    POST /api/pandits/bookings/<id>/complete/
-    Marks a confirmed booking completed, records completed_at, and sets is_paid=True.
-    """
-
-    permission_classes = [permissions.IsAuthenticated]
-
-    def post(self, request, pk):
-        booking = _get_accessible_booking_or_403(request.user, pk, allow_admin=False)
-        if booking.status != PanditBooking.Status.CONFIRMED:
-            return Response(
-                {'detail': 'Only confirmed bookings can be marked completed.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        booking.status = PanditBooking.Status.COMPLETED
-        booking.completed_at = timezone.now()
-        booking.is_paid = True
-        booking.save()
-
-        booking = _base_booking_queryset().get(pk=booking.pk)
-        return Response(PanditBookingDetailSerializer(booking).data)
+class PanditBookingProposeView(PanditBookingActionView):
+    """Assigned Pandit accepts the requested interval and may propose the final quote."""
+    booking_action = 'propose'
+    action_serializer = BookingProposeSerializer
 
 
-class PanditBookingCancelView(APIView):
-    """POST /api/pandits/bookings/<id>/cancel/ — Customer cancels non-completed booking."""
-
-    permission_classes = [permissions.IsAuthenticated]
-
-    def post(self, request, pk):
-        booking = get_object_or_404(_base_booking_queryset(), pk=pk)
-        if booking.customer_id != request.user.id:
-            return Response(
-                {'detail': 'Only the booking customer can cancel this booking.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if booking.status in (
-            PanditBooking.Status.COMPLETED,
-            PanditBooking.Status.CANCELLED,
-            PanditBooking.Status.DECLINED,
-        ):
-            return Response(
-                {'detail': f'Cannot cancel booking with status "{booking.status}".'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        booking.status = PanditBooking.Status.CANCELLED
-        booking.save()
-
-        booking = _base_booking_queryset().get(pk=booking.pk)
-        return Response(PanditBookingDetailSerializer(booking).data)
+class PanditBookingConfirmView(PanditBookingActionView):
+    """Customer confirms a live temporary reservation and its agreed service fee."""
+    booking_action = 'confirm'
 
 
-class PanditBookingDeclineView(APIView):
-    """POST /api/pandits/bookings/<id>/decline/ — Assigned Pandit declines non-completed booking."""
+class PanditBookingCompleteView(PanditBookingActionView):
+    """Assigned Pandit declares performance after the scheduled end."""
+    booking_action = 'complete'
 
-    permission_classes = [permissions.IsAuthenticated, IsPandit]
 
-    def post(self, request, pk):
-        booking = get_object_or_404(_base_booking_queryset(), pk=pk)
-        if booking.pandit.user_id != request.user.id:
-            return Response(
-                {'detail': 'Only the assigned Pandit can decline this booking.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+class PanditBookingAcknowledgeView(PanditBookingActionView):
+    """Customer acknowledges the assigned Pandit's service declaration."""
+    booking_action = 'acknowledge'
 
-        if booking.status in (
-            PanditBooking.Status.COMPLETED,
-            PanditBooking.Status.CANCELLED,
-            PanditBooking.Status.DECLINED,
-        ):
-            return Response(
-                {'detail': f'Cannot decline booking with status "{booking.status}".'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
 
-        serializer = BookingDeclineSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        reason = (serializer.validated_data.get('reason') or '').strip()
+class PanditBookingCancelView(PanditBookingActionView):
+    """Eligible participants cancel before the appointment starts."""
+    booking_action = 'cancel'
 
-        with transaction.atomic():
-            booking.status = PanditBooking.Status.DECLINED
-            booking.save()
-            if reason:
-                BookingMessage.objects.create(
-                    booking=booking,
-                    sender=request.user,
-                    message=reason,
-                )
 
-        booking = _base_booking_queryset().get(pk=booking.pk)
-        return Response(PanditBookingDetailSerializer(booking).data)
+class PanditBookingDeclineView(PanditBookingActionView):
+    """Assigned Pandit declines a pending request."""
+    booking_action = 'decline'
+    action_serializer = BookingDeclineSerializer
 
 
 class PanditBookingReviewView(APIView):
@@ -529,33 +375,8 @@ class PanditBookingReviewView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, pk):
-        booking = get_object_or_404(_base_booking_queryset(), pk=pk)
-        if booking.customer_id != request.user.id:
-            return Response(
-                {'detail': 'Only the booking customer can submit a review.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if booking.status != PanditBooking.Status.COMPLETED:
-            return Response(
-                {'detail': 'Reviews can only be submitted after the booking is completed.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if hasattr(booking, 'review'):
-            return Response(
-                {'detail': 'A review has already been submitted for this booking.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         serializer = PanditReviewCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        review = PanditReview.objects.create(
-            booking=booking,
-            customer=request.user,
-            pandit=booking.pandit,
-            rating=serializer.validated_data['rating'],
-            comment=(serializer.validated_data.get('comment') or '').strip(),
-        )
+        review = create_booking_review(request.user.pk, pk, serializer.validated_data)
         return Response(PanditReviewSerializer(review).data, status=status.HTTP_201_CREATED)

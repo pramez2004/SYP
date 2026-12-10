@@ -4,7 +4,7 @@ import uuid
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-from django.db.models import Avg, Count
+from django.db.models import Avg, Count, F, Q
 
 
 TWO_PLACES = Decimal('0.01')
@@ -92,10 +92,7 @@ class PanditProfile(models.Model):
 
 
 class PanditBooking(models.Model):
-    """
-    Mediated consultation & ceremony booking with a transparent 10% platform
-    commission, 90% Pandit payout, and 20% advance ledger.
-    """
+    """An appointment and its quoted service fee. Historical payment claims are retained."""
 
     class BookingType(models.TextChoices):
         CONSULTATION = 'consultation', 'Consultation'
@@ -126,12 +123,12 @@ class PanditBooking(models.Model):
     booking_code = models.CharField(max_length=32, unique=True, blank=True)
     customer = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name='pandit_bookings',
     )
     pandit = models.ForeignKey(
         PanditProfile,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name='bookings',
     )
     life_ritual = models.ForeignKey(
@@ -214,16 +211,74 @@ class PanditBooking(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     completed_at = models.DateTimeField(null=True, blank=True)
+    scheduled_start_at = models.DateTimeField(null=True, blank=True)
+    scheduled_end_at = models.DateTimeField(null=True, blank=True)
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    hold_expires_at = models.DateTimeField(null=True, blank=True)
+    customer_confirmed_at = models.DateTimeField(null=True, blank=True)
+    service_declared_at = models.DateTimeField(null=True, blank=True)
+    review_required_at = models.DateTimeField(null=True, blank=True)
+    request_key = models.UUIDField(null=True, blank=True, editable=False)
+    request_fingerprint = models.CharField(max_length=64, blank=True, default='', editable=False)
 
     class Meta:
         ordering = ['-created_at', '-id']
+        permissions = [('place_booking_review_hold', 'Can place a Pandit booking review hold')]
+        indexes = [
+            models.Index(fields=['pandit', 'status', 'scheduled_start_at'], name='pandit_booking_schedule_idx'),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['customer', 'request_key'], condition=Q(request_key__isnull=False),
+                name='pandit_booking_customer_key_uniq',
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(scheduled_start_at__isnull=True, scheduled_end_at__isnull=True)
+                    | Q(
+                        scheduled_start_at__isnull=False, scheduled_end_at__isnull=False,
+                        scheduled_start_at__lt=F('scheduled_end_at'),
+                        request_key__isnull=False, quoted_fee__isnull=False, quoted_fee__gt=0,
+                        platform_commission_rate=10, advance_amount=0, is_paid=False, payment_method='cod',
+                    ) & ~Q(request_fingerprint='')
+                ),
+                name='pandit_booking_canonical_values',
+            ),
+            models.CheckConstraint(
+                condition=Q(scheduled_start_at__isnull=True) | (
+                    (Q(accepted_at__isnull=True, hold_expires_at__isnull=True)
+                     | Q(accepted_at__isnull=False, hold_expires_at__isnull=False,
+                         accepted_at__lt=F('hold_expires_at'), hold_expires_at__lte=F('scheduled_start_at')))
+                    & (Q(customer_confirmed_at__isnull=True)
+                       | Q(accepted_at__isnull=False, customer_confirmed_at__gte=F('accepted_at'),
+                           customer_confirmed_at__lt=F('hold_expires_at')))
+                    & (Q(service_declared_at__isnull=True)
+                       | Q(customer_confirmed_at__isnull=False, service_declared_at__gte=F('scheduled_end_at')))
+                    & (Q(completed_at__isnull=True)
+                       | Q(service_declared_at__isnull=False, completed_at__gte=F('service_declared_at')))
+                ),
+                name='pandit_booking_timestamp_order',
+            ),
+            models.CheckConstraint(
+                condition=Q(scheduled_start_at__isnull=True) | (
+                    Q(status__in=['requested', 'declined'], accepted_at__isnull=True,
+                      customer_confirmed_at__isnull=True, service_declared_at__isnull=True, completed_at__isnull=True)
+                    | Q(status='consulted', accepted_at__isnull=False, customer_confirmed_at__isnull=True,
+                        service_declared_at__isnull=True, completed_at__isnull=True)
+                    | Q(status='confirmed', customer_confirmed_at__isnull=False, completed_at__isnull=True)
+                    | Q(status='completed', completed_at__isnull=False)
+                    | Q(status='cancelled', service_declared_at__isnull=True, completed_at__isnull=True)
+                ),
+                name='pandit_booking_canonical_status',
+            ),
+        ]
 
     def __str__(self):
         code = self.booking_code or f'#{self.pk}'
         return f"{code} ({self.pandit.display_name} · {self.status})"
 
     def recalculate_ledger(self):
-        """Compute quoted_fee default, 10% platform commission, 90% payout, and 20% advance."""
+        """Set the price and calculate the commission and estimated Pandit entitlement."""
         if self.quoted_fee is None:
             if self.booking_type == self.BookingType.CONSULTATION:
                 self.quoted_fee = self.pandit.consultation_fee
@@ -236,10 +291,12 @@ class PanditBooking(models.Model):
         commission = _quantize_money(self.quoted_fee * rate / Decimal('100'))
         self.platform_commission_amount = commission
         self.pandit_payout_amount = _quantize_money(self.quoted_fee - commission)
-        self.advance_amount = _quantize_money(self.quoted_fee * Decimal('0.20'))
+        if self.scheduled_start_at is None:
+            self.advance_amount = _quantize_money(self.quoted_fee * Decimal('0.20'))
 
     def save(self, *args, **kwargs):
-        self.recalculate_ledger()
+        if self._state.adding:
+            self.recalculate_ledger()
         needs_code = not self.booking_code
         if needs_code:
             self.booking_code = f'TMP-{uuid.uuid4().hex[:12]}'
