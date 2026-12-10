@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -42,11 +42,14 @@ import {
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
+import PaginationFooter from '../components/ui/PaginationFooter';
+import { API_ENDPOINTS } from '../constants/config';
 import { useLanguage } from '../context/LanguageContext';
+import { usePagedCollection } from '../hooks/usePagedCollection';
+import { fetchOrderDetailPage } from '../services/fetchPage';
 import { useTheme } from '../context/ThemeContext';
 import {
   cancelOrder,
-  getOrdersWithDetails,
 } from '../services/orderService';
 import { OrderDetail, OrderStatus } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
@@ -60,11 +63,7 @@ export default function OrdersScreen({ navigation, route }: any) {
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const [selectedStatus, setSelectedStatus] = useState<OrderStatus | null>(null);
-  const [orders, setOrders] = useState<OrderDetail[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
-  const [errorMessage, setErrorMessage] = useState('');
   const [actionFeedback, setActionFeedback] = useState('');
   const [actionError, setActionError] = useState('');
 
@@ -79,30 +78,16 @@ export default function OrdersScreen({ navigation, route }: any) {
     payOnDelivery: t.orders.payOnDeliveryBadge,
   };
 
-  const loadOrders = useCallback(async () => {
-    setErrorMessage('');
-    try {
-      const data = await getOrdersWithDetails(
-        selectedStatus ? { status: selectedStatus } : undefined,
-      );
-      setOrders(data);
-    } catch (error) {
-      setErrorMessage(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [selectedStatus, t.common.loadFailed, t.common.networkError]);
-
-  useEffect(() => {
-    loadOrders();
-    const unsubscribe = navigation.addListener('focus', () => {
-      loadOrders();
-    });
-    return unsubscribe;
-  }, [loadOrders, navigation]);
+  const orderParams = { status: selectedStatus ?? undefined };
+  const list = usePagedCollection<OrderDetail>(API_ENDPOINTS.ORDERS, orderParams, {
+    protected: true,
+    refreshOnFocus: true,
+    read: (request) => fetchOrderDetailPage(API_ENDPOINTS.ORDERS, orderParams, request),
+  });
+  const { items: orders, loading, refreshing, refresh: loadOrders, refreshAfterMutation } = list;
+  const errorMessage = list.initialError
+    ? extractReadableError(list.initialError.cause, t.common.loadFailed, t.common.networkError)
+    : '';
 
   useEffect(() => {
     const justPlacedCount = route?.params?.justPlacedCount;
@@ -119,34 +104,20 @@ export default function OrdersScreen({ navigation, route }: any) {
           : t.orders.orderPlacedBanner,
       );
       setSelectedStatus(null);
-      setRefreshing(true);
-      getOrdersWithDetails(undefined)
-        .then((data) => {
-          setOrders(data);
-          setErrorMessage('');
-        })
-        .catch((error) => {
-          setErrorMessage(
-            extractReadableError(error, t.common.loadFailed, t.common.networkError),
-          );
-        })
-        .finally(() => {
-          setLoading(false);
-          setRefreshing(false);
-        });
+      if (selectedStatus === null) void refreshAfterMutation();
       navigation.setParams({ justPlacedCount: undefined });
     }
   }, [
     navigation,
     route?.params?.justPlacedCount,
-    t.common.loadFailed,
-    t.common.networkError,
+    refreshAfterMutation,
+    selectedStatus,
+    language,
     t.orders.multiOrderPlacedBanner,
     t.orders.orderPlacedBanner,
   ]);
 
   const onRefresh = () => {
-    setRefreshing(true);
     setActionFeedback('');
     setActionError('');
     loadOrders();
@@ -171,12 +142,12 @@ export default function OrdersScreen({ navigation, route }: any) {
               setActionFeedback(
                 t.orders.orderCancelledSuccess.replace('{id}', String(order.id)),
               );
-              await loadOrders();
+              await refreshAfterMutation();
             } catch (error) {
               setActionError(
                 extractReadableError(error, t.common.error, t.common.networkError),
               );
-              await loadOrders();
+              await refreshAfterMutation();
             } finally {
               setCancellingId(null);
             }
@@ -236,7 +207,13 @@ export default function OrdersScreen({ navigation, route }: any) {
           title={t.orders.title}
           rightAccessory={<ProfileAvatarButton />}
         />
-        <View style={styles.skeletonWrap}>
+        <View
+          style={styles.skeletonWrap}
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={t.common.loading}
+          accessibilityState={{ busy: true }}
+        >
           <SkeletonCard />
           <SkeletonCard />
         </View>
@@ -255,6 +232,7 @@ export default function OrdersScreen({ navigation, route }: any) {
         data={errorMessage ? [] : orders}
         keyExtractor={(item) => `cust-order-${item.id}`}
         ListHeaderComponent={filterBar}
+        ListFooterComponent={<PaginationFooter list={list} />}
         contentContainerStyle={[
           styles.listContent,
           { paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.xl },

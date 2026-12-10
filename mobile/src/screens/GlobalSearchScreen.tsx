@@ -1,6 +1,7 @@
-import React, { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,6 +15,7 @@ import {
   Button,
   Card,
   EmptyState,
+  ErrorState,
   SectionHeader,
   SkeletonCard,
 } from '../components/ui';
@@ -29,12 +31,11 @@ import {
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
+import PaginationFooter from '../components/ui/PaginationFooter';
+import { API_ENDPOINTS } from '../constants/config';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
-import { getFestivals } from '../services/festivalService';
-import { getProducts, getShops } from '../services/marketplaceService';
-import { fetchPandits } from '../services/panditService';
-import { getLifeRituals } from '../services/ritualService';
+import { usePagedCollection } from '../hooks/usePagedCollection';
 import {
   FestivalSummary,
   LifeRitualSummary,
@@ -42,6 +43,7 @@ import {
   Product,
   ShopSummary,
 } from '../types/api';
+import { extractReadableError } from '../utils/errorMessages';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import {
   formatCurrencyNPR,
@@ -53,21 +55,9 @@ import { getLocalizedPanditName, getPanditTraditionLabel } from '../utils/pandit
 
 type SearchCategoryFilter = 'all' | 'festivals' | 'rituals' | 'shop' | 'pandits';
 
-function matchesTokens(tokens: string[], fields: Array<string | null | undefined>): boolean {
-  if (tokens.length === 0) {
-    return false;
-  }
-  const combined = fields
-    .filter((f): f is string => Boolean(f && f.trim()))
-    .join(' ')
-    .toLowerCase();
-  if (!combined) {
-    return false;
-  }
-  const words = combined.split(/\s+/);
-  return tokens.every(
-    (tok) => combined.includes(tok) || words.some((word) => word.startsWith(tok)),
-  );
+function sumCounts(...counts: (number | undefined)[]) {
+  return counts.some((count) => count === undefined)
+    ? undefined : counts.reduce<number>((sum, count) => sum + (count ?? 0), 0);
 }
 
 export default function GlobalSearchScreen({ navigation }: any) {
@@ -80,195 +70,65 @@ export default function GlobalSearchScreen({ navigation }: any) {
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<SearchCategoryFilter>('all');
-  const [loading, setLoading] = useState(true);
-
-  const [festivals, setFestivals] = useState<FestivalSummary[]>([]);
-  const [rituals, setRituals] = useState<LifeRitualSummary[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [shops, setShops] = useState<ShopSummary[]>([]);
-  const [pandits, setPandits] = useState<PanditSummary[]>([]);
-
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    const results = await Promise.allSettled([
-      getFestivals(),
-      getLifeRituals(),
-      getProducts(),
-      getShops(),
-      fetchPandits(),
-    ]);
-
-    if (results[0].status === 'fulfilled') {
-      setFestivals(results[0].value);
-    }
-    if (results[1].status === 'fulfilled') {
-      setRituals(results[1].value);
-    }
-    if (results[2].status === 'fulfilled') {
-      setProducts(results[2].value);
-    }
-    if (results[3].status === 'fulfilled') {
-      setShops(results[3].value);
-    }
-    if (results[4].status === 'fulfilled') {
-      setPandits(results[4].value);
-    }
-    setLoading(false);
-  }, []);
+  const trimmedQuery = query.trim();
+  const params = { global_search: trimmedQuery };
+  const options = { enabled: !!trimmedQuery, delay: 250 };
+  const festivals = usePagedCollection<FestivalSummary>(API_ENDPOINTS.FESTIVALS, params, options);
+  const rituals = usePagedCollection<LifeRitualSummary>(API_ENDPOINTS.RITUALS, params, options);
+  const products = usePagedCollection<Product>(API_ENDPOINTS.MARKETPLACE_PRODUCTS, params, options);
+  const shops = usePagedCollection<ShopSummary>(API_ENDPOINTS.MARKETPLACE_SHOPS, params, options);
+  const pandits = usePagedCollection<PanditSummary>(API_ENDPOINTS.PANDITS, params, options);
 
   useEffect(() => {
-    loadAll();
-    const timer = setTimeout(() => {
-      inputRef.current?.focus();
-    }, 80);
+    const timer = setTimeout(() => inputRef.current?.focus(), 80);
     return () => clearTimeout(timer);
-  }, [loadAll]);
+  }, []);
 
-  const trimmedQuery = query.trim();
-  const tokens = useMemo(
-    () =>
-      trimmedQuery
-        ? trimmedQuery.toLowerCase().split(/\s+/).filter(Boolean)
-        : [],
-    [trimmedQuery],
-  );
-
-  const matchedFestivals = useMemo(
-    () =>
-      tokens.length === 0
-        ? []
-        : festivals.filter((f) =>
-            matchesTokens(tokens, [
-              f.name_en,
-              f.name_ne,
-              f.tradition,
-              f.tradition_label_en,
-              f.tradition_label_ne,
-              f.date_bs?.en,
-              f.date_bs?.ne,
-              f.date_ad,
-            ]),
-          ),
-    [festivals, tokens],
-  );
-
-  const matchedRituals = useMemo(
-    () =>
-      tokens.length === 0
-        ? []
-        : rituals.filter((r) =>
-            matchesTokens(tokens, [
-              r.name_en,
-              r.name_ne,
-              r.category,
-              r.tradition,
-              r.timing_note_en,
-              r.timing_note_ne,
-            ]),
-          ),
-    [rituals, tokens],
-  );
-
-  const matchedProducts = useMemo(
-    () =>
-      tokens.length === 0
-        ? []
-        : products.filter((p) =>
-            matchesTokens(tokens, [
-              p.name_en,
-              p.name_ne,
-              p.short_description,
-              p.short_description_ne,
-              p.description_en,
-              p.description_ne,
-              p.category_name,
-              p.shop_name,
-              p.shop_city,
-            ]),
-          ),
-    [products, tokens],
-  );
-
-  const matchedShops = useMemo(
-    () =>
-      tokens.length === 0
-        ? []
-        : shops.filter((s) =>
-            matchesTokens(tokens, [s.name, s.description, s.city]),
-          ),
-    [shops, tokens],
-  );
-
-  const matchedPandits = useMemo(
-    () =>
-      tokens.length === 0
-        ? []
-        : pandits.filter((p) =>
-            matchesTokens(tokens, [
-              p.display_name,
-              p.display_name_ne,
-              p.tradition,
-              p.city,
-              p.qualification,
-              ...(p.service_areas || []),
-              ...p.specialties.flatMap((sp) => [sp.name_en, sp.name_ne]),
-              'pandit priest पण्डित पुरोहित',
-            ]),
-          ),
-    [pandits, tokens],
-  );
-
-  const shopTotalCount = matchedProducts.length + matchedShops.length;
-  const totalMatches =
-    matchedFestivals.length +
-    matchedRituals.length +
-    shopTotalCount +
-    matchedPandits.length;
-
-  const formatNum = (n: number) =>
-    language === 'ne' ? toNepaliDigits(n) : String(n);
-
-  const filterPills: Array<{
-    key: SearchCategoryFilter;
-    label: string;
-    count: number;
-  }> = [
-    { key: 'all', label: t.search.filterAll, count: totalMatches },
-    {
-      key: 'festivals',
-      label: t.search.filterFestivals,
-      count: matchedFestivals.length,
-    },
-    {
-      key: 'rituals',
-      label: t.search.filterRituals,
-      count: matchedRituals.length,
-    },
-    { key: 'shop', label: t.search.filterShop, count: shopTotalCount },
-    {
-      key: 'pandits',
-      label: t.search.filterPandits,
-      count: matchedPandits.length,
-    },
+  const shopCount = sumCounts(products.count, shops.count);
+  const totalCount = sumCounts(festivals.count, rituals.count, shopCount, pandits.count);
+  const formatNum = (n: number) => language === 'ne' ? toNepaliDigits(n) : String(n);
+  const filterPills: Array<{ key: SearchCategoryFilter; label: string; count?: number }> = [
+    { key: 'all', label: t.search.filterAll, count: totalCount },
+    { key: 'festivals', label: t.search.filterFestivals, count: festivals.count },
+    { key: 'rituals', label: t.search.filterRituals, count: rituals.count },
+    { key: 'shop', label: t.search.filterShop, count: shopCount },
+    { key: 'pandits', label: t.search.filterPandits, count: pandits.count },
   ];
 
-  const showFestivals =
-    (filter === 'all' || filter === 'festivals') && matchedFestivals.length > 0;
-  const showRituals =
-    (filter === 'all' || filter === 'rituals') && matchedRituals.length > 0;
-  const showProducts =
-    (filter === 'all' || filter === 'shop') && matchedProducts.length > 0;
-  const showShops =
-    (filter === 'all' || filter === 'shop') && matchedShops.length > 0;
-  const showPandits =
-    (filter === 'all' || filter === 'pandits') && matchedPandits.length > 0;
+  const groups = [
+    { filter: 'festivals', list: festivals },
+    { filter: 'rituals', list: rituals },
+    { filter: 'shop', list: products },
+    { filter: 'shop', list: shops },
+    { filter: 'pandits', list: pandits },
+  ];
+  const visibleLists = groups.filter((group) => filter === 'all' || group.filter === filter);
+  const shown = groups.map((group) => (filter === 'all' || filter === group.filter)
+    && (group.list.loading || group.list.refreshing
+      || !!group.list.initialError || !!group.list.refreshError || group.list.items.length > 0));
+  const [showFestivals, showRituals, showProducts, showShops, showPandits] = shown;
 
-  const visibleCount =
-    (showFestivals ? matchedFestivals.length : 0) +
-    (showRituals ? matchedRituals.length : 0) +
-    (showProducts ? matchedProducts.length : 0) +
-    (showShops ? matchedShops.length : 0) +
-    (showPandits ? matchedPandits.length : 0);
+  const renderStatus = (list: (typeof groups)[number]['list']) => {
+    if (list.loading || (list.refreshing && list.items.length === 0)) {
+      return (
+        <View
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={t.common.loading}
+          accessibilityState={{ busy: true }}
+        >
+          <SkeletonCard />
+        </View>
+      );
+    }
+    return list.initialError ? (
+      <ErrorState
+        message={extractReadableError(list.initialError.cause, t.common.loadFailed, t.common.networkError)}
+        retryLabel={t.common.retry}
+        onRetry={list.refresh}
+      />
+    ) : null;
+  };
 
   return (
     <View style={styles.container}>
@@ -309,6 +169,7 @@ export default function GlobalSearchScreen({ navigation }: any) {
               placeholder={t.search.placeholder}
               placeholderTextColor={colors.textMuted}
               returnKeyType="search"
+              maxLength={256}
               autoFocus
               accessibilityLabel={t.search.placeholder}
               style={styles.searchInput}
@@ -364,7 +225,7 @@ export default function GlobalSearchScreen({ navigation }: any) {
                       active && styles.filterPillTextActive,
                     ]}
                   >
-                    {pill.label} ({formatNum(pill.count)})
+                    {pill.label}{pill.count === undefined ? '' : ` (${formatNum(pill.count)})`}
                   </Text>
                 </Pressable>
               );
@@ -381,13 +242,16 @@ export default function GlobalSearchScreen({ navigation }: any) {
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
+        refreshControl={trimmedQuery ? (
+          <RefreshControl
+            refreshing={visibleLists.some(({ list }) => list.refreshing)}
+            onRefresh={() => visibleLists.forEach(({ list }) => { void list.refresh(); })}
+            colors={[colors.primary]}
+            tintColor={colors.primary}
+          />
+        ) : undefined}
       >
-        {loading && !trimmedQuery ? (
-          <View style={styles.skeletonWrap}>
-            <SkeletonCard />
-            <SkeletonCard />
-          </View>
-        ) : !trimmedQuery ? (
+        {!trimmedQuery ? (
           /* Quick-Tap Popular Keywords */
           <Card variant="default" padding="lg" style={styles.popularCard}>
             <SectionHeader
@@ -425,7 +289,7 @@ export default function GlobalSearchScreen({ navigation }: any) {
               ))}
             </View>
           </Card>
-        ) : visibleCount === 0 ? (
+        ) : !shown.some(Boolean) ? (
           /* Empty State + One-Tap Saathi AI Shortcut */
           <View style={styles.emptyWrap}>
             <EmptyState
@@ -465,7 +329,8 @@ export default function GlobalSearchScreen({ navigation }: any) {
                     />
                   }
                 />
-                {matchedFestivals.map((fest) => {
+                {renderStatus(festivals)}
+                {festivals.items.map((fest) => {
                   const title =
                     language === 'ne' ? fest.name_ne : fest.name_en;
                   const bsDate =
@@ -516,6 +381,7 @@ export default function GlobalSearchScreen({ navigation }: any) {
                     </Card>
                   );
                 })}
+                <PaginationFooter list={festivals} section={t.search.sectionFestivals} />
               </View>
             ) : null}
 
@@ -532,7 +398,8 @@ export default function GlobalSearchScreen({ navigation }: any) {
                     />
                   }
                 />
-                {matchedRituals.map((rit) => {
+                {renderStatus(rituals)}
+                {rituals.items.map((rit) => {
                   const title = language === 'ne' ? rit.name_ne : rit.name_en;
                   const timing =
                     language === 'ne'
@@ -575,6 +442,7 @@ export default function GlobalSearchScreen({ navigation }: any) {
                     </Card>
                   );
                 })}
+                <PaginationFooter list={rituals} section={t.search.sectionRituals} />
               </View>
             ) : null}
 
@@ -591,7 +459,8 @@ export default function GlobalSearchScreen({ navigation }: any) {
                     />
                   }
                 />
-                {matchedProducts.map((prod) => {
+                {renderStatus(products)}
+                {products.items.map((prod) => {
                   const title = getLocalizedProductName(prod, language);
                   const shortDesc = getLocalizedProductShortDescription(
                     prod,
@@ -646,6 +515,7 @@ export default function GlobalSearchScreen({ navigation }: any) {
                     </Card>
                   );
                 })}
+                <PaginationFooter list={products} section={t.search.sectionProducts} />
               </View>
             ) : null}
 
@@ -662,7 +532,8 @@ export default function GlobalSearchScreen({ navigation }: any) {
                     />
                   }
                 />
-                {matchedShops.map((shop) => {
+                {renderStatus(shops)}
+                {shops.items.map((shop) => {
                   const cityLabel = localizeCity(shop.city, language);
                   return (
                     <Card
@@ -712,6 +583,7 @@ export default function GlobalSearchScreen({ navigation }: any) {
                     </Card>
                   );
                 })}
+                <PaginationFooter list={shops} section={t.search.sectionShops} />
               </View>
             ) : null}
 
@@ -728,7 +600,8 @@ export default function GlobalSearchScreen({ navigation }: any) {
                     />
                   }
                 />
-                {matchedPandits.map((pandit) => {
+                {renderStatus(pandits)}
+                {pandits.items.map((pandit) => {
                   const pName = getLocalizedPanditName(pandit, language);
                   const cityLabel = localizeCity(pandit.city, language);
                   const traditionLabel = getPanditTraditionLabel(
@@ -784,6 +657,7 @@ export default function GlobalSearchScreen({ navigation }: any) {
                     </Card>
                   );
                 })}
+                <PaginationFooter list={pandits} section={t.search.sectionPandits} />
               </View>
             ) : null}
           </View>

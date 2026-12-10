@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -34,9 +34,13 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
+import { API_ENDPOINTS } from '../constants/config';
+import PaginationFooter from '../components/ui/PaginationFooter';
 import { useLanguage } from '../context/LanguageContext';
+import { usePagedCollection } from '../hooks/usePagedCollection';
+import { fetchPage } from '../services/fetchPage';
 import { useTheme } from '../context/ThemeContext';
-import { getProducts, getShopDetail } from '../services/marketplaceService';
+import { getShopDetail } from '../services/marketplaceService';
 import { addToCart } from '../services/orderService';
 import { Product, ShopDetail } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
@@ -52,43 +56,28 @@ export default function ShopDetailScreen({ route, navigation }: any) {
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const isCustomer = user?.role === 'customer';
 
-  const [shop, setShop] = useState<ShopDetail | null>(null);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
   const [addingProductId, setAddingProductId] = useState<number | null>(null);
   const [cartSuccess, setCartSuccess] = useState('');
   const [cartError, setCartError] = useState('');
 
-  const loadShop = useCallback(async () => {
-    setErrorMessage('');
-    try {
-      const [shopData, shopProducts] = await Promise.all([
-        getShopDetail(shopId),
-        getProducts({ shop: shopId }),
-      ]);
-      setShop(shopData);
-      setProducts(shopProducts);
-    } catch (error) {
-      setErrorMessage(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [shopId, t.common.loadFailed, t.common.networkError]);
-
-  useEffect(() => {
-    loadShop();
-  }, [loadShop]);
+  const shopProducts = usePagedCollection<Product, ShopDetail>(API_ENDPOINTS.MARKETPLACE_PRODUCTS, { shop: shopId }, {
+    read: async (request) => {
+      const page = fetchPage<Product>(API_ENDPOINTS.MARKETPLACE_PRODUCTS, { shop: shopId }, request);
+      if (request.page !== 1) return page;
+      const { authSession, signal } = request;
+      const [response, shop] = await Promise.all([page, getShopDetail(shopId, { authSession, signal })]);
+      return { ...response, meta: shop };
+    },
+  });
+  const { items: products, meta: shop, loading, refreshing, refresh: loadShop } = shopProducts;
+  const errorMessage = shopProducts.initialError
+    ? extractReadableError(shopProducts.initialError.cause, t.common.loadFailed, t.common.networkError)
+    : '';
 
   const onRefresh = () => {
-    setRefreshing(true);
     setCartSuccess('');
     setCartError('');
-    loadShop();
+    void loadShop();
   };
 
   const handleCallShop = async (phone: string) => {
@@ -133,7 +122,13 @@ export default function ShopDetailScreen({ route, navigation }: any) {
   if (loading) {
     return (
       <View style={styles.container}>
-        <View style={styles.skeletonWrap}>
+        <View
+          style={styles.skeletonWrap}
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={t.common.loading}
+          accessibilityState={{ busy: true }}
+        >
           <SkeletonCard />
           <SkeletonCard />
           <SkeletonCard />
@@ -155,7 +150,7 @@ export default function ShopDetailScreen({ route, navigation }: any) {
     );
   }
 
-  const totalCount = shop.product_count ?? products.length;
+  const totalCount = shopProducts.count ?? shop.product_count ?? 0;
   const itemCountLabel =
     totalCount === 1
       ? t.marketplace.itemsCountOne
@@ -270,6 +265,7 @@ export default function ShopDetailScreen({ route, navigation }: any) {
       data={products}
       keyExtractor={(item) => `shop-prod-${item.id}`}
       ListHeaderComponent={headerComponent}
+      ListFooterComponent={<PaginationFooter list={shopProducts} />}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}

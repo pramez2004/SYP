@@ -51,6 +51,13 @@ def _active_hold(now):
     )
 
 
+def booking_history_filter(now):
+    """Match terminal dashboard rows, including canonical consultation expiry."""
+    return Q(status__in=(Status.COMPLETED, Status.CANCELLED, Status.DECLINED)) | (
+        Q(status=Status.CONSULTED, scheduled_start_at__isnull=False) & ~_active_hold(now)
+    )
+
+
 def _legacy_protection():
     return Q(scheduled_start_at__isnull=True) & (
         Q(status__in=[Status.CONSULTED, Status.CONFIRMED])

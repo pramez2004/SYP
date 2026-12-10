@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -37,7 +37,11 @@ import {
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
+import { API_ENDPOINTS } from '../constants/config';
+import PaginationFooter from '../components/ui/PaginationFooter';
 import { useLanguage } from '../context/LanguageContext';
+import { usePagedCollection } from '../hooks/usePagedCollection';
+import { fetchPage } from '../services/fetchPage';
 import { useTheme } from '../context/ThemeContext';
 import {
   generateSellerListingWithAI,
@@ -46,8 +50,6 @@ import {
 import {
   createProduct,
   deleteProduct,
-  getCategories,
-  getMyProducts,
   getMyShop,
   updateProduct,
 } from '../services/marketplaceService';
@@ -68,13 +70,7 @@ export default function MyProductsScreen({ navigation }: any) {
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
-  const [shops, setShops] = useState<ShopDetail[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
 
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState('');
 
   const [showForm, setShowForm] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -97,45 +93,49 @@ export default function MyProductsScreen({ navigation }: any) {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
-  const [demandData, setDemandData] = useState<AISellerDemandResponse | null>(null);
   const [autoFilling, setAutoFilling] = useState(false);
   const [aiFillNotice, setAiFillNotice] = useState('');
 
-  const loadAll = useCallback(async () => {
-    setLoadError('');
-    try {
-      const [myShops, myProds, catList, demandRes] = await Promise.all([
-        getMyShop(),
-        getMyProducts(),
-        getCategories(),
+  const categoriesList = usePagedCollection<Category>(API_ENDPOINTS.MARKETPLACE_CATEGORIES);
+  const productList = usePagedCollection<Product, {
+    shops: ShopDetail[];
+    demand: AISellerDemandResponse | null;
+  }>(API_ENDPOINTS.MARKETPLACE_MY_PRODUCTS, {}, {
+    protected: true,
+    refreshOnFocus: true,
+    read: async (request) => {
+      const page = fetchPage<Product>(API_ENDPOINTS.MARKETPLACE_MY_PRODUCTS, {}, request);
+      if (request.page !== 1) return page;
+      const { authSession, signal } = request;
+      const [response, shops, demand] = await Promise.all([
+        page,
+        getMyShop({ authSession, signal }),
         getSellerDemandAlerts().catch(() => null),
       ]);
-      setShops(myShops);
-      setProducts(myProds);
-      setCategories(catList);
-      setDemandData(demandRes);
-    } catch (error) {
-      setLoadError(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [t.common.loadFailed, t.common.networkError]);
+      return { ...response, meta: { shops, demand } };
+    },
+  });
+  const {
+    items: products,
+    loading,
+    refreshing,
+    refresh: reloadProducts,
+    refreshAfterMutation,
+  } = productList;
+  const categories = categoriesList.items;
+  const shops = productList.meta?.shops ?? [];
+  const demandData = productList.meta?.demand;
+  const loadError = productList.initialError
+    ? extractReadableError(productList.initialError.cause, t.common.loadFailed, t.common.networkError)
+    : '';
 
-  useEffect(() => {
-    loadAll();
-    const unsubscribe = navigation.addListener('focus', () => {
-      loadAll();
-    });
-    return unsubscribe;
-  }, [loadAll, navigation]);
+  const loadAll = async () => {
+    await Promise.all([reloadProducts(), categoriesList.refresh()]);
+  };
 
   const onRefresh = () => {
-    setRefreshing(true);
     setStatusMessage('');
-    loadAll();
+    void loadAll();
   };
 
   const verifiedActiveShop = shops.find((s) => s.is_verified && s.is_active) || null;
@@ -370,7 +370,7 @@ export default function MyProductsScreen({ navigation }: any) {
       }
       setPickedImage(null);
       setShowForm(false);
-      await loadAll();
+      await refreshAfterMutation();
     } catch (error) {
       setFormError(
         extractReadableError(error, t.common.error, t.common.networkError),
@@ -394,7 +394,7 @@ export default function MyProductsScreen({ navigation }: any) {
             try {
               await deleteProduct(product.id);
               setStatusMessage(t.seller.productDeletedSuccess);
-              await loadAll();
+              await refreshAfterMutation();
             } catch (error) {
               setFormError(
                 extractReadableError(error, t.common.error, t.common.networkError),
@@ -409,7 +409,13 @@ export default function MyProductsScreen({ navigation }: any) {
   if (loading) {
     return (
       <View style={styles.container}>
-        <View style={styles.skeletonWrap}>
+        <View
+          style={styles.skeletonWrap}
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={t.common.loading}
+          accessibilityState={{ busy: true }}
+        >
           <SkeletonCard />
           <SkeletonCard />
         </View>
@@ -645,7 +651,8 @@ export default function MyProductsScreen({ navigation }: any) {
               editable={!saving}
             />
 
-            {categories.length > 0 ? (
+            {(categories.length > 0 || categoriesList.loading
+              || categoriesList.refreshing || categoriesList.initialError || categoriesList.refreshError) ? (
               <View style={styles.categoryWrap}>
                 <Text style={styles.fieldLabel}>{t.seller.categoryLabel}</Text>
                 <ScrollView
@@ -680,6 +687,7 @@ export default function MyProductsScreen({ navigation }: any) {
                       </Pressable>
                     );
                   })}
+                  <PaginationFooter list={categoriesList} section={t.seller.categoryLabel} compact />
                 </ScrollView>
               </View>
             ) : null}
@@ -881,6 +889,7 @@ export default function MyProductsScreen({ navigation }: any) {
             </View>
           ))
         )}
+        <PaginationFooter list={productList} />
       </ScrollView>
     </KeyboardAvoidingView>
   );

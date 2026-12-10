@@ -12,8 +12,10 @@ from apps.authentication.permissions import IsAdminUser
 from apps.orders.cart import advance_cart, cart_items, lock_cart, lock_cart_products
 from apps.orders.models import CartItem
 from apps.orders.serializers import serialize_cart
+from config.list_queries import StableOrderingFilter, filter_global_search, global_search_tokens
 
 from .models import (
+    BS_MONTHS,
     LIFE_RITUAL_CATEGORY_LABELS,
     TRADITION_LABELS,
     Festival,
@@ -37,6 +39,41 @@ from .serializers import (
 )
 
 
+_ASCII_BS_DIGITS = str.maketrans('०१२३४५६७८९', '0123456789')
+_BS_RANGE = Q(bs_end_year__gt=0, bs_end_month__gt=0, bs_end_day__gt=0)
+
+
+def _festival_search_labels_and_dates(token):
+    """Match the localized labels and date parts shown by FestivalListSerializer."""
+    label_keys = [
+        key for key, labels in TRADITION_LABELS.items()
+        if any(token in label.lower() for label in labels)
+    ]
+    months = [
+        number for number, labels in BS_MONTHS.items()
+        if any(token in label.lower() for label in labels)
+    ]
+    if token == '–':
+        return Q(date_end__isnull=False) | _BS_RANGE
+    condition = (
+        Q(tradition__in=label_keys)
+        | Q(date_start__icontains=token)
+        | Q(date_end__icontains=token)
+        | Q(bs_month__in=months)
+        | (_BS_RANGE & Q(bs_end_month__in=months))
+    )
+    if all(character in '0123456789' for character in token) or all(
+        character in '०१२३४५६७८९' for character in token
+    ):
+        digits = token.translate(_ASCII_BS_DIGITS)
+        condition |= (
+            Q(bs_year__icontains=digits)
+            | Q(bs_day__icontains=digits)
+            | (_BS_RANGE & (Q(bs_end_year__icontains=digits) | Q(bs_end_day__icontains=digits)))
+        )
+    return condition
+
+
 class FestivalViewSet(viewsets.ModelViewSet):
     """
     Public read endpoints + Admin-only CRUD for Nepali festivals.
@@ -54,9 +91,10 @@ class FestivalViewSet(viewsets.ModelViewSet):
 
     queryset = Festival.objects.all()
     lookup_field = 'slug'
-    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    filter_backends = [filters.SearchFilter, StableOrderingFilter]
     search_fields = ['name_en', 'name_ne']
     ordering_fields = ['date_start']
+    ordering = ['date_start', 'pk']
 
     def get_permissions(self):
         if self.action in ['create', 'update', 'partial_update', 'destroy']:
@@ -84,6 +122,10 @@ class FestivalViewSet(viewsets.ModelViewSet):
         qs = super().get_queryset()
         if self.action == 'list':
             qs = self._apply_tradition_filter(qs)
+            qs = filter_global_search(
+                qs, global_search_tokens(self.request), ('name_en', 'name_ne', 'tradition'),
+                extra_condition=_festival_search_labels_and_dates,
+            )
         for param in ('is_national_holiday', 'is_featured'):
             raw = self.request.query_params.get(param)
             if raw is not None:
@@ -180,7 +222,7 @@ class FestivalViewSet(viewsets.ModelViewSet):
 class RitualStepViewSet(viewsets.ModelViewSet):
     """CRUD for ritual steps (public read, admin write)."""
 
-    queryset = RitualStep.objects.select_related('festival').all()
+    queryset = RitualStep.objects.select_related('festival').order_by('festival', 'order', 'pk')
     serializer_class = RitualStepSerializer
 
     def get_permissions(self):
@@ -323,7 +365,9 @@ class LifeRitualItemViewSet(viewsets.ModelViewSet):
 class PujaItemViewSet(viewsets.ModelViewSet):
     """CRUD for puja checklist items (public read, admin write)."""
 
-    queryset = PujaItem.objects.select_related('festival', 'product', 'product__shop').all()
+    queryset = PujaItem.objects.select_related('festival', 'product', 'product__shop').order_by(
+        '-is_essential', 'name_en', 'pk',
+    )
     serializer_class = PujaItemSerializer
 
     def get_permissions(self):
@@ -355,9 +399,10 @@ class LifeRitualViewSet(viewsets.ModelViewSet):
 
     queryset = LifeRitual.objects.all()
     lookup_field = 'slug'
-    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    filter_backends = [filters.SearchFilter, StableOrderingFilter]
     search_fields = ['name_en', 'name_ne', 'timing_note_en', 'timing_note_ne']
     ordering_fields = ['is_featured', 'name_en', 'created_at']
+    ordering = ['-is_featured', 'name_en', 'pk']
 
     def get_permissions(self):
         if self.action in ['create', 'update', 'partial_update', 'destroy']:
@@ -375,6 +420,9 @@ class LifeRitualViewSet(viewsets.ModelViewSet):
             qs = qs.prefetch_related('steps', 'items__product__shop')
 
         if self.action == 'list':
+            qs = filter_global_search(qs, global_search_tokens(self.request), (
+                'name_en', 'name_ne', 'category', 'tradition', 'timing_note_en', 'timing_note_ne',
+            ))
             raw_category = self.request.query_params.get('category')
             if raw_category is not None and raw_category.strip() != '':
                 cat = raw_category.strip().lower()
@@ -422,7 +470,7 @@ class LifeRitualViewSet(viewsets.ModelViewSet):
 class LifeRitualStepViewSet(viewsets.ModelViewSet):
     """CRUD for life-ritual steps (public read, admin write)."""
 
-    queryset = LifeRitualStep.objects.select_related('ritual').all()
+    queryset = LifeRitualStep.objects.select_related('ritual').order_by('ritual', 'order', 'pk')
     serializer_class = LifeRitualStepSerializer
 
     def get_permissions(self):
@@ -444,7 +492,9 @@ class LifeRitualStepViewSet(viewsets.ModelViewSet):
 class LifeRitualItemViewSet(viewsets.ModelViewSet):
     """CRUD for life-ritual checklist items (public read, admin write)."""
 
-    queryset = LifeRitualItem.objects.select_related('ritual', 'product', 'product__shop').all()
+    queryset = LifeRitualItem.objects.select_related('ritual', 'product', 'product__shop').order_by(
+        '-is_essential', 'name_en', 'pk',
+    )
     serializer_class = LifeRitualItemSerializer
 
     def get_permissions(self):

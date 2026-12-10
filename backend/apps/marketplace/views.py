@@ -26,6 +26,7 @@ from apps.authentication.permissions import (
     IsVerifiedShopSeller,
     IsAdminUser,
 )
+from config.list_queries import StableOrderingFilter, filter_global_search, global_search_tokens
 
 
 class LinkedHistoryConflict(APIException):
@@ -74,7 +75,7 @@ class CategoryViewSet(viewsets.ModelViewSet):
 
     serializer_class = CategorySerializer
     lookup_field = 'slug'
-    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    filter_backends = [filters.SearchFilter, StableOrderingFilter]
     search_fields = ['name_en', 'name_ne', 'slug']
     ordering_fields = ['order', 'name_en']
 
@@ -88,7 +89,7 @@ class CategoryViewSet(viewsets.ModelViewSet):
                     products__shop__is_verified=True,
                 ),
             )
-        ).order_by('order', 'name_en')
+        ).order_by('order', 'name_en', 'pk')
 
     def get_permissions(self):
         if self.action in ('list', 'retrieve'):
@@ -110,7 +111,7 @@ class ShopViewSet(viewsets.ModelViewSet):
     """
 
     parser_classes = [MultiPartParser, FormParser, JSONParser]
-    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    filter_backends = [filters.SearchFilter, StableOrderingFilter]
     search_fields = ['name', 'city']
     ordering_fields = ['created_at', 'rating', 'name', 'is_verified']
 
@@ -146,6 +147,8 @@ class ShopViewSet(viewsets.ModelViewSet):
             city = self.request.query_params.get('city')
             if city:
                 qs = qs.filter(city__iexact=city.strip())
+            if self.action == 'list':
+                qs = filter_global_search(qs, global_search_tokens(self.request), ('name', 'description', 'city'))
             return qs.order_by('-rating', '-created_at', 'id')
 
         return Shop.objects.select_related('owner').annotate(
@@ -266,9 +269,10 @@ class ProductViewSet(viewsets.ModelViewSet):
     """
 
     parser_classes = [MultiPartParser, FormParser, JSONParser]
-    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    filter_backends = [filters.SearchFilter, StableOrderingFilter]
     search_fields = ['name_en', 'name_ne', 'description_en', 'description_ne']
     ordering_fields = ['price', 'created_at', 'name_en']
+    ordering = ['-created_at', 'pk']
 
     def _apply_filters(self, qs):
         params = self.request.query_params
@@ -306,6 +310,12 @@ class ProductViewSet(viewsets.ModelViewSet):
                 shop__is_active=True,
                 shop__is_verified=True,
             )
+            if self.action == 'list':
+                qs = filter_global_search(qs, global_search_tokens(self.request), (
+                    'name_en', 'name_ne', 'description_en', 'description_ne',
+                    'short_description', 'short_description_ne',
+                    'category__name_en', 'shop__name', 'shop__city',
+                ))
             return self._apply_filters(qs)
 
         if self.action == 'my_products':

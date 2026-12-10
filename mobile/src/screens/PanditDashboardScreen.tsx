@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   FlatList,
@@ -9,6 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import {
@@ -32,12 +33,14 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
+import { API_ENDPOINTS } from '../constants/config';
+import PaginationFooter from '../components/ui/PaginationFooter';
+import { usePagedCollection } from '../hooks/usePagedCollection';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { isAuthSessionCurrent } from '../services/apiClient';
 import {
   fetchMyPanditProfile,
-  fetchPanditBookings,
   formatKathmanduBookingInterval,
   getPanditBookingDisplayState,
   updateMyPanditProfile,
@@ -62,56 +65,70 @@ function PanditDashboardContent({ navigation }: any) {
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
+  const focused = useIsFocused();
   const [profile, setProfile] = useState<PanditMyProfile | null>(null);
-  const [bookings, setBookings] = useState<PanditBookingSummary[]>([]);
+  const [profileError, setProfileError] = useState('');
+  const profileRequest = useRef<AbortController | null>(null);
   const [tab, setTab] = useState<FilterTab>('active');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [togglingAvailability, setTogglingAvailability] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
   const [actionError, setActionError] = useState('');
 
-  const loadDashboard = useCallback(async () => {
-    setErrorMessage('');
+  const activeBookings = usePagedCollection<PanditBookingSummary>(API_ENDPOINTS.PANDIT_BOOKINGS, { group: 'active' }, {
+    protected: true,
+    refreshOnFocus: true,
+  });
+  const completedBookings = usePagedCollection<PanditBookingSummary>(API_ENDPOINTS.PANDIT_BOOKINGS, { group: 'history' }, {
+    protected: true,
+    refreshOnFocus: true,
+  });
+  const list = tab === 'active' ? activeBookings : completedBookings;
+  const { refresh: refreshActive } = activeBookings;
+  const { refresh: refreshCompleted } = completedBookings;
+  const { items: displayed, loading, refreshing } = list;
+  const errorMessage = list.initialError
+    ? extractReadableError(list.initialError.cause, t.common.loadFailed, t.common.networkError)
+    : '';
+
+  const loadProfile = useCallback(async () => {
+    if (!focused || !isAuthSessionCurrent(authSession)) return;
+    profileRequest.current?.abort();
+    const request = new AbortController();
+    profileRequest.current = request;
+    setProfileError('');
+    const isCurrent = () => profileRequest.current === request && !request.signal.aborted
+      && isAuthSessionCurrent(authSession);
     try {
-      const [myProfile, bookingList] = await Promise.all([
-        fetchMyPanditProfile(authSession),
-        fetchPanditBookings(authSession),
-      ]);
-      if (!isAuthSessionCurrent(authSession)) return;
-      setProfile(myProfile);
-      setBookings(bookingList);
+      const nextProfile = await fetchMyPanditProfile(authSession, request.signal);
+      if (isCurrent()) setProfile(nextProfile);
     } catch (error) {
-      if (!isAuthSessionCurrent(authSession)) return;
-      setErrorMessage(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (isCurrent()) setProfileError(extractReadableError(error, t.common.loadFailed, t.common.networkError));
     }
-  }, [authSession, t.common.loadFailed, t.common.networkError]);
+  }, [authSession, focused, t.common.loadFailed, t.common.networkError]);
+
+  useLayoutEffect(() => {
+    void loadProfile();
+    return () => profileRequest.current?.abort();
+  }, [loadProfile]);
+
+  const loadDashboard = useCallback(async () => {
+    await Promise.all([loadProfile(), refreshActive(), refreshCompleted()]);
+  }, [loadProfile, refreshActive, refreshCompleted]);
 
   useEffect(() => {
-    loadDashboard();
-    const unsubscribe = navigation.addListener('focus', loadDashboard);
     const foreground = AppState.addEventListener('change', (state) => {
       if (state === 'active' && navigation.isFocused()) void loadDashboard();
     });
-    return () => {
-      unsubscribe();
-      foreground.remove();
-    };
+    return () => foreground.remove();
   }, [loadDashboard, navigation]);
 
   const onRefresh = () => {
-    setRefreshing(true);
     setActionError('');
-    loadDashboard();
+    void loadDashboard();
   };
 
   const handleToggleAvailability = async (nextVal: boolean) => {
     if (togglingAvailability || !isAuthSessionCurrent(authSession)) return;
+    profileRequest.current?.abort();
     setTogglingAvailability(true);
     setActionError('');
     try {
@@ -127,81 +144,70 @@ function PanditDashboardContent({ navigation }: any) {
     }
   };
 
-  const { activeBookings, completedBookings } = useMemo(() => {
-    const active: PanditBookingSummary[] = [];
-    const history: PanditBookingSummary[] = [];
-    for (const booking of bookings) {
-      if (['completed', 'cancelled', 'declined', 'expired'].includes(booking.lifecycle_state)) {
-        history.push(booking);
-      } else {
-        active.push(booking);
-      }
-    }
-    return { activeBookings: active, completedBookings: history };
-  }, [bookings]);
-  const displayed = tab === 'active' ? activeBookings : completedBookings;
-
   const formatNum = (val: number) =>
     language === 'ne' ? toNepaliDigits(val) : String(val);
 
-  const headerComponent = profile ? (
+  const headerComponent = (
     <View>
       <FeedbackBanner message={actionError} variant="error" />
 
-      {/* Availability & Earnings Summary Card */}
-      <Card variant="default" padding="lg" style={styles.summaryCard}>
-        <View style={styles.availRow}>
-          <View style={styles.availTextCol}>
-            <Text style={styles.availTitle}>{t.pandits.availabilityTitle}</Text>
-            <Text style={styles.availSub}>
-              {profile.is_available
-                ? t.pandits.availabilityOnline
-                : t.pandits.availabilityOffline}
-            </Text>
-          </View>
-          <Switch
-            value={profile.is_available}
-            onValueChange={handleToggleAvailability}
-            disabled={togglingAvailability}
-            accessibilityLabel={t.pandits.availabilityTitle}
-            trackColor={{ false: colors.border, true: colors.successLight }}
-            thumbColor={profile.is_available ? colors.success : colors.surface}
-          />
-        </View>
-
-        <View style={styles.kpiGrid}>
-          <View style={styles.kpiBox}>
-            <Text style={styles.kpiLabel}>{t.pandits.totalBookings}</Text>
-            <Text style={styles.kpiValue}>
-              {formatNum(profile.earnings_summary.total_bookings)}
-            </Text>
-          </View>
-
-          <View style={styles.kpiBox}>
-            <Text style={styles.kpiLabel}>{t.pandits.completedBookings}</Text>
-            <Text style={styles.kpiValue}>
-              {formatNum(profile.earnings_summary.completed_bookings)}
-            </Text>
-          </View>
-
-          {([
-            [t.pandits.agreedServiceFees, profile.earnings_summary.agreed_service_fees],
-            [t.pandits.completedBookingValue, profile.earnings_summary.completed_booking_value],
-            [t.pandits.estimatedEntitlement, profile.earnings_summary.estimated_pandit_entitlement],
-            [t.pandits.estimatedCommission, profile.earnings_summary.estimated_platform_commission],
-            [t.pandits.verifiedCollections, profile.earnings_summary.verified_collections],
-            [t.pandits.actualPayouts, profile.earnings_summary.actual_payouts],
-          ] as const).map(([label, amount]) => (
-            <View style={styles.kpiBox} key={label}>
-              <Text style={styles.kpiLabel}>{label}</Text>
-              <Text style={styles.kpiValue}>
-                {amount == null ? t.pandits.unavailableValue
-                  : formatCurrencyNPR(amount, t.marketplace.currencyPrefix, language)}
+      {profile ? (
+        <Card variant="default" padding="lg" style={styles.summaryCard}>
+          <View style={styles.availRow}>
+            <View style={styles.availTextCol}>
+              <Text style={styles.availTitle}>{t.pandits.availabilityTitle}</Text>
+              <Text style={styles.availSub}>
+                {profile.is_available
+                  ? t.pandits.availabilityOnline
+                  : t.pandits.availabilityOffline}
               </Text>
             </View>
-          ))}
-        </View>
-      </Card>
+            <Switch
+              value={profile.is_available}
+              onValueChange={handleToggleAvailability}
+              disabled={togglingAvailability}
+              accessibilityLabel={t.pandits.availabilityTitle}
+              trackColor={{ false: colors.border, true: colors.successLight }}
+              thumbColor={profile.is_available ? colors.success : colors.surface}
+            />
+          </View>
+
+          <View style={styles.kpiGrid}>
+            <View style={styles.kpiBox}>
+              <Text style={styles.kpiLabel}>{t.pandits.totalBookings}</Text>
+              <Text style={styles.kpiValue}>
+                {formatNum(profile.earnings_summary.total_bookings)}
+              </Text>
+            </View>
+
+            <View style={styles.kpiBox}>
+              <Text style={styles.kpiLabel}>{t.pandits.completedBookings}</Text>
+              <Text style={styles.kpiValue}>
+                {formatNum(profile.earnings_summary.completed_bookings)}
+              </Text>
+            </View>
+
+            {([
+              [t.pandits.agreedServiceFees, profile.earnings_summary.agreed_service_fees],
+              [t.pandits.completedBookingValue, profile.earnings_summary.completed_booking_value],
+              [t.pandits.estimatedEntitlement, profile.earnings_summary.estimated_pandit_entitlement],
+              [t.pandits.estimatedCommission, profile.earnings_summary.estimated_platform_commission],
+              [t.pandits.verifiedCollections, profile.earnings_summary.verified_collections],
+              [t.pandits.actualPayouts, profile.earnings_summary.actual_payouts],
+            ] as const).map(([label, amount]) => (
+              <View style={styles.kpiBox} key={label}>
+                <Text style={styles.kpiLabel}>{label}</Text>
+                <Text style={styles.kpiValue}>
+                  {amount == null ? t.pandits.unavailableValue
+                    : formatCurrencyNPR(amount, t.marketplace.currencyPrefix, language)}
+                </Text>
+              </View>
+            ))}
+          </View>
+        </Card>
+      ) : profileError ? (
+        <ErrorState message={profileError} retryLabel={t.common.retry} onRetry={loadProfile} />
+      ) : <SkeletonCard />}
 
       {/* Active | Completed Filter */}
       <View style={styles.tabsWrap} accessibilityRole="tablist">
@@ -221,7 +227,8 @@ function PanditDashboardContent({ navigation }: any) {
               tab === 'active' && styles.tabTextActive,
             ]}
           >
-            {t.pandits.activeTab.replace('{count}', formatNum(activeBookings.length))}
+            {activeBookings.count === undefined ? t.pandits.activeTabLabel
+              : t.pandits.activeTab.replace('{count}', formatNum(activeBookings.count))}
           </Text>
         </Pressable>
 
@@ -241,31 +248,14 @@ function PanditDashboardContent({ navigation }: any) {
               tab === 'completed' && styles.tabTextActive,
             ]}
           >
-            {t.pandits.completedTab.replace(
-              '{count}',
-              formatNum(completedBookings.length),
-            )}
+            {completedBookings.count === undefined ? t.pandits.completedTabLabel
+              : t.pandits.completedTab.replace('{count}', formatNum(completedBookings.count))}
           </Text>
         </Pressable>
       </View>
     </View>
-  ) : undefined;
+  );
 
-  if (loading) {
-    return (
-      <View style={styles.container}>
-        <ScreenHeader
-          title={t.pandits.dashboardTitle}
-          subtitle={t.pandits.dashboardSubtitle}
-          rightAccessory={<ProfileAvatarButton />}
-        />
-        <View style={styles.skeletonWrap}>
-          <SkeletonCard />
-          <SkeletonCard />
-        </View>
-      </View>
-    );
-  }
 
   return (
     <View style={styles.container}>
@@ -353,12 +343,24 @@ function PanditDashboardContent({ navigation }: any) {
             </Card>
           );
         }}
+        ListFooterComponent={<PaginationFooter list={list} />}
         ListEmptyComponent={
-          errorMessage ? (
+          loading ? (
+            <View
+              style={styles.skeletonWrap}
+              accessible
+              accessibilityRole="progressbar"
+              accessibilityLabel={t.common.loading}
+              accessibilityState={{ busy: true }}
+            >
+              <SkeletonCard />
+              <SkeletonCard />
+            </View>
+          ) : errorMessage ? (
             <ErrorState
               message={errorMessage}
               retryLabel={t.common.retry}
-              onRetry={loadDashboard}
+              onRetry={list.refresh}
               retrying={refreshing}
             />
           ) : (

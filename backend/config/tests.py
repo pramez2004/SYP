@@ -123,7 +123,8 @@ class EntrypointTests(SimpleTestCase):
         config = self.fixture / 'config'
         config.mkdir()
         for name in ('__init__.py', 'settings.py', 'settings_common.py', 'settings_test.py',
-                     'settings_test_postgres.py', 'test_environment.py', 'postgres_test.py', 'urls.py'):
+                     'settings_test_postgres.py', 'test_environment.py', 'postgres_test.py',
+                     'urls.py', 'list_queries.py'):
             shutil.copyfile(_BACKEND / 'config' / name, config / name)
         (config / 'settings.ini').write_text('[settings]\nSECRET_KEY = discovery-marker\n')
         (self.fixture / '.env').write_text('SECRET_KEY=discovery-marker\n')

@@ -22,7 +22,7 @@ import {
   SkeletonCard,
   TextInput,
 } from '../components/ui';
-import { APP_CONFIG } from '../constants/config';
+import { API_ENDPOINTS, APP_CONFIG } from '../constants/config';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
@@ -36,6 +36,8 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
+import PaginationFooter from '../components/ui/PaginationFooter';
+import { usePagedCollection } from '../hooks/usePagedCollection';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { isAuthSessionCurrent } from '../services/apiClient';
@@ -44,7 +46,6 @@ import {
   fetchPanditDetail,
   isValidKathmanduBookingInterval,
 } from '../services/panditService';
-import { getLifeRituals } from '../services/ritualService';
 import {
   LifeRitualSummary,
   PanditBookingType,
@@ -75,7 +76,8 @@ function PanditDetailContent({ route, navigation }: any) {
   const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
 
   const [pandit, setPandit] = useState<PanditDetail | null>(null);
-  const [rituals, setRituals] = useState<LifeRitualSummary[]>([]);
+  const ritualList = usePagedCollection<LifeRitualSummary>(API_ENDPOINTS.RITUALS, {}, { resource: panditId });
+  const rituals = ritualList.items;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -103,13 +105,9 @@ function PanditDetailContent({ route, navigation }: any) {
   const loadData = useCallback(async () => {
     setErrorMessage('');
     try {
-      const [detailData, ritualList] = await Promise.all([
-        fetchPanditDetail(panditId, authSession),
-        getLifeRituals().catch(() => [] as LifeRitualSummary[]),
-      ]);
+      const detailData = await fetchPanditDetail(panditId, authSession);
       if (!isAuthSessionCurrent(authSession)) return;
       setPandit(detailData);
-      setRituals(ritualList);
     } catch (error) {
       if (!isAuthSessionCurrent(authSession)) return;
       setErrorMessage(
@@ -127,6 +125,7 @@ function PanditDetailContent({ route, navigation }: any) {
 
   const onRefresh = () => {
     setRefreshing(true);
+    void ritualList.refresh();
     loadData();
   };
 
@@ -197,7 +196,13 @@ function PanditDetailContent({ route, navigation }: any) {
   if (loading) {
     return (
       <View style={styles.container}>
-        <View style={styles.skeletonWrap}>
+        <View
+          style={styles.skeletonWrap}
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={t.common.loading}
+          accessibilityState={{ busy: true }}
+        >
           <SkeletonCard />
           <SkeletonCard />
           <SkeletonCard />
@@ -564,7 +569,8 @@ function PanditDetailContent({ route, navigation }: any) {
               </View>
 
               {/* Select Life Ritual */}
-              {rituals.length > 0 ? (
+              {(rituals.length > 0 || ritualList.loading
+                || ritualList.refreshing || ritualList.initialError || ritualList.refreshError) ? (
                 <View style={styles.fieldBlock}>
                   <Text style={styles.fieldLabel}>{t.pandits.selectRitual}</Text>
                   <ScrollView
@@ -574,6 +580,8 @@ function PanditDetailContent({ route, navigation }: any) {
                   >
                     <Pressable
                       onPress={() => setSelectedRitualId(null)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: selectedRitualId === null }}
                       style={[
                         styles.chipChoice,
                         selectedRitualId === null && styles.optionPillActive,
@@ -594,6 +602,8 @@ function PanditDetailContent({ route, navigation }: any) {
                         <Pressable
                           key={r.id}
                           onPress={() => setSelectedRitualId(r.id)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
                           style={[styles.chipChoice, active && styles.optionPillActive]}
                         >
                           <Text
@@ -607,6 +617,7 @@ function PanditDetailContent({ route, navigation }: any) {
                         </Pressable>
                       );
                     })}
+                    <PaginationFooter list={ritualList} section={t.pandits.selectRitual} compact />
                   </ScrollView>
                 </View>
               ) : null}

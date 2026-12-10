@@ -30,9 +30,11 @@ import {
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
+import { API_ENDPOINTS } from '../constants/config';
+import PaginationFooter from '../components/ui/PaginationFooter';
 import { useLanguage } from '../context/LanguageContext';
+import { usePagedCollection } from '../hooks/usePagedCollection';
 import { useTheme } from '../context/ThemeContext';
-import { getLifeRituals } from '../services/ritualService';
 import { LifeRitualCategory, LifeRitualSummary } from '../types/api';
 import { extractReadableError } from '../utils/errorMessages';
 
@@ -59,42 +61,16 @@ export default function RitualsScreen({ navigation }: any) {
   const [selectedCategory, setSelectedCategory] =
     useState<CategoryFilterValue>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [rituals, setRituals] = useState<LifeRitualSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
-
-  const loadRituals = useCallback(async () => {
-    setErrorMessage('');
-    try {
-      const list = await getLifeRituals({
-        category: selectedCategory,
-        search: searchQuery,
-      });
-      setRituals(list);
-    } catch (error) {
-      setErrorMessage(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [
-    searchQuery,
-    selectedCategory,
-    t.common.loadFailed,
-    t.common.networkError,
-  ]);
-
-  useEffect(() => {
-    loadRituals();
-  }, [loadRituals]);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadRituals();
-  };
+  const list = usePagedCollection<LifeRitualSummary>(API_ENDPOINTS.RITUALS, {
+    category: selectedCategory === 'all' ? undefined : selectedCategory,
+    search: searchQuery.trim() || undefined,
+  }, {
+    delay: searchQuery.trim() ? 250 : 0,
+  });
+  const { items: rituals, loading, refreshing, refresh: onRefresh } = list;
+  const errorMessage = list.initialError
+    ? extractReadableError(list.initialError.cause, t.common.loadFailed, t.common.networkError)
+    : '';
 
   const hasActiveFilters = Boolean(
     searchQuery.trim() || selectedCategory !== 'all',
@@ -252,17 +228,6 @@ export default function RitualsScreen({ navigation }: any) {
     );
   };
 
-  if (loading) {
-    return (
-      <View style={styles.container}>
-        <View style={styles.skeletonWrap}>
-          <SkeletonCard />
-          <SkeletonCard />
-          <SkeletonCard />
-        </View>
-      </View>
-    );
-  }
 
   return (
     <FlatList
@@ -274,13 +239,25 @@ export default function RitualsScreen({ navigation }: any) {
       data={errorMessage ? [] : rituals}
       keyExtractor={(item) => String(item.id)}
       renderItem={renderRitualCard}
-      ListHeaderComponent={renderControlsHeader}
+      ListHeaderComponent={renderControlsHeader()}
+      ListFooterComponent={<PaginationFooter list={list} />}
       ListEmptyComponent={
-        errorMessage ? (
+        loading ? (
+          <View
+            style={styles.skeletonWrap}
+            accessible
+            accessibilityRole="progressbar"
+            accessibilityLabel={t.common.loading}
+            accessibilityState={{ busy: true }}
+          >
+            <SkeletonCard />
+            <SkeletonCard />
+          </View>
+        ) : errorMessage ? (
           <ErrorState
             message={errorMessage}
             retryLabel={t.common.retry}
-            onRetry={loadRituals}
+            onRetry={onRefresh}
             retrying={refreshing}
           />
         ) : (

@@ -9,8 +9,10 @@ from rest_framework.views import APIView
 
 from apps.authentication.permissions import IsCustomer, IsPandit
 from apps.festivals.models import LifeRitual
+from config.list_queries import OptionalPageNumberPagination, global_search_tokens
 
 from .booking_lifecycle import (
+    booking_history_filter,
     booking_value_summary,
     create_booking,
     create_booking_message,
@@ -68,6 +70,16 @@ def _resolve_ritual(ritual_param):
     return LifeRitual.objects.filter(slug=val).first()
 
 
+def _matches_global_search(pandit, tokens):
+    fields = (
+        pandit.display_name, pandit.display_name_ne, pandit.tradition, pandit.city,
+        pandit.qualification, *(pandit.service_areas or ()), 'pandit priest पण्डित पुरोहित',
+        *(name for specialty in pandit.specialties.all() for name in (specialty.name_en, specialty.name_ne)),
+    )
+    combined = ' '.join(str(field) for field in fields if field).lower()
+    return all(token in combined for token in tokens)
+
+
 def _base_booking_queryset():
     return PanditBooking.objects.select_related(
         'customer',
@@ -112,6 +124,8 @@ class PanditListView(APIView):
 
     def get(self, request):
         params = request.query_params
+        paginator = OptionalPageNumberPagination()
+        tokens = global_search_tokens(request)
         qs = PanditProfile.objects.filter(is_verified=True).prefetch_related('specialties')
 
         tradition = params.get('tradition')
@@ -137,7 +151,7 @@ class PanditListView(APIView):
         ritual = _resolve_ritual(ritual_param)
         if ritual_param and ritual_param.strip():
             if ritual is None:
-                return Response([])
+                return paginator.list_response(request, [], PanditListSerializer)
             qs = qs.filter(specialties=ritual).distinct()
 
         city = params.get('city')
@@ -151,6 +165,8 @@ class PanditListView(APIView):
                 if (p.city or '').strip().lower() == city_lower
                 or city_lower in [str(a).strip().lower() for a in (p.service_areas or [])]
             ]
+        if tokens:
+            pandits = [pandit for pandit in pandits if _matches_global_search(pandit, tokens)]
 
         lat = _parse_float_param(params.get('lat'))
         lng = _parse_float_param(params.get('lng'))
@@ -162,8 +178,7 @@ class PanditListView(APIView):
             lat=lat,
             lng=lng,
         )
-        serializer = PanditListSerializer(ranked, many=True)
-        return Response(serializer.data)
+        return paginator.list_response(request, ranked, PanditListSerializer)
 
 
 class RecommendedPanditsView(APIView):
@@ -261,7 +276,7 @@ class PanditBookingListCreateView(APIView):
         return [permissions.IsAuthenticated()]
 
     def get(self, request):
-        qs = _base_booking_queryset()
+        qs = _base_booking_queryset().prefetch_related(None).select_related('review')
         user = request.user
         if not user.is_active:
             raise PermissionDenied()
@@ -280,9 +295,18 @@ class PanditBookingListCreateView(APIView):
         if status_param and status_param.strip():
             qs = qs.filter(status=status_param.strip())
 
-        return Response(PanditBookingListSerializer(
-            qs, many=True, context={'request': request, 'now': timezone.now()},
-        ).data)
+        now = timezone.now()
+        group = request.query_params.get('group', '').strip()
+        if group == 'active':
+            qs = qs.exclude(booking_history_filter(now))
+        elif group == 'history':
+            qs = qs.filter(booking_history_filter(now))
+        elif group:
+            raise ValidationError({'group': 'Use active or history.'})
+
+        return OptionalPageNumberPagination().list_response(
+            request, qs, PanditBookingListSerializer, now=now,
+        )
 
     def post(self, request):
         raw_key = request.headers.get('Idempotency-Key')

@@ -11,7 +11,6 @@ import {
   PanditMyProfile,
   PanditMyProfileUpdatePayload,
   PanditProposePayload,
-  PanditQueryParams,
   PanditRecommendedParams,
   PanditReview,
   PanditReviewPayload,
@@ -20,37 +19,6 @@ import {
 
 function unwrapList<T>(data: T[] | { results: T[] }): T[] {
   return Array.isArray(data) ? data : data.results;
-}
-
-export async function fetchPandits(
-  params?: PanditQueryParams,
-): Promise<PanditSummary[]> {
-  const cleanParams: Record<string, string | number | boolean> = {};
-  if (params?.city?.trim()) {
-    cleanParams.city = params.city.trim();
-  }
-  if (params?.tradition?.trim()) {
-    cleanParams.tradition = params.tradition.trim();
-  }
-  if (params?.ritual_id !== undefined && params.ritual_id !== '') {
-    cleanParams.ritual_id = params.ritual_id;
-  }
-  if (params?.search?.trim()) {
-    cleanParams.search = params.search.trim();
-  }
-  if (params?.available !== undefined) {
-    cleanParams.available = params.available;
-  }
-  if (params?.lat !== undefined && params?.lng !== undefined) {
-    cleanParams.lat = params.lat;
-    cleanParams.lng = params.lng;
-  }
-
-  const { data } = await apiClient.get<PanditSummary[] | { results: PanditSummary[] }>(
-    API_ENDPOINTS.PANDITS,
-    { params: cleanParams },
-  );
-  return unwrapList(data);
 }
 
 export async function fetchRecommendedPandits(
@@ -85,9 +53,9 @@ export async function fetchPanditDetail(id: number, authSession?: number): Promi
   return data;
 }
 
-export async function fetchMyPanditProfile(authSession: number): Promise<PanditMyProfile> {
+export async function fetchMyPanditProfile(authSession: number, signal?: AbortSignal): Promise<PanditMyProfile> {
   const { data } = await apiClient.get<PanditMyProfile>(
-    API_ENDPOINTS.PANDITS_MY_PROFILE, { authSession },
+    API_ENDPOINTS.PANDITS_MY_PROFILE, { authSession, signal },
   );
   return data;
 }
@@ -102,19 +70,6 @@ export async function updateMyPanditProfile(
     { authSession },
   );
   return data;
-}
-
-export async function fetchPanditBookings(
-  authSession: number,
-  status?: PanditBookingStatus,
-): Promise<PanditBookingSummary[]> {
-  const { data } = await apiClient.get<
-    PanditBookingSummary[] | { results: PanditBookingSummary[] }
-  >(API_ENDPOINTS.PANDIT_BOOKINGS, {
-    authSession,
-    params: status ? { status } : undefined,
-  });
-  return unwrapList(data);
 }
 
 export async function createPanditBooking(

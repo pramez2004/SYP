@@ -32,13 +32,15 @@ import {
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
+import { API_ENDPOINTS } from '../constants/config';
+import PaginationFooter from '../components/ui/PaginationFooter';
 import { useLanguage } from '../context/LanguageContext';
+import { usePagedCollection } from '../hooks/usePagedCollection';
 import { useTheme } from '../context/ThemeContext';
 import {
-  getAdminShops,
   verifyOrToggleShop,
 } from '../services/adminService';
-import { AdminShop, AdminShopListParams } from '../types/api';
+import { AdminShop } from '../types/api';
 import { extractReadableError } from '../utils/errorMessages';
 
 type ShopFilterKey = 'all' | 'pending' | 'verified' | 'inactive';
@@ -51,54 +53,25 @@ export default function AdminShopsScreen({ navigation }: any) {
 
   const [filter, setFilter] = useState<ShopFilterKey>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [shops, setShops] = useState<AdminShop[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [mutatingId, setMutatingId] = useState<number | null>(null);
-  const [errorMessage, setErrorMessage] = useState('');
   const [actionError, setActionError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
 
-  const loadShops = useCallback(async () => {
-    setErrorMessage('');
-    const params: AdminShopListParams = {};
-    if (filter === 'pending') {
-      params.is_verified = false;
-    } else if (filter === 'verified') {
-      params.is_verified = true;
-    } else if (filter === 'inactive') {
-      params.is_active = false;
-    }
-    if (searchQuery.trim()) {
-      params.search = searchQuery.trim();
-    }
-
-    try {
-      const list = await getAdminShops(params);
-      setShops(list);
-    } catch (error) {
-      setErrorMessage(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [filter, searchQuery, t.common.loadFailed, t.common.networkError]);
-
-  useEffect(() => {
-    loadShops();
-  }, [loadShops]);
-
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('focus', () => {
-      loadShops();
-    });
-    return unsubscribe;
-  }, [loadShops, navigation]);
+  const list = usePagedCollection<AdminShop>(API_ENDPOINTS.MARKETPLACE_SHOPS_ADMIN, {
+    is_verified: filter === 'pending' ? false : filter === 'verified' ? true : undefined,
+    is_active: filter === 'inactive' ? false : undefined,
+    search: searchQuery.trim() || undefined,
+  }, {
+    protected: true,
+    refreshOnFocus: true,
+    delay: searchQuery.trim() ? 250 : 0,
+  });
+  const { items: shops, loading, refreshing, refresh: loadShops, refreshAfterMutation } = list;
+  const errorMessage = list.initialError
+    ? extractReadableError(list.initialError.cause, t.common.loadFailed, t.common.networkError)
+    : '';
 
   const onRefresh = () => {
-    setRefreshing(true);
     setActionError('');
     setActionSuccess('');
     loadShops();
@@ -114,7 +87,7 @@ export default function AdminShopsScreen({ navigation }: any) {
     try {
       await verifyOrToggleShop(shop.id, payload);
       setActionSuccess(t.admin.shopStatusUpdated.replace('{name}', shop.name));
-      await loadShops();
+      await refreshAfterMutation();
     } catch (error) {
       setActionError(
         extractReadableError(error, t.common.error, t.common.networkError),
@@ -234,16 +207,6 @@ export default function AdminShopsScreen({ navigation }: any) {
     </View>
   );
 
-  if (loading) {
-    return (
-      <View style={styles.container}>
-        <View style={styles.skeletonWrap}>
-          <SkeletonCard />
-          <SkeletonCard />
-        </View>
-      </View>
-    );
-  }
 
   return (
     <FlatList
@@ -255,6 +218,7 @@ export default function AdminShopsScreen({ navigation }: any) {
       data={errorMessage ? [] : shops}
       keyExtractor={(item) => `admin-shop-${item.id}`}
       ListHeaderComponent={listHeader}
+      ListFooterComponent={<PaginationFooter list={list} />}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -384,7 +348,18 @@ export default function AdminShopsScreen({ navigation }: any) {
         );
       }}
       ListEmptyComponent={
-        errorMessage ? (
+        loading ? (
+          <View
+            style={styles.skeletonWrap}
+            accessible
+            accessibilityRole="progressbar"
+            accessibilityLabel={t.common.loading}
+            accessibilityState={{ busy: true }}
+          >
+            <SkeletonCard />
+            <SkeletonCard />
+          </View>
+        ) : errorMessage ? (
           <ErrorState
             message={errorMessage}
             retryLabel={t.common.retry}

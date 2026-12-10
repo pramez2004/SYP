@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -12,6 +12,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import {
@@ -46,13 +47,19 @@ import {
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
+import PaginationFooter from '../components/ui/PaginationFooter';
+import { API_ENDPOINTS } from '../constants/config';
+import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { usePagedCollection } from '../hooks/usePagedCollection';
+import { isAuthSessionCurrent } from '../services/apiClient';
+import { fetchOrderDetailPage } from '../services/fetchPage';
 import { useTheme } from '../context/ThemeContext';
 import {
   assignRider,
   completeShopPickup,
   fetchDeliveryPartners,
-  getSellerOrdersWithDetails,
+  getOrderDetail,
   requiresCodCollection,
   updateOrderStatus,
 } from '../services/orderService';
@@ -68,6 +75,8 @@ import { formatCurrencyNPR, localizeCity } from '../utils/marketplaceUtils';
 
 export default function SellerOrdersScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
+  const { authSession } = useAuth();
+  const focused = useIsFocused();
   const { t, language } = useLanguage();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
@@ -75,13 +84,20 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
   const isStackScreen = route?.name === 'SellerOrders';
 
   const [selectedStatus, setSelectedStatus] = useState<OrderStatus | null>(null);
-  const [orders, setOrders] = useState<OrderDetail[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
-  const [errorMessage, setErrorMessage] = useState('');
   const [actionFeedback, setActionFeedback] = useState('');
   const [actionError, setActionError] = useState('');
+
+  const orderParams = { status: selectedStatus ?? undefined };
+  const list = usePagedCollection<OrderDetail>(API_ENDPOINTS.ORDERS_SELLER, orderParams, {
+    protected: true,
+    refreshOnFocus: true,
+    read: (request) => fetchOrderDetailPage(API_ENDPOINTS.ORDERS_SELLER, orderParams, request),
+  });
+  const { items: orders, loading, refreshing, refresh: loadOrders, refreshAfterMutation } = list;
+  const errorMessage = list.initialError
+    ? extractReadableError(list.initialError.cause, t.common.loadFailed, t.common.networkError)
+    : '';
 
   // Rider dispatch bottom sheet states
   const [dispatchOrder, setDispatchOrder] = useState<OrderDetail | null>(null);
@@ -91,6 +107,18 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
   const [ridersError, setRidersError] = useState('');
   const [assigningRiderId, setAssigningRiderId] = useState<number | null>(null);
   const [autoAssigning, setAutoAssigning] = useState(false);
+
+  const riderRequest = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    setDispatchOrder(null);
+    setRiders([]);
+    setRidersError('');
+    setLoadingRiders(false);
+    return () => {
+      riderRequest.current?.abort();
+      riderRequest.current = null;
+    };
+  }, [focused, authSession]);
 
   const getVehicleIcon = (vehicleType?: string): AppIconName => {
     if (vehicleType === 'scooter') return 'scooter';
@@ -110,19 +138,26 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
     order: OrderDetail,
     scope: 'city' | 'all',
   ) => {
+    riderRequest.current?.abort();
+    const controller = new AbortController();
+    riderRequest.current = controller;
+    const isCurrent = () => riderRequest.current === controller
+      && !controller.signal.aborted && isAuthSessionCurrent(authSession);
     setRidersError('');
+    setRiders([]);
     setLoadingRiders(true);
     try {
       const list = await fetchDeliveryPartners(
         scope === 'city' ? order.delivery_city : undefined,
+        { authSession, signal: controller.signal },
       );
-      setRiders(list);
+      if (isCurrent()) setRiders(list);
     } catch (error) {
-      setRidersError(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
+      if (isCurrent()) {
+        setRidersError(extractReadableError(error, t.common.loadFailed, t.common.networkError));
+      }
     } finally {
-      setLoadingRiders(false);
+      if (isCurrent()) setLoadingRiders(false);
     }
   };
 
@@ -146,6 +181,8 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
     if (autoAssigning || assigningRiderId !== null) {
       return;
     }
+    riderRequest.current?.abort();
+    riderRequest.current = null;
     setDispatchOrder(null);
     setRidersError('');
   };
@@ -183,13 +220,14 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
             language === 'ne' ? toNepaliDigits(updated.id) : String(updated.id),
           ),
       );
-      await loadOrders();
+      await refreshAfterMutation();
     } catch (error) {
       const message = extractReadableError(error, t.common.error, t.common.networkError);
-      const updatedOrders = await loadOrders();
-      if (updatedOrders && !updatedOrders.some(
-        (order) => order.id === dispatchOrder.id && order.allowed_actions?.includes('assign_rider'),
-      )) {
+      const [updatedOrder] = await Promise.all([
+        getOrderDetail(dispatchOrder.id, { authSession }).catch(() => undefined),
+        refreshAfterMutation(),
+      ]);
+      if (updatedOrder && !updatedOrder.allowed_actions?.includes('assign_rider')) {
         setDispatchOrder(null);
         setActionError(message);
       } else {
@@ -218,34 +256,7 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
     payOnDelivery: t.orders.payOnDeliveryBadge,
   };
 
-  const loadOrders = useCallback(async () => {
-    setErrorMessage('');
-    try {
-      const data = await getSellerOrdersWithDetails(
-        selectedStatus ? { status: selectedStatus } : undefined,
-      );
-      setOrders(data);
-      return data;
-    } catch (error) {
-      setErrorMessage(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [selectedStatus, t.common.loadFailed, t.common.networkError]);
-
-  useEffect(() => {
-    loadOrders();
-    const unsubscribe = navigation.addListener('focus', () => {
-      loadOrders();
-    });
-    return unsubscribe;
-  }, [loadOrders, navigation]);
-
   const onRefresh = () => {
-    setRefreshing(true);
     setActionFeedback('');
     setActionError('');
     loadOrders();
@@ -267,12 +278,12 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
           .replace('{id}', String(order.id))
           .replace('{status}', t.orders.statuses[nextStatus]),
       );
-      await loadOrders();
+      await refreshAfterMutation();
     } catch (error) {
       setActionError(
         extractReadableError(error, t.common.error, t.common.networkError),
       );
-      await loadOrders();
+      await refreshAfterMutation();
     } finally {
       setUpdatingId(null);
     }
@@ -377,7 +388,13 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
             rightAccessory={<ProfileAvatarButton />}
           />
         ) : null}
-        <View style={styles.skeletonWrap}>
+        <View
+          style={styles.skeletonWrap}
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={t.common.loading}
+          accessibilityState={{ busy: true }}
+        >
           <SkeletonCard />
           <SkeletonCard />
         </View>
@@ -399,6 +416,7 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
         data={errorMessage ? [] : orders}
         keyExtractor={(item) => `seller-order-${item.id}`}
         ListHeaderComponent={filterBar}
+        ListFooterComponent={<PaginationFooter list={list} />}
         contentContainerStyle={[
           styles.listContent,
           isStackScreen && styles.stackTopPadding,

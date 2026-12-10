@@ -10,22 +10,6 @@ import {
   TrackedCelebrationPayload,
 } from '../types/api';
 
-interface PaginatedResponse<T> {
-  count: number;
-  next: string | null;
-  previous: string | null;
-  results: T[];
-}
-
-export async function getFestivals(tradition?: string): Promise<FestivalSummary[]> {
-  const params = tradition ? { tradition } : undefined;
-  const { data } = await apiClient.get<PaginatedResponse<FestivalSummary> | FestivalSummary[]>(
-    API_ENDPOINTS.FESTIVALS,
-    { params },
-  );
-  return Array.isArray(data) ? data : data.results;
-}
-
 export async function getUpcomingFestivals(tradition?: string): Promise<FestivalSummary[]> {
   const params = tradition ? { tradition } : undefined;
   const { data } = await apiClient.get<FestivalSummary[]>(API_ENDPOINTS.FESTIVALS_UPCOMING, {

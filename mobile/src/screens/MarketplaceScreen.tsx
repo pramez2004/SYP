@@ -23,7 +23,7 @@ import {
   ScreenHeader,
   SkeletonCard,
 } from '../components/ui';
-import { APP_CONFIG } from '../constants/config';
+import { API_ENDPOINTS, APP_CONFIG } from '../constants/config';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
@@ -37,13 +37,12 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
+import PaginationFooter from '../components/ui/PaginationFooter';
 import { useLanguage } from '../context/LanguageContext';
+import { usePagedCollection } from '../hooks/usePagedCollection';
+import { fetchPage } from '../services/fetchPage';
 import { useTheme } from '../context/ThemeContext';
-import {
-  getCategories,
-  getProducts,
-  getShops,
-} from '../services/marketplaceService';
+import { isAuthSessionCurrent } from '../services/apiClient';
 import { smartSearchMarketplace } from '../services/aiService';
 import { addToCart, getCart } from '../services/orderService';
 import { Category, Product, ShopSummary } from '../types/api';
@@ -59,7 +58,7 @@ type ViewMode = 'products' | 'shops';
 
 export default function MarketplaceScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
-  const { user } = useAuth();
+  const { user, authSession } = useAuth();
   const { t, language } = useLanguage();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
@@ -72,106 +71,67 @@ export default function MarketplaceScreen({ navigation }: any) {
   const [selectedCity, setSelectedCity] = useState<string | null>(null);
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null);
 
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [shops, setShops] = useState<ShopSummary[]>([]);
 
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
   const [cartCount, setCartCount] = useState(0);
-  const [smartMatchQuery, setSmartMatchQuery] = useState<string | null>(null);
   const [addingProductId, setAddingProductId] = useState<number | null>(null);
   const [quickAddSuccess, setQuickAddSuccess] = useState('');
   const [quickAddError, setQuickAddError] = useState('');
 
-  const loadCartCount = useCallback(async () => {
-    try {
-      const cart = await getCart();
-      setCartCount(cart.item_count);
-    } catch {
-      // Non-blocking badge refresh
-    }
-  }, []);
-
-  const loadCategories = useCallback(async () => {
-    try {
-      const catList = await getCategories();
-      setCategories(catList);
-    } catch {
-      // Categories will still retry on explicit refresh if initial load failed
-    }
-  }, []);
-
-  const loadListings = useCallback(async () => {
-    setErrorMessage('');
-    const trimmedSearch = searchQuery.trim() || undefined;
-    const cityParam = selectedCity || undefined;
-
-    try {
-      if (mode === 'products') {
-        const list = await getProducts({
-          city: cityParam,
-          category: selectedCategoryId ?? undefined,
-          search: trimmedSearch,
-        });
-        if (list.length === 0 && trimmedSearch) {
-          try {
-            const smartRes = await smartSearchMarketplace(trimmedSearch, cityParam);
-            if (smartRes.products.length > 0) {
-              setProducts(smartRes.products);
-              setSmartMatchQuery(trimmedSearch);
-              return;
-            }
-          } catch {
-            // Fall back cleanly to empty state if smart search fails
-          }
-        }
-        setSmartMatchQuery(null);
-        setProducts(list);
-      } else {
-        setSmartMatchQuery(null);
-        const list = await getShops({
-          city: cityParam,
-          search: trimmedSearch,
-        });
-        setShops(list);
+  const search = searchQuery.trim() || undefined;
+  const city = selectedCity || undefined;
+  const productParams = { city, category: selectedCategoryId ?? undefined, search };
+  const categoryList = usePagedCollection<Category>(API_ENDPOINTS.MARKETPLACE_CATEGORIES, {}, {
+    enabled: mode === 'products',
+  });
+  const productList = usePagedCollection<Product, string>(API_ENDPOINTS.MARKETPLACE_PRODUCTS, productParams, {
+    enabled: mode === 'products',
+    delay: search ? 250 : 0,
+    read: async (request) => {
+      const page = await fetchPage<Product>(API_ENDPOINTS.MARKETPLACE_PRODUCTS, productParams, request);
+      if (request.page !== 1 || page.count !== 0 || !search || request.signal.aborted
+        || !isAuthSessionCurrent(request.authSession)) return page;
+      try {
+        const smart = await smartSearchMarketplace(search, city);
+        const results = smart.products.filter((product) => selectedCategoryId === null
+          || product.category === selectedCategoryId);
+        if (results.length > 0) return { ...page, results, meta: search };
+      } catch {
+        // The successful exact search is still valid when suggestions are unavailable.
       }
-    } catch (error) {
-      setErrorMessage(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+      return page;
+    },
+  });
+  const shopList = usePagedCollection<ShopSummary>(API_ENDPOINTS.MARKETPLACE_SHOPS, { city, search }, {
+    enabled: mode === 'shops',
+    delay: search ? 250 : 0,
+  });
+  const listing = mode === 'products' ? productList : shopList;
+  const { loading, refreshing, refresh: loadListings } = listing;
+  const errorMessage = listing.initialError
+    ? extractReadableError(listing.initialError.cause, t.common.loadFailed, t.common.networkError)
+    : '';
+  const smartMatchQuery = productList.meta;
+  const categories = categoryList.items;
+
+  const loadCartCount = useCallback(async () => {
+    if (!isCustomer) return;
+    try {
+      const cart = await getCart(authSession);
+      if (isAuthSessionCurrent(authSession)) setCartCount(cart.item_count);
+    } catch {
+      // Non-blocking badge refresh.
     }
-  }, [
-    mode,
-    searchQuery,
-    selectedCategoryId,
-    selectedCity,
-    t.common.loadFailed,
-    t.common.networkError,
-  ]);
+  }, [authSession, isCustomer]);
 
   useEffect(() => {
-    loadCategories();
-    loadCartCount();
-    const unsubscribe = navigation.addListener('focus', () => {
-      loadCartCount();
-    });
-    return unsubscribe;
-  }, [loadCartCount, loadCategories, navigation]);
-
-  useEffect(() => {
-    loadListings();
-  }, [loadListings]);
+    void loadCartCount();
+    return navigation.addListener('focus', loadCartCount);
+  }, [loadCartCount, navigation]);
 
   const onRefresh = () => {
-    setRefreshing(true);
-    loadCategories();
-    loadCartCount();
-    loadListings();
+    void categoryList.refresh();
+    void loadCartCount();
+    void loadListings();
   };
 
   const cartHeaderAccessory = (
@@ -407,7 +367,8 @@ export default function MarketplaceScreen({ navigation }: any) {
       </ScrollView>
 
       {/* Category Chips (Products Mode) */}
-      {mode === 'products' && categories.length > 0 ? (
+      {mode === 'products' && (categories.length > 0 || categoryList.loading
+        || categoryList.refreshing || categoryList.initialError || categoryList.refreshError) ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -460,6 +421,7 @@ export default function MarketplaceScreen({ navigation }: any) {
               </Pressable>
             );
           })}
+          <PaginationFooter list={categoryList} section={t.marketplace.allCategories} compact />
         </ScrollView>
       ) : null}
 
@@ -482,22 +444,6 @@ export default function MarketplaceScreen({ navigation }: any) {
     </View>
   );
 
-  if (loading) {
-    return (
-      <View style={styles.container}>
-        <ScreenHeader
-          title={t.marketplace.title}
-          subtitle={t.marketplace.subtitle}
-          rightAccessory={cartHeaderAccessory}
-        />
-        <View style={styles.skeletonList}>
-          <SkeletonCard />
-          <SkeletonCard />
-          <SkeletonCard />
-        </View>
-      </View>
-    );
-  }
 
   return (
     <View style={styles.container}>
@@ -512,9 +458,10 @@ export default function MarketplaceScreen({ navigation }: any) {
           key="products-grid"
           numColumns={2}
           columnWrapperStyle={styles.gridRow}
-          data={errorMessage ? [] : products}
+          data={productList.items}
           keyExtractor={(item) => `product-${item.id}`}
           ListHeaderComponent={listHeader}
+          ListFooterComponent={<PaginationFooter list={productList} compact={!!smartMatchQuery} />}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.xl },
@@ -544,7 +491,18 @@ export default function MarketplaceScreen({ navigation }: any) {
             />
           )}
           ListEmptyComponent={
-            errorMessage ? (
+            loading ? (
+              <View
+                style={styles.skeletonList}
+                accessible
+                accessibilityRole="progressbar"
+                accessibilityLabel={t.common.loading}
+                accessibilityState={{ busy: true }}
+              >
+                <SkeletonCard />
+                <SkeletonCard />
+              </View>
+            ) : errorMessage ? (
               <ErrorState
                 message={errorMessage}
                 retryLabel={t.common.retry}
@@ -564,9 +522,10 @@ export default function MarketplaceScreen({ navigation }: any) {
       ) : (
         <FlatList
           key="shops-list"
-          data={errorMessage ? [] : shops}
+          data={shopList.items}
           keyExtractor={(item) => `shop-${item.id}`}
           ListHeaderComponent={listHeader}
+          ListFooterComponent={<PaginationFooter list={shopList} />}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.xl },
@@ -590,7 +549,18 @@ export default function MarketplaceScreen({ navigation }: any) {
             />
           )}
           ListEmptyComponent={
-            errorMessage ? (
+            loading ? (
+              <View
+                style={styles.skeletonList}
+                accessible
+                accessibilityRole="progressbar"
+                accessibilityLabel={t.common.loading}
+                accessibilityState={{ busy: true }}
+              >
+                <SkeletonCard />
+                <SkeletonCard />
+              </View>
+            ) : errorMessage ? (
               <ErrorState
                 message={errorMessage}
                 retryLabel={t.common.retry}

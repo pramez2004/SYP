@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AppState, FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -18,11 +18,12 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
+import { API_ENDPOINTS } from '../constants/config';
+import PaginationFooter from '../components/ui/PaginationFooter';
+import { usePagedCollection } from '../hooks/usePagedCollection';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
-import { isAuthSessionCurrent } from '../services/apiClient';
 import {
-  fetchPanditBookings,
   formatKathmanduBookingInterval,
   getPanditBookingDisplayState,
 } from '../services/panditService';
@@ -41,53 +42,37 @@ export default function PanditBookingsScreen(props: any) {
 
 function PanditBookingsContent({ navigation }: any) {
   const insets = useSafeAreaInsets();
-  const { user, authSession } = useAuth();
+  const { user } = useAuth();
   const { t, language } = useLanguage();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
-  const [bookings, setBookings] = useState<PanditBookingSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
-
-  const loadBookings = useCallback(async () => {
-    setErrorMessage('');
-    try {
-      const list = await fetchPanditBookings(authSession);
-      if (isAuthSessionCurrent(authSession)) setBookings(list);
-    } catch (error) {
-      if (!isAuthSessionCurrent(authSession)) return;
-      setErrorMessage(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [authSession, t.common.loadFailed, t.common.networkError]);
+  const list = usePagedCollection<PanditBookingSummary>(API_ENDPOINTS.PANDIT_BOOKINGS, {}, {
+    protected: true,
+    refreshOnFocus: true,
+  });
+  const { items: bookings, loading, refreshing, refresh: loadBookings } = list;
+  const errorMessage = list.initialError
+    ? extractReadableError(list.initialError.cause, t.common.loadFailed, t.common.networkError)
+    : '';
 
   useEffect(() => {
-    loadBookings();
-    const unsubscribe = navigation.addListener('focus', loadBookings);
     const foreground = AppState.addEventListener('change', (state) => {
       if (state === 'active' && navigation.isFocused()) void loadBookings();
     });
-    return () => {
-      unsubscribe();
-      foreground.remove();
-    };
+    return () => foreground.remove();
   }, [loadBookings, navigation]);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadBookings();
-  };
 
   if (loading) {
     return (
       <View style={styles.container}>
-        <View style={styles.skeletonWrap}>
+        <View
+          style={styles.skeletonWrap}
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={t.common.loading}
+          accessibilityState={{ busy: true }}
+        >
           <SkeletonCard />
           <SkeletonCard />
           <SkeletonCard />
@@ -108,7 +93,7 @@ function PanditBookingsContent({ navigation }: any) {
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
-          onRefresh={onRefresh}
+          onRefresh={loadBookings}
           colors={[colors.primary]}
           tintColor={colors.primary}
         />
@@ -204,6 +189,7 @@ function PanditBookingsContent({ navigation }: any) {
           </Card>
         );
       }}
+      ListFooterComponent={<PaginationFooter list={list} />}
       ListEmptyComponent={
         errorMessage ? (
           <ErrorState

@@ -11,8 +11,6 @@ import {
   DeliveryPartnerOption,
   GpsCoordinates,
   OrderDetail,
-  OrderQueryParams,
-  OrderSummary,
   OrderTrackingEvent,
   OrderTrackingResponse,
   PaymentCancelResponse,
@@ -25,17 +23,6 @@ import {
   SellerOrderStatus,
 } from '../types/api';
 import type { CheckoutIntent } from '../utils/checkoutRecovery';
-
-interface PaginatedResponse<T> {
-  count: number;
-  next: string | null;
-  previous: string | null;
-  results: T[];
-}
-
-function unwrapResults<T>(data: PaginatedResponse<T> | T[]): T[] {
-  return Array.isArray(data) ? data : data.results;
-}
 
 export async function getCart(authSession?: number): Promise<CartResponse> {
   const { data } = await apiClient.get<CartResponse>(API_ENDPOINTS.ORDERS_CART, { authSession });
@@ -98,37 +85,9 @@ export async function initializeCheckoutPayment(key: string, authSession: number
   return data;
 }
 
-export async function getOrders(params?: OrderQueryParams): Promise<OrderSummary[]> {
-  const { data } = await apiClient.get<PaginatedResponse<OrderSummary> | OrderSummary[]>(
-    API_ENDPOINTS.ORDERS,
-    { params },
-  );
-  return unwrapResults(data);
-}
-
-export async function getSellerOrders(params?: OrderQueryParams): Promise<OrderSummary[]> {
-  const { data } = await apiClient.get<PaginatedResponse<OrderSummary> | OrderSummary[]>(
-    API_ENDPOINTS.ORDERS_SELLER,
-    { params },
-  );
-  return unwrapResults(data);
-}
-
-export async function getOrderDetail(id: number): Promise<OrderDetail> {
-  const { data } = await apiClient.get<OrderDetail>(API_ENDPOINTS.orderDetail(id));
+export async function getOrderDetail(id: number, scope?: OrderRequestScope): Promise<OrderDetail> {
+  const { data } = await apiClient.get<OrderDetail>(API_ENDPOINTS.orderDetail(id), scope);
   return data;
-}
-
-export async function getOrdersWithDetails(params?: OrderQueryParams): Promise<OrderDetail[]> {
-  const summaries = await getOrders(params);
-  return Promise.all(summaries.map((summary) => getOrderDetail(summary.id)));
-}
-
-export async function getSellerOrdersWithDetails(
-  params?: OrderQueryParams,
-): Promise<OrderDetail[]> {
-  const summaries = await getSellerOrders(params);
-  return Promise.all(summaries.map((summary) => getOrderDetail(summary.id)));
 }
 
 export async function updateOrderStatus(
@@ -189,10 +148,11 @@ export async function resumePayment(transactionUuid: string): Promise<PaymentRes
 
 export async function fetchDeliveryPartners(
   city?: string,
+  scope?: OrderRequestScope,
 ): Promise<DeliveryPartnerOption[]> {
   const { data } = await apiClient.get<DeliveryPartnerOption[]>(
     API_ENDPOINTS.DELIVERY_PARTNERS,
-    { params: city ? { city } : undefined },
+    { ...scope, params: city ? { city } : undefined },
   );
   return data;
 }

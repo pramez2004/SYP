@@ -27,9 +27,12 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
+import { API_ENDPOINTS } from '../constants/config';
+import PaginationFooter from '../components/ui/PaginationFooter';
 import { useLanguage } from '../context/LanguageContext';
+import { usePagedCollection } from '../hooks/usePagedCollection';
 import { useTheme } from '../context/ThemeContext';
-import { getAdminUsers, updateAdminUser } from '../services/adminService';
+import { updateAdminUser } from '../services/adminService';
 import { AdminUser } from '../types/api';
 import { extractReadableError } from '../utils/errorMessages';
 
@@ -41,39 +44,20 @@ export default function AdminUsersScreen({ navigation }: any) {
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
 
-  const [users, setUsers] = useState<AdminUser[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [mutatingId, setMutatingId] = useState<number | null>(null);
-  const [errorMessage, setErrorMessage] = useState('');
   const [actionError, setActionError] = useState('');
   const [actionSuccess, setActionSuccess] = useState('');
 
-  const loadUsers = useCallback(async () => {
-    setErrorMessage('');
-    try {
-      const list = await getAdminUsers();
-      setUsers(list);
-    } catch (error) {
-      setErrorMessage(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [t.common.loadFailed, t.common.networkError]);
-
-  useEffect(() => {
-    loadUsers();
-    const unsubscribe = navigation.addListener('focus', () => {
-      loadUsers();
-    });
-    return unsubscribe;
-  }, [loadUsers, navigation]);
+  const list = usePagedCollection<AdminUser>(API_ENDPOINTS.AUTH_USERS, {}, {
+    protected: true,
+    refreshOnFocus: true,
+  });
+  const { items: users, loading, refreshing, refresh: loadUsers, refreshAfterMutation } = list;
+  const errorMessage = list.initialError
+    ? extractReadableError(list.initialError.cause, t.common.loadFailed, t.common.networkError)
+    : '';
 
   const onRefresh = () => {
-    setRefreshing(true);
     setActionError('');
     setActionSuccess('');
     loadUsers();
@@ -102,7 +86,7 @@ export default function AdminUsersScreen({ navigation }: any) {
               setActionSuccess(
                 t.admin.userStatusUpdated.replace('{username}', target.username),
               );
-              await loadUsers();
+              await refreshAfterMutation();
             } catch (error) {
               setActionError(
                 extractReadableError(error, t.common.error, t.common.networkError),
@@ -155,7 +139,13 @@ export default function AdminUsersScreen({ navigation }: any) {
   if (loading) {
     return (
       <View style={styles.container}>
-        <View style={styles.skeletonWrap}>
+        <View
+          style={styles.skeletonWrap}
+          accessible
+          accessibilityRole="progressbar"
+          accessibilityLabel={t.common.loading}
+          accessibilityState={{ busy: true }}
+        >
           <SkeletonCard />
           <SkeletonCard />
         </View>
@@ -273,6 +263,7 @@ export default function AdminUsersScreen({ navigation }: any) {
           </Card>
         );
       }}
+      ListFooterComponent={<PaginationFooter list={list} />}
       ListEmptyComponent={
         errorMessage ? (
           <ErrorState

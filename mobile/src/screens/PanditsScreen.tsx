@@ -17,7 +17,7 @@ import {
   ErrorState,
   SkeletonCard,
 } from '../components/ui';
-import { APP_CONFIG } from '../constants/config';
+import { API_ENDPOINTS, APP_CONFIG } from '../constants/config';
 import {
   BORDER_RADIUS,
   BORDER_WIDTH,
@@ -30,9 +30,10 @@ import {
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
+import PaginationFooter from '../components/ui/PaginationFooter';
 import { useLanguage } from '../context/LanguageContext';
+import { usePagedCollection } from '../hooks/usePagedCollection';
 import { useTheme } from '../context/ThemeContext';
-import { fetchPandits } from '../services/panditService';
 import { PanditSummary } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
@@ -48,13 +49,9 @@ export default function PanditsScreen({ navigation }: any) {
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
 
-  const [pandits, setPandits] = useState<PanditSummary[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCity, setSelectedCity] = useState<string | null>(null);
   const [selectedTradition, setSelectedTradition] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -84,39 +81,17 @@ export default function PanditsScreen({ navigation }: any) {
     t.pandits.myBookings,
   ]);
 
-  const loadPandits = useCallback(async () => {
-    setErrorMessage('');
-    try {
-      const list = await fetchPandits({
-        city: selectedCity || undefined,
-        tradition: selectedTradition || undefined,
-        search: searchQuery.trim() || undefined,
-      });
-      setPandits(list);
-    } catch (error) {
-      setErrorMessage(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [
-    searchQuery,
-    selectedCity,
-    selectedTradition,
-    t.common.loadFailed,
-    t.common.networkError,
-  ]);
-
-  useEffect(() => {
-    loadPandits();
-  }, [loadPandits]);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadPandits();
-  };
+  const list = usePagedCollection<PanditSummary>(API_ENDPOINTS.PANDITS, {
+    city: selectedCity || undefined,
+    tradition: selectedTradition || undefined,
+    search: searchQuery.trim() || undefined,
+  }, {
+    delay: searchQuery.trim() ? 250 : 0,
+  });
+  const { items: pandits, loading, refreshing, refresh: onRefresh } = list;
+  const errorMessage = list.initialError
+    ? extractReadableError(list.initialError.cause, t.common.loadFailed, t.common.networkError)
+    : '';
 
   const hasFilters = Boolean(searchQuery.trim() || selectedCity || selectedTradition);
   const clearFilters = () => {
@@ -272,17 +247,6 @@ export default function PanditsScreen({ navigation }: any) {
     </View>
   );
 
-  if (loading) {
-    return (
-      <View style={styles.container}>
-        <View style={styles.skeletonWrap}>
-          <SkeletonCard />
-          <SkeletonCard />
-          <SkeletonCard />
-        </View>
-      </View>
-    );
-  }
 
   return (
     <FlatList
@@ -294,6 +258,7 @@ export default function PanditsScreen({ navigation }: any) {
       data={errorMessage ? [] : pandits}
       keyExtractor={(item) => `pandit-${item.id}`}
       ListHeaderComponent={listHeader}
+      ListFooterComponent={<PaginationFooter list={list} />}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -458,11 +423,22 @@ export default function PanditsScreen({ navigation }: any) {
         );
       }}
       ListEmptyComponent={
-        errorMessage ? (
+        loading ? (
+          <View
+            style={styles.skeletonWrap}
+            accessible
+            accessibilityRole="progressbar"
+            accessibilityLabel={t.common.loading}
+            accessibilityState={{ busy: true }}
+          >
+            <SkeletonCard />
+            <SkeletonCard />
+          </View>
+        ) : errorMessage ? (
           <ErrorState
             message={errorMessage}
             retryLabel={t.common.retry}
-            onRetry={loadPandits}
+            onRetry={onRefresh}
             retrying={refreshing}
           />
         ) : (
