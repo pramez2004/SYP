@@ -1,6 +1,8 @@
 import axios from 'axios';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  AccessibilityInfo,
   Alert,
   AppState,
   KeyboardAvoidingView,
@@ -52,6 +54,7 @@ import {
   clearCart,
   getCart,
   removeCartItem,
+  resumePayment,
   updateCartItemQuantity,
   verifyPayment,
 } from '../services/orderService';
@@ -61,11 +64,23 @@ import {
   CartResponse,
   FulfillmentType,
   PaymentMethod,
-  PaymentSessionInfo,
   Product,
 } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
+import {
+  decodePaymentRecoveries,
+  isCurrentPaymentOperation,
+  paymentReceiptDisplay,
+  paymentRestrictionFromResponse,
+  recoveredPaymentActions,
+  resumableKhaltiUrl,
+  retainPaymentRestriction,
+  verifiedPaymentState,
+  type PaymentRecoveryRecord,
+  type PaymentRestriction,
+  type VerifiedPaymentState,
+} from '../utils/paymentRecovery';
 import {
   formatCurrencyNPR,
   getLocalizedProductName,
@@ -74,6 +89,16 @@ import {
 
 const NEPAL_MOBILE_REGEX = /^(96|97|98)\d{8}$/;
 const MAX_PHONE_DIGITS = 10;
+
+interface ActivePayment extends PaymentRecoveryRecord {
+  gateway?: 'esewa' | 'khalti';
+  amount?: string;
+  orderCount?: number;
+  verifiedState: VerifiedPaymentState;
+  receiptConfirmed: boolean;
+}
+
+type PaymentOperation = 'checkout' | 'verify' | 'resume' | 'cancel';
 
 function normalizeNepalPhoneDigits(raw?: string): string {
   const digits = (raw || '').replace(/\D/g, '');
@@ -101,6 +126,11 @@ function resolveInitialCity(userCity?: string): string {
 }
 
 export default function CartScreen({ navigation }: any) {
+  const { user } = useAuth();
+  return <CartForAccount key={user?.id ?? 'anonymous'} navigation={navigation} />;
+}
+
+function CartForAccount({ navigation }: { navigation: any }) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { t, language } = useLanguage();
@@ -148,16 +178,22 @@ export default function CartScreen({ navigation }: any) {
   const [customerNote, setCustomerNote] = useState('');
 
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cod');
-  const [pendingPayment, setPendingPayment] = useState<
-    (PaymentSessionInfo & { orderCount: number }) | null
-  >(null);
-  const [verifyingPayment, setVerifyingPayment] = useState(false);
-  const [cancellingPayment, setCancellingPayment] = useState(false);
+  const [pendingPayment, setPendingPayment] = useState<ActivePayment | null>(null);
+  const activePaymentRef = useRef<ActivePayment | null>(null);
+  const [paymentRecords, setPaymentRecords] = useState<PaymentRecoveryRecord[]>([]);
+  const paymentRecordsRef = useRef<PaymentRecoveryRecord[]>([]);
+  const confirmedReceiptsRef = useRef(new Set<string>());
+  const [paymentStorageState, setPaymentStorageState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [paymentOperation, setPaymentOperation] = useState<PaymentOperation | null>(null);
+  const operationRef = useRef<object | null>(null);
+  const mounted = useRef(false);
+  const focusVersion = useRef(0);
+  const recoveryStarted = useRef(false);
+  const storageKey = user ? `wallet-recovery:${user.id}` : undefined;
   const [paymentModalNotice, setPaymentModalNotice] = useState('');
   const [paymentModalNoticeTone, setPaymentModalNoticeTone] = useState<
     'warning' | 'error'
   >('warning');
-  const verifyingRef = useRef(false);
   const appStateRef = useRef<string>(AppState.currentState ?? 'active');
 
   const getPaymentMethodLabel = useCallback(
@@ -312,6 +348,263 @@ export default function CartScreen({ navigation }: any) {
     }
   };
 
+  useLayoutEffect(() => {
+    mounted.current = true;
+    const unsubscribe = navigation.addListener('blur', () => {
+      focusVersion.current += 1;
+      const current = activePaymentRef.current;
+      if (current && current.verifiedState !== 'unknown') {
+        displayPayment({...current, verifiedState: 'unknown'});
+      }
+    });
+    return () => {
+      mounted.current = false;
+      focusVersion.current += 1;
+      unsubscribe();
+    };
+  }, [navigation]);
+
+  const loadPaymentRecords = useCallback(async () => {
+    if (!storageKey) return;
+    setPaymentStorageState('loading');
+    try {
+      const saved = decodePaymentRecoveries(await AsyncStorage.getItem(storageKey));
+      if (!mounted.current) return;
+      const records = [...paymentRecordsRef.current.map((entry) => ({
+        transactionUuid: entry.transactionUuid,
+        restriction: retainPaymentRestriction(
+          entry.restriction,
+          saved.find((record) => record.transactionUuid === entry.transactionUuid)?.restriction ?? 'none',
+        ),
+      })), ...saved.filter((entry) => !paymentRecordsRef.current.some(
+        (record) => record.transactionUuid === entry.transactionUuid,
+      ))];
+      if (JSON.stringify(saved) !== JSON.stringify(records)) {
+        await AsyncStorage.setItem(storageKey, JSON.stringify(records));
+        if (!mounted.current) return;
+      }
+      paymentRecordsRef.current = records;
+      setPaymentRecords(records);
+      setPaymentStorageState('ready');
+    } catch {
+      if (mounted.current) setPaymentStorageState('error');
+    }
+  }, [storageKey]);
+
+  useEffect(() => {
+    void loadPaymentRecords();
+  }, [loadPaymentRecords]);
+
+  function displayPayment(payment: ActivePayment | null) {
+    activePaymentRef.current = payment;
+    setPendingPayment(payment);
+  }
+
+  function beginPaymentOperation(kind: PaymentOperation) {
+    if (!storageKey || !mounted.current || !navigation.isFocused() || operationRef.current) return null;
+    const token = {};
+    operationRef.current = token;
+    const focus = focusVersion.current;
+    setPaymentOperation(kind);
+    return {
+      token,
+      isCurrent: () => isCurrentPaymentOperation(
+        token, operationRef.current, focus, focusVersion.current, mounted.current, navigation.isFocused(),
+      ),
+      finish: () => {
+        if (operationRef.current !== token) return;
+        operationRef.current = null;
+        if (mounted.current) setPaymentOperation(null);
+      },
+    };
+  }
+
+  async function savePaymentRecords(records: PaymentRecoveryRecord[]) {
+    if (!storageKey || !mounted.current) return false;
+    paymentRecordsRef.current = records;
+    setPaymentRecords(records);
+    try {
+      await AsyncStorage.setItem(storageKey, JSON.stringify(records));
+      return true;
+    } catch {
+      if (mounted.current) setPaymentStorageState('error');
+      return false;
+    }
+  }
+
+  function savePaymentRecord(payment: PaymentRecoveryRecord) {
+    const record = {transactionUuid: payment.transactionUuid, restriction: payment.restriction};
+    return savePaymentRecords([
+      record,
+      ...paymentRecordsRef.current.filter((entry) => entry.transactionUuid !== record.transactionUuid),
+    ]);
+  }
+
+  async function rememberRestriction(
+    payment: ActivePayment,
+    observed: PaymentRestriction,
+  ) {
+    const current = activePaymentRef.current;
+    if (current?.transactionUuid !== payment.transactionUuid) return;
+    const next = {
+      ...current,
+      restriction: retainPaymentRestriction(current.restriction, observed),
+      receiptConfirmed: current.receiptConfirmed || observed === 'reconciliation_required',
+    };
+    if (next.restriction === 'reconciliation_required' || next.restriction === 'verification_required') {
+      next.verifiedState = 'unknown';
+    }
+    if (next.receiptConfirmed && !confirmedReceiptsRef.current.has(next.transactionUuid)) {
+      confirmedReceiptsRef.current.add(next.transactionUuid);
+      if (Platform.OS === 'ios') {
+        AccessibilityInfo.announceForAccessibility(
+          `${t.cart.paymentReceivedTitle}. ${t.cart.paymentReconciliationInstructions}`,
+        );
+      }
+    }
+    displayPayment(next);
+    if (next.restriction !== current.restriction) await savePaymentRecord(next);
+  }
+
+  async function finishPayment(payment: ActivePayment, isCurrent: () => boolean) {
+    if (!isCurrent() || activePaymentRef.current?.transactionUuid !== payment.transactionUuid) return;
+    confirmedReceiptsRef.current.delete(payment.transactionUuid);
+    await savePaymentRecords(paymentRecordsRef.current.filter(
+      (entry) => entry.transactionUuid !== payment.transactionUuid,
+    ));
+    if (!isCurrent()) return;
+    displayPayment(null);
+    void loadCart();
+    Alert.alert(
+      t.cart.paymentSuccessTitle,
+      t.cart.paymentSuccessMessage.replace('{gateway}', payment.gateway ? getPaymentMethodLabel(payment.gateway) : ''),
+    );
+    navigation.navigate('MainTabs', {
+      screen: 'OrdersTab',
+      params: { justPlacedCount: payment.orderCount ?? 0 },
+    });
+  }
+
+  function reportPaymentError(error: unknown) {
+    setPaymentModalNoticeTone('error');
+    setPaymentModalNotice(extractReadableError(error, t.cart.paymentVerifyError, t.common.networkError));
+  }
+
+  function reportReceiptStatusProblem(message: string) {
+    setPaymentModalNoticeTone('error');
+    setPaymentModalNotice(message);
+  }
+
+  async function verifyActivePayment(payment: ActivePayment, isCurrent: () => boolean) {
+    try {
+      const response = await verifyPayment(payment.transactionUuid);
+      const current = activePaymentRef.current;
+      if (!isCurrent() || current?.transactionUuid !== payment.transactionUuid) return;
+      if (response.transaction_uuid !== payment.transactionUuid ||
+          !Array.isArray(response.orders) ||
+          (response.gateway !== 'esewa' && response.gateway !== 'khalti') ||
+          (current.gateway && response.gateway !== current.gateway)) {
+        throw new Error(t.cart.paymentVerifyError);
+      }
+      if (response.status === 'completed' &&
+          typeof response.gateway_ref_id === 'string' && response.gateway_ref_id.trim() &&
+          response.orders.length > 0 && response.orders.every((order) =>
+            order?.payment_method === response.gateway && order.is_paid === true &&
+            order.payment_status === 'paid',
+          )) {
+        await finishPayment({
+          ...current,
+          gateway: response.gateway,
+          orderCount: response.orders.length,
+        }, isCurrent);
+        return;
+      }
+      if (current.restriction === 'reconciliation_required') {
+        reportReceiptStatusProblem(t.cart.paymentReceiptStatusConflict);
+        return;
+      }
+      if (response.status === 'completed') throw new Error(t.cart.paymentVerifyError);
+      const next = {
+        ...current,
+        gateway: response.gateway,
+        amount: response.amount,
+        orderCount: response.orders.length,
+        verifiedState: verifiedPaymentState(response.status, response.orders, response.gateway),
+      };
+      displayPayment(next);
+      if (response.status === 'canceled' || response.status === 'failed') {
+        await rememberRestriction(next, 'closed');
+        if (response.status === 'failed' && isCurrent() &&
+            activePaymentRef.current?.restriction === 'closed') {
+          setPaymentModalNoticeTone('warning');
+          setPaymentModalNotice(t.cart.paymentFailedMessage);
+        }
+        return;
+      }
+      if (next.verifiedState === 'initiated' && next.restriction === 'none') {
+        setPaymentModalNoticeTone('warning');
+        setPaymentModalNotice(t.cart.paymentStillPending);
+      }
+    } catch (error) {
+      if (!isCurrent() || activePaymentRef.current?.transactionUuid !== payment.transactionUuid) return;
+      const restriction = axios.isAxiosError(error)
+        ? paymentRestrictionFromResponse(error.response?.status, error.response?.data)
+        : 'none';
+      if (restriction === 'reconciliation_required') {
+        await rememberRestriction(payment, restriction);
+      } else {
+        const current = activePaymentRef.current;
+        displayPayment({...current, verifiedState: 'unknown'});
+        if (current.restriction === 'reconciliation_required') {
+          reportReceiptStatusProblem(t.cart.paymentReceiptRefreshFailed);
+        } else {
+          reportPaymentError(error);
+        }
+      }
+    }
+  }
+
+  async function openKhaltiPayment(payment: ActivePayment, isCurrent: () => boolean) {
+    let response;
+    try {
+      response = await resumePayment(payment.transactionUuid);
+    } catch (error) {
+      if (!isCurrent() || activePaymentRef.current?.transactionUuid !== payment.transactionUuid) return;
+      const restriction = axios.isAxiosError(error)
+        ? paymentRestrictionFromResponse(error.response?.status, error.response?.data)
+        : 'none';
+      if (restriction !== 'none') {
+        await rememberRestriction(payment, restriction);
+        if (restriction === 'verification_required' && isCurrent()) {
+          await verifyActivePayment(payment, isCurrent);
+        }
+      } else {
+        displayPayment({...activePaymentRef.current, verifiedState: 'unknown'});
+        reportPaymentError(error);
+      }
+      return;
+    }
+    const current = activePaymentRef.current;
+    if (!isCurrent() || current?.transactionUuid !== payment.transactionUuid ||
+        current.restriction !== 'none') return;
+    if (response?.status === 'completed') {
+      await finishPayment(payment, isCurrent);
+      return;
+    }
+    const url = resumableKhaltiUrl(response);
+    if (!url || AppState.currentState !== 'active') {
+      displayPayment({...current, verifiedState: 'unknown'});
+      setPaymentModalNotice(t.cart.paymentVerifyError);
+      return;
+    }
+    displayPayment({...current, verifiedState: 'initiated'});
+    try {
+      await Linking.openURL(url);
+    } catch {
+      if (isCurrent()) setPaymentModalNotice(t.cart.paymentOpenUrlFailed);
+    }
+  }
+
   const handleCheckout = async () => {
     setActionError('');
     setSubmittedOnce(true);
@@ -340,6 +633,12 @@ export default function CartScreen({ navigation }: any) {
       ? [cleanArea, cleanLandmark].filter(Boolean).join(', ')
       : t.cart.fulfillmentPickupTitle;
 
+    if (paymentMethod !== 'cod' && paymentStorageState !== 'ready') {
+      setActionError(t.cart.paymentRecoveryStorageError);
+      return;
+    }
+    const operation = beginPaymentOperation('checkout');
+    if (!operation) return;
     setCheckingOut(true);
     try {
       const response = await checkoutCart({
@@ -356,28 +655,47 @@ export default function CartScreen({ navigation }: any) {
         customer_note: customerNote.trim(),
       });
 
+      if (!mounted.current || operationRef.current !== operation.token) return;
       if (response.payment) {
-        const paymentSession = response.payment;
-        setPendingPayment({
-          ...paymentSession,
+        const session = response.payment;
+        const next: ActivePayment = {
+          transactionUuid: session.transaction_uuid,
+          gateway: session.gateway,
+          amount: session.amount,
           orderCount: response.orders.length,
-        });
-        setPaymentModalNotice('');
-        try {
-          await Linking.openURL(paymentSession.payment_url);
-        } catch {
-          setPaymentModalNoticeTone('error');
+          restriction: 'none',
+          verifiedState: 'unknown',
+          receiptConfirmed: false,
+        };
+        const saved = await savePaymentRecord(next);
+        if (!operation.isCurrent()) return;
+        setCart({ items: [], item_count: 0, cart_total: '0.00' });
+        displayPayment(next);
+        setPaymentModalNotice(saved ? '' : t.cart.paymentRecoveryStorageError);
+        if (!saved || !navigation.isFocused()) return;
+        if (session.gateway === 'khalti') {
+          await openKhaltiPayment(next, operation.isCurrent);
+        } else if (AppState.currentState === 'active' && session.payment_url &&
+            /^https?:\/\//.test(session.payment_url)) {
+          try {
+            await Linking.openURL(session.payment_url);
+          } catch {
+            if (operation.isCurrent()) setPaymentModalNotice(t.cart.paymentOpenUrlFailed);
+          }
+        } else {
           setPaymentModalNotice(t.cart.paymentOpenUrlFailed);
         }
         return;
       }
 
+      if (!operation.isCurrent()) return;
       setCart({ items: [], item_count: 0, cart_total: '0.00' });
       navigation.navigate('MainTabs', {
         screen: 'OrdersTab',
         params: { justPlacedCount: response.orders.length },
       });
     } catch (error) {
+      if (!operation.isCurrent()) return;
       const selectedGatewayLabel = getPaymentMethodLabel(paymentMethod);
       if (axios.isAxiosError(error) && error.response?.status === 503) {
         const title = t.cart.gatewayUnavailableTitle.replace(
@@ -407,135 +725,176 @@ export default function CartScreen({ navigation }: any) {
         );
       }
     } finally {
-      setCheckingOut(false);
+      if (mounted.current) setCheckingOut(false);
+      operation.finish();
     }
   };
 
-  const handleVerifyPayment = useCallback(
-    async (_isAuto: boolean) => {
-      if (!pendingPayment || verifyingRef.current || cancellingPayment) {
-        return;
-      }
-      verifyingRef.current = true;
-      setVerifyingPayment(true);
-      setPaymentModalNotice('');
-      try {
-        const res = await verifyPayment(pendingPayment.transaction_uuid);
-        if (res.status === 'completed') {
-          const gatewayLabel = getPaymentMethodLabel(pendingPayment.gateway);
-          const placedCount = res.orders.length || pendingPayment.orderCount;
-          setPendingPayment(null);
-          setCart({ items: [], item_count: 0, cart_total: '0.00' });
-          loadCart();
-          Alert.alert(
-            t.cart.paymentSuccessTitle,
-            t.cart.paymentSuccessMessage.replace('{gateway}', gatewayLabel),
-          );
-          navigation.navigate('MainTabs', {
-            screen: 'OrdersTab',
-            params: { justPlacedCount: placedCount },
-          });
-        } else if (res.status === 'failed') {
-          setPaymentModalNoticeTone('error');
-          setPaymentModalNotice(t.cart.paymentFailedMessage);
-        } else {
-          setPaymentModalNoticeTone('warning');
-          setPaymentModalNotice(t.cart.paymentStillPending);
-        }
-      } catch (error) {
-        setPaymentModalNoticeTone('error');
-        setPaymentModalNotice(
-          extractReadableError(
-            error,
-            t.cart.paymentVerifyError,
-            t.common.networkError,
-          ),
-        );
-      } finally {
-        verifyingRef.current = false;
-        setVerifyingPayment(false);
-      }
-    },
-    [
-      cancellingPayment,
-      getPaymentMethodLabel,
-      loadCart,
-      navigation,
-      pendingPayment,
-      t.cart.paymentFailedMessage,
-      t.cart.paymentStillPending,
-      t.cart.paymentSuccessMessage,
-      t.cart.paymentSuccessTitle,
-      t.cart.paymentVerifyError,
-      t.common.networkError,
-    ],
-  );
-
-  useEffect(() => {
-    if (!pendingPayment) {
-      return;
-    }
-    const subscription = AppState.addEventListener('change', (nextState) => {
-      const wasBackgrounded =
-        appStateRef.current === 'background' ||
-        appStateRef.current === 'inactive';
-      appStateRef.current = nextState;
-      if (wasBackgrounded && nextState === 'active') {
-        handleVerifyPayment(true);
-      }
-    });
-    return () => {
-      subscription.remove();
-    };
-  }, [handleVerifyPayment, pendingPayment]);
-
-  const handleReopenPaymentPage = async () => {
-    if (!pendingPayment) {
-      return;
-    }
+  const handleVerifyPayment = async () => {
+    const payment = activePaymentRef.current;
+    if (!payment) return;
+    const operation = beginPaymentOperation('verify');
+    if (!operation) return;
+    displayPayment({...payment, verifiedState: 'unknown'});
     setPaymentModalNotice('');
     try {
-      await Linking.openURL(pendingPayment.payment_url);
-    } catch {
-      setPaymentModalNoticeTone('error');
-      setPaymentModalNotice(t.cart.paymentOpenUrlFailed);
+      await verifyActivePayment(payment, operation.isCurrent);
+    } finally {
+      operation.finish();
+    }
+  };
+
+  const handleSelectPayment = async (record: PaymentRecoveryRecord) => {
+    if (paymentStorageState === 'loading') return;
+    const operation = beginPaymentOperation('verify');
+    if (!operation) return;
+    const payment: ActivePayment = {
+      ...record,
+      verifiedState: 'unknown',
+      receiptConfirmed: confirmedReceiptsRef.current.has(record.transactionUuid),
+    };
+    displayPayment(payment);
+    setPaymentModalNotice('');
+    try {
+      await verifyActivePayment(payment, operation.isCurrent);
+    } finally {
+      operation.finish();
+    }
+  };
+
+  const recoveryHandlers = useRef({ handleVerifyPayment, handleSelectPayment });
+  recoveryHandlers.current = { handleVerifyPayment, handleSelectPayment };
+  useEffect(() => {
+    if (paymentStorageState !== 'ready' || recoveryStarted.current) return;
+    recoveryStarted.current = true;
+    const existing = paymentRecordsRef.current[0];
+    if (existing) void recoveryHandlers.current.handleSelectPayment(existing);
+  }, [paymentStorageState]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const wasBackgrounded = appStateRef.current === 'background' || appStateRef.current === 'inactive';
+      appStateRef.current = nextState;
+      if (wasBackgrounded && nextState === 'active') {
+        void recoveryHandlers.current.handleVerifyPayment();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
+
+  const handleReopenPaymentPage = async () => {
+    const payment = activePaymentRef.current;
+    if (!payment || paymentStorageState !== 'ready' ||
+        !recoveredPaymentActions(payment.gateway, payment.restriction, payment.verifiedState).canReopen) return;
+    const operation = beginPaymentOperation('resume');
+    if (!operation) return;
+    displayPayment({...payment, verifiedState: 'unknown'});
+    setPaymentModalNotice('');
+    try {
+      await openKhaltiPayment(payment, operation.isCurrent);
+    } finally {
+      operation.finish();
     }
   };
 
   const handleCancelPayment = async () => {
-    if (!pendingPayment || cancellingPayment || verifyingPayment) {
-      return;
-    }
-    setCancellingPayment(true);
+    const payment = activePaymentRef.current;
+    if (!payment || !recoveredPaymentActions(payment.gateway, payment.restriction, payment.verifiedState).canCancel) return;
+    const operation = beginPaymentOperation('cancel');
+    if (!operation) return;
+    displayPayment({...payment, verifiedState: 'unknown'});
     setPaymentModalNotice('');
     try {
-      await cancelPayment(pendingPayment.transaction_uuid);
-      setPendingPayment(null);
-      await loadCart();
+      const response = await cancelPayment(payment.transactionUuid);
+      if (!operation.isCurrent()) return;
+      if (response.transaction_uuid !== payment.transactionUuid || response.status !== 'canceled') {
+        throw new Error(t.cart.paymentVerifyError);
+      }
+      await rememberRestriction(payment, 'closed');
+      if (!operation.isCurrent()) return;
+      displayPayment(null);
+      void loadCart();
       Alert.alert(t.cart.paymentCanceledTitle, t.cart.paymentCanceledMessage);
     } catch (error) {
-      setPaymentModalNoticeTone('error');
-      setPaymentModalNotice(
-        extractReadableError(
-          error,
-          t.cart.paymentVerifyError,
-          t.common.networkError,
-        ),
-      );
+      if (!operation.isCurrent()) return;
+      const restriction = axios.isAxiosError(error)
+        ? paymentRestrictionFromResponse(error.response?.status, error.response?.data)
+        : 'none';
+      if (restriction === 'reconciliation_required') {
+        await rememberRestriction(payment, restriction);
+      } else {
+        reportPaymentError(error);
+      }
     } finally {
-      setCancellingPayment(false);
+      operation.finish();
     }
   };
+
+  const viewPaymentOrders = () => {
+    if (operationRef.current) return;
+    displayPayment(null);
+    navigation.navigate('MainTabs', { screen: 'OrdersTab' });
+  };
+
+  const closePaymentModal = () => {
+    if (!operationRef.current) displayPayment(null);
+  };
+
+  const paymentActions = recoveredPaymentActions(
+    pendingPayment?.gateway,
+    pendingPayment?.restriction ?? 'closed',
+    pendingPayment?.verifiedState ?? 'unknown',
+  );
+  const receiptDisplay = paymentReceiptDisplay(
+    pendingPayment?.restriction ?? 'none',
+    pendingPayment?.receiptConfirmed ?? false,
+  );
+  const isRecoveryView = !paymentActions.showPaymentInstructions;
+  const hasPaymentOperation = paymentOperation !== null;
+  const previousPayments = paymentRecords.length > 0 || paymentStorageState === 'error' ? (
+    <Card>
+      <Text style={styles.modalTitle}>{t.cart.paymentPreviousTitle}</Text>
+      {paymentRecords.some((record) => record.restriction === 'reconciliation_required' ||
+          record.restriction === 'verification_required') && (
+        <Text accessibilityLiveRegion="polite" style={styles.modalMessage}>
+          {t.cart.paymentRecoveryInstructions}
+        </Text>
+      )}
+      {paymentStorageState === 'error' && (
+        <Button title={t.common.retry} onPress={() => void loadPaymentRecords()} variant="secondary"
+          disabled={hasPaymentOperation} fullWidth />
+      )}
+      <View style={styles.modalActions}>
+        {paymentRecords.map((record) => (
+          <View key={record.transactionUuid}>
+            {record.restriction === 'reconciliation_required' && (
+              <Text style={styles.modalMessage}>
+                {confirmedReceiptsRef.current.has(record.transactionUuid) ? t.cart.paymentReceivedTitle
+                  : t.cart.paymentReceiptPreviouslyConfirmedTitle}
+              </Text>
+            )}
+            <Button
+              title={t.cart.paymentPreviousAction.replace('{reference}', record.transactionUuid.slice(-8))}
+              onPress={() => void handleSelectPayment(record)}
+              variant="secondary"
+              disabled={hasPaymentOperation || paymentStorageState === 'loading'}
+              fullWidth
+            />
+          </View>
+        ))}
+      </View>
+    </Card>
+  ) : null;
 
   const paymentModal = (
     <Modal
       visible={Boolean(pendingPayment)}
       transparent
       animationType="fade"
-      onRequestClose={handleCancelPayment}
+      onRequestClose={closePaymentModal}
     >
       <View style={styles.modalBackdrop}>
-        <View style={styles.modalCard}>
+        <ScrollView style={styles.modalCard} contentContainerStyle={styles.modalCardContent}>
           <View style={styles.modalHeaderRow}>
             <View style={styles.modalGatewayBadge}>
               <AppIcon
@@ -546,17 +905,23 @@ export default function CartScreen({ navigation }: any) {
                 color={activeOnLightTint}
               />
               <Text style={styles.modalGatewayText}>
-                {pendingPayment ? getPaymentMethodLabel(pendingPayment.gateway) : ''}
+                {pendingPayment?.gateway ? getPaymentMethodLabel(pendingPayment.gateway) : ''}
               </Text>
             </View>
           </View>
 
-          <Text style={styles.modalTitle}>{t.cart.completePaymentTitle}</Text>
-          <Text style={styles.modalMessage}>
-            {t.cart.completePaymentInstructions}
+          <Text accessibilityRole="header" style={styles.modalTitle}>
+            {receiptDisplay === 'confirmed' ? t.cart.paymentReceivedTitle
+              : receiptDisplay === 'last_confirmed' ? t.cart.paymentReceiptPreviouslyConfirmedTitle
+                : isRecoveryView ? t.cart.paymentRecoveryTitle : t.cart.completePaymentTitle}
+          </Text>
+          <Text accessibilityLiveRegion="polite" style={styles.modalMessage}>
+            {receiptDisplay === 'confirmed' ? t.cart.paymentReconciliationInstructions
+              : receiptDisplay === 'last_confirmed' ? t.cart.paymentReceiptPreviouslyConfirmedInstructions
+                : isRecoveryView ? t.cart.paymentRecoveryInstructions : t.cart.completePaymentInstructions}
           </Text>
 
-          {pendingPayment ? (
+          {!isRecoveryView && pendingPayment?.amount ? (
             <View style={styles.modalAmountBox}>
               <Text style={styles.modalAmountLabel}>
                 {t.cart.paymentAmountLabel}
@@ -605,12 +970,12 @@ export default function CartScreen({ navigation }: any) {
 
           <View style={styles.modalActions}>
             <Button
-              title={t.cart.verifyPayment}
-              onPress={() => handleVerifyPayment(false)}
+              title={isRecoveryView ? t.cart.paymentRecoveryTitle : t.cart.verifyPayment}
+              onPress={() => void handleVerifyPayment()}
               variant="primary"
               fullWidth
-              loading={verifyingPayment}
-              disabled={verifyingPayment || cancellingPayment}
+              loading={paymentOperation === 'verify'}
+              disabled={hasPaymentOperation}
               icon={
                 <AppIcon
                   name="check-circle"
@@ -619,12 +984,14 @@ export default function CartScreen({ navigation }: any) {
                 />
               }
             />
-            <Button
+            {paymentActions.canReopen && paymentStorageState === 'ready' && (
+              <Button
               title={t.cart.reopenPaymentPage}
               onPress={handleReopenPaymentPage}
               variant="secondary"
               fullWidth
-              disabled={verifyingPayment || cancellingPayment}
+              loading={paymentOperation === 'resume'}
+              disabled={hasPaymentOperation}
               icon={
                 <AppIcon
                   name="open-in-new"
@@ -632,17 +999,27 @@ export default function CartScreen({ navigation }: any) {
                   color={colors.secondary}
                 />
               }
-            />
-            <Button
+              />
+            )}
+            {paymentActions.canCancel && (
+              <Button
               title={t.cart.cancelPayment}
               onPress={handleCancelPayment}
               variant="destructiveOutline"
               fullWidth
-              loading={cancellingPayment}
-              disabled={verifyingPayment || cancellingPayment}
+              loading={paymentOperation === 'cancel'}
+              disabled={hasPaymentOperation}
+              />
+            )}
+            <Button
+              title={t.cart.paymentViewOrders}
+              onPress={viewPaymentOrders}
+              variant="secondary"
+              disabled={hasPaymentOperation}
+              fullWidth
             />
           </View>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -662,6 +1039,7 @@ export default function CartScreen({ navigation }: any) {
           <SkeletonCard />
           <SkeletonCard />
         </View>
+        {paymentModal}
       </View>
     );
   }
@@ -675,6 +1053,8 @@ export default function CartScreen({ navigation }: any) {
           onRetry={loadCart}
           retrying={refreshing}
         />
+        {previousPayments}
+        {paymentModal}
       </View>
     );
   }
@@ -694,6 +1074,7 @@ export default function CartScreen({ navigation }: any) {
             />
           }
         >
+          {previousPayments}
           <EmptyState
             iconName="cart"
             title={t.cart.emptyTitle}
@@ -744,7 +1125,7 @@ export default function CartScreen({ navigation }: any) {
           </Text>
           <Pressable
             onPress={handleClearCart}
-            disabled={checkingOut}
+            disabled={hasPaymentOperation || (paymentMethod !== 'cod' && paymentStorageState !== 'ready')}
             accessibilityRole="button"
             accessibilityLabel={t.cart.clearCart}
             style={({ pressed }) => [
@@ -1271,6 +1652,7 @@ export default function CartScreen({ navigation }: any) {
             }
           />
         </Card>
+        {previousPayments}
       </ScrollView>
       {paymentModal}
     </KeyboardAvoidingView>
@@ -1668,12 +2050,16 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     modalCard: {
       width: '100%',
       maxWidth: COMPONENT_SIZES.authCardMaxWidth,
+      maxHeight: '90%',
+      flexGrow: 0,
       backgroundColor: colors.surface,
       borderRadius: BORDER_RADIUS.lg,
       borderWidth: BORDER_WIDTH.hairline,
       borderColor: colors.border,
-      padding: SPACING.lg,
       ...SHADOWS.lg,
+    },
+    modalCardContent: {
+      padding: SPACING.lg,
     },
     modalHeaderRow: {
       flexDirection: 'row',

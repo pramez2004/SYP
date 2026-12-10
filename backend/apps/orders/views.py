@@ -5,14 +5,16 @@ from datetime import timedelta
 from decimal import Decimal
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Case, Count, IntegerField, Q, Sum, When
 from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.decorators import method_decorator
 from django.utils.html import escape
+from django.views.decorators.cache import never_cache
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -26,8 +28,18 @@ from apps.authentication.permissions import IsAdminUser, IsDeliveryPartner, IsSe
 from apps.festivals.models import Festival
 from apps.marketplace.models import Product, Shop
 from apps.pandits.models import PanditBooking, PanditProfile
-from .models import Order, OrderItem, OrderTrackingEvent, CartItem, PaymentTransaction
+from .models import (
+    KHALTI_PIDX_CONSTRAINT,
+    KHALTI_REFERENCE_CONSTRAINT,
+    CartItem,
+    Order,
+    OrderItem,
+    OrderTrackingEvent,
+    PaymentReconciliationReceipt,
+    PaymentTransaction,
+)
 from .payments import (
+    KHALTI_SESSION_KEY,
     PaymentConfigurationError,
     PaymentGatewayError,
     build_esewa_form_fields,
@@ -37,7 +49,12 @@ from .payments import (
     generate_transaction_uuid,
     get_public_base_url,
     initiate_khalti_payment,
+    interpret_esewa_status,
+    interpret_khalti_lookup,
+    khalti_lookup_allows_resume,
+    khalti_session_url,
     lookup_khalti_payment,
+    valid_provider_identifier,
     verify_esewa_callback_signature,
 )
 from .serializers import (
@@ -142,43 +159,221 @@ def restore_order_stock(order):
             product.save(update_fields=['stock'])
 
 
-def mark_transaction_completed(tx_id, ref_id='', raw_response=None):
-    """
-    Atomically mark a PaymentTransaction completed and all linked orders paid.
-    Safe against duplicate callbacks or repeated verify calls.
-    """
-    with transaction.atomic():
-        tx = PaymentTransaction.objects.select_for_update().get(pk=tx_id)
-        orders = list(
-            Order.objects.select_for_update()
-            .filter(payment_transactions=tx)
-            .order_by('id')
-        )
-        tx_update_fields = ['updated_at']
-        if tx.status != PaymentTransaction.Status.COMPLETED:
-            tx.status = PaymentTransaction.Status.COMPLETED
-            tx_update_fields.append('status')
-        if ref_id and tx.gateway_ref_id != ref_id:
-            tx.gateway_ref_id = ref_id
-            tx_update_fields.append('gateway_ref_id')
-        if raw_response is not None:
-            tx.raw_response = raw_response
-            tx_update_fields.append('raw_response')
-        tx.save(update_fields=tx_update_fields)
+class PaymentConflict(Exception):
+    """A verification cannot be applied to the current checkout binding or history."""
 
-        for order in orders:
-            if not order.is_paid or order.payment_status != Order.PaymentStatus.PAID:
+
+class PaymentReconciliationRequired(Exception):
+    """The provider receipt is recorded separately from order settlement."""
+
+
+class PaymentCallbackAmountMismatch(Exception):
+    """A signed callback differs from the checkout without authoritative evidence of discrepant funds."""
+
+
+RECONCILIATION_MESSAGE = (
+    'Your payment was received and requires reconciliation. '
+    'Please do not pay again. Contact Chaad Baad support for assistance.'
+)
+ESEWA_BRIDGE_KEY = 'esewa_bridge'
+
+
+def _payment_reconciliation_response():
+    return Response(
+        {'code': 'payment_reconciliation_required', 'detail': RECONCILIATION_MESSAGE},
+        status=status.HTTP_409_CONFLICT,
+    )
+
+
+def _is_khalti_identity_collision(error):
+    constraint = getattr(getattr(error.__cause__, 'diag', None), 'constraint_name', None)
+    return constraint in {KHALTI_PIDX_CONSTRAINT, KHALTI_REFERENCE_CONSTRAINT} or str(error) in {
+        'UNIQUE constraint failed: orders_paymenttransaction.pidx',
+        'UNIQUE constraint failed: orders_paymenttransaction.gateway_ref_id',
+    }
+
+
+def _payment_orders(tx):
+    return Order.objects.filter(payment_transactions=tx).order_by('id')
+
+
+def _payment_binding(tx):
+    return tx.transaction_uuid, tx.gateway, tx.pidx, tx.amount, tx.user_id
+
+
+def _order_bindings(orders):
+    return [(order.pk, order.customer_id, order.payment_method, order.total) for order in orders]
+
+
+def _unpaid_wallet_allocation(tx, orders):
+    return (
+        tx.status == PaymentTransaction.Status.INITIATED and not tx.gateway_ref_id
+        and bool(orders) and tx.amount > 0 and sum(order.total for order in orders) == tx.amount
+        and all(
+            order.customer_id == tx.user_id and order.payment_method == tx.gateway
+            and order.status in {Order.Status.PLACED, Order.Status.CONFIRMED, Order.Status.PACKED, Order.Status.OUT_FOR_DELIVERY}
+            and order.payment_status == Order.PaymentStatus.PENDING and not order.is_paid
+            for order in orders
+        )
+    )
+
+
+def _operational_field(tx, key):
+    return tx.raw_response.get(key) if isinstance(tx.raw_response, dict) else None
+
+
+def _record_wallet_receipt(tx, orders, observation, reason, verified_at, checkout_canceled):
+    evidence = observation.evidence
+    reference = evidence['provider_reference']
+    if tx.status != PaymentTransaction.Status.COMPLETED:
+        tx.gateway_ref_id = reference
+        tx.save(update_fields=['gateway_ref_id', 'updated_at'])
+    return PaymentReconciliationReceipt.objects.create(
+        payment=tx,
+        gateway=tx.gateway,
+        provider_payment_id=evidence['provider_payment_id'],
+        provider_reference=reference,
+        expected_amount=tx.amount,
+        received_amount=observation.amount,
+        verified_at=verified_at,
+        reason=reason,
+        order_snapshot=[
+            {
+                'id': order.id, 'total': str(order.total), 'status': order.status,
+                'payment_status': order.payment_status, 'is_paid': order.is_paid,
+            }
+            for order in orders
+        ],
+        verification_evidence={
+            **evidence, 'checkout_canceled': checkout_canceled, 'prior_payment_status': tx.status,
+        },
+    )
+
+
+def _recorded_completion(tx):
+    if tx.status != PaymentTransaction.Status.COMPLETED:
+        return None
+    evidence = tx.raw_response
+    if not isinstance(evidence, dict):
+        return None
+    canonical = 'provider_reference' in evidence
+    try:
+        if tx.gateway == PaymentTransaction.Gateway.KHALTI:
+            data = {
+                'pidx': evidence.get('provider_payment_id'), 'status': evidence.get('status'),
+                'transaction_id': evidence.get('provider_reference'), 'total_amount': evidence.get('total_amount_paisa'),
+            } if canonical else evidence
+            prior = interpret_khalti_lookup(tx.pidx, data)
+        elif tx.gateway == PaymentTransaction.Gateway.ESEWA:
+            data = {
+                'transaction_uuid': evidence.get('provider_payment_id'), 'status': evidence.get('status'),
+                'ref_id': evidence.get('provider_reference'), 'total_amount': evidence.get('amount'),
+                'product_code': evidence.get('product_code'),
+            } if canonical else evidence
+            prior = interpret_esewa_status(tx, data, settings.ESEWA_PRODUCT_CODE)
+        else:
+            return None
+    except PaymentGatewayError:
+        return None
+    if prior.amount == tx.amount and prior.evidence.get('provider_reference') == tx.gateway_ref_id:
+        return prior
+    return None
+
+
+def _apply_wallet_observation(attempt, allocations, observation, verified_at):
+    """Lock attempt then orders in ID order, after provider I/O has finished."""
+    try:
+        with transaction.atomic():
+            tx = PaymentTransaction.objects.select_for_update().get(pk=attempt.pk)
+            if _payment_binding(tx) != _payment_binding(attempt):
+                raise PaymentConflict('The payment details changed during verification. Please verify again.')
+            orders = list(_payment_orders(tx).select_for_update(of=('self',)))
+            current = _order_bindings(orders)
+            if (
+                not orders or tx.amount <= 0 or current != allocations
+                or sum(o.total for o in orders) != tx.amount
+                or not all(o.customer_id == tx.user_id and o.payment_method == tx.gateway for o in orders)
+            ):
+                raise PaymentConflict('The checkout allocation could not be verified. Please contact support.')
+
+            receipt = PaymentReconciliationReceipt.objects.filter(payment=tx).first()
+            if receipt is not None:
+                if observation.amount is not None and any(
+                    receipt.verification_evidence.get(key) != value
+                    for key, value in observation.evidence.items()
+                ):
+                    raise PaymentConflict('The current provider response conflicts with a recorded receipt. Please contact support.')
+                return tx, receipt
+
+            if observation.amount is None:
+                if tx.status == PaymentTransaction.Status.COMPLETED:
+                    raise PaymentConflict('The current provider status conflicts with payment history. Please contact support.')
+                if observation.failed and tx.status == PaymentTransaction.Status.INITIATED:
+                    tx.status = PaymentTransaction.Status.FAILED
+                    tx.raw_response = observation.evidence
+                    tx.save(update_fields=['status', 'raw_response', 'updated_at'])
+                return tx, None
+
+            reference = observation.evidence['provider_reference']
+            has_reference = bool(tx.gateway_ref_id) and not tx.gateway_ref_id.isspace()
+            if has_reference and tx.gateway_ref_id != reference:
+                raise PaymentConflict('The current provider reference conflicts with payment history. Please contact support.')
+            checkout_canceled = tx.status == PaymentTransaction.Status.CANCELED or any(
+                order.status == Order.Status.CANCELLED for order in orders
+            )
+            mismatch = observation.amount != tx.amount
+            reason = None
+            if tx.status == PaymentTransaction.Status.COMPLETED:
+                if not has_reference or not all(
+                    order.is_paid and order.payment_status == Order.PaymentStatus.PAID for order in orders
+                ):
+                    raise PaymentConflict('The recorded checkout could not be verified. Please contact support.')
+                if not mismatch:
+                    return tx, None
+                reason = PaymentReconciliationReceipt.Reason.AMOUNT_MISMATCH_AFTER_SETTLEMENT
+            elif mismatch:
+                reason = PaymentReconciliationReceipt.Reason.AMOUNT_MISMATCH
+            elif checkout_canceled:
+                reason = PaymentReconciliationReceipt.Reason.CANCELED_CHECKOUT
+
+            if reason:
+                return tx, _record_wallet_receipt(tx, orders, observation, reason, verified_at, checkout_canceled)
+            if any(order.is_paid or order.payment_status != Order.PaymentStatus.PENDING for order in orders):
+                raise PaymentConflict('The existing order payment state could not be verified. Please contact support.')
+
+            tx.status = PaymentTransaction.Status.COMPLETED
+            tx.gateway_ref_id = reference
+            tx.raw_response = observation.evidence
+            tx.save(update_fields=['status', 'gateway_ref_id', 'raw_response', 'updated_at'])
+            for order in orders:
                 order.payment_status = Order.PaymentStatus.PAID
                 order.is_paid = True
                 order.save(update_fields=['payment_status', 'is_paid', 'updated_at'])
+            return tx, None
+    except PaymentTransaction.DoesNotExist:
+        raise PaymentConflict('The payment is no longer available for verification.') from None
+    except IntegrityError as exc:
+        if not _is_khalti_identity_collision(exc):
+            raise
+        raise PaymentConflict('The provider identity is already associated with another payment.') from None
 
-    refreshed_orders = list(
-        Order.objects.select_related('shop', 'customer')
-        .prefetch_related('items')
-        .filter(payment_transactions=tx)
-        .order_by('id')
-    )
-    return tx, refreshed_orders
+
+def verify_wallet_payment(tx, *, callback_amount_mismatch=False):
+    allocations = list(_payment_orders(tx).values_list('id', 'customer_id', 'payment_method', 'total'))
+    if tx.gateway == PaymentTransaction.Gateway.KHALTI:
+        observation = interpret_khalti_lookup(tx.pidx, lookup_khalti_payment(tx.pidx))
+    elif tx.gateway == PaymentTransaction.Gateway.ESEWA:
+        product_code = settings.ESEWA_PRODUCT_CODE
+        data = check_esewa_status(tx, product_code=product_code)
+        observation = interpret_esewa_status(tx, data, product_code)
+    else:
+        raise PaymentConflict('The checkout gateway could not be verified. Please contact support.')
+    if callback_amount_mismatch and (observation.amount is None or observation.amount == tx.amount):
+        raise PaymentCallbackAmountMismatch
+    tx, receipt = _apply_wallet_observation(tx, allocations, observation, timezone.now())
+    if receipt is not None:
+        raise PaymentReconciliationRequired(RECONCILIATION_MESSAGE)
+    return tx, observation
 
 
 def cancel_payment_transaction(tx_id):
@@ -188,14 +383,13 @@ def cancel_payment_transaction(tx_id):
     """
     with transaction.atomic():
         tx = PaymentTransaction.objects.select_for_update().get(pk=tx_id)
+        if PaymentReconciliationReceipt.objects.filter(payment=tx).exists():
+            raise PaymentReconciliationRequired(RECONCILIATION_MESSAGE)
         if tx.status == PaymentTransaction.Status.COMPLETED:
             raise ValueError('Completed payment cannot be canceled.')
 
         orders = list(
-            Order.objects.select_for_update()
-            .prefetch_related('items')
-            .filter(payment_transactions=tx)
-            .order_by('id')
+            _payment_orders(tx).select_for_update(of=('self',)).prefetch_related('items')
         )
 
         if tx.status != PaymentTransaction.Status.CANCELED:
@@ -220,12 +414,7 @@ def cancel_payment_transaction(tx_id):
             tx.status = PaymentTransaction.Status.CANCELED
             tx.save(update_fields=['status', 'updated_at'])
 
-    refreshed_orders = list(
-        Order.objects.select_related('shop', 'customer')
-        .prefetch_related('items')
-        .filter(payment_transactions=tx)
-        .order_by('id')
-    )
+    refreshed_orders = list(_payment_orders(tx).select_related('shop', 'customer').prefetch_related('items'))
     return tx, refreshed_orders
 
 
@@ -600,6 +789,7 @@ class CartViewSet(viewsets.GenericViewSet):
                     gateway=payment_method,
                     amount=total_tx_amount,
                     status=PaymentTransaction.Status.INITIATED,
+                    raw_response={ESEWA_BRIDGE_KEY: 'ready'} if payment_method == Order.PaymentMethod.ESEWA else {},
                 )
                 tx.orders.set(created_orders)
 
@@ -621,6 +811,10 @@ class CartViewSet(viewsets.GenericViewSet):
                             website_url=base_url,
                             customer_info=customer_info,
                         )
+                        with transaction.atomic():
+                            tx.pidx = khalti_data['pidx']
+                            tx.raw_response = {KHALTI_SESSION_KEY: khalti_data[KHALTI_SESSION_KEY]}
+                            tx.save(update_fields=['pidx', 'raw_response', 'updated_at'])
                     except PaymentConfigurationError as exc:
                         transaction.set_rollback(True)
                         gateway_error_response = Response(
@@ -633,10 +827,14 @@ class CartViewSet(viewsets.GenericViewSet):
                             {'detail': str(exc)},
                             status=status.HTTP_502_BAD_GATEWAY,
                         )
-                    else:
-                        tx.pidx = khalti_data['pidx']
-                        tx.raw_response = khalti_data['raw']
-                        tx.save(update_fields=['pidx', 'raw_response', 'updated_at'])
+                    except IntegrityError as exc:
+                        if not _is_khalti_identity_collision(exc):
+                            raise
+                        transaction.set_rollback(True)
+                        gateway_error_response = Response(
+                            {'detail': 'Khalti returned an identity already associated with another payment.'},
+                            status=status.HTTP_502_BAD_GATEWAY,
+                        )
 
         if gateway_error_response is not None:
             return gateway_error_response
@@ -668,8 +866,7 @@ class CartViewSet(viewsets.GenericViewSet):
                     'gateway': PaymentTransaction.Gateway.KHALTI,
                     'amount': format_esewa_amount(tx.amount),
                     'status': tx.status,
-                    'pidx': tx.pidx,
-                    'payment_url': khalti_data['payment_url'],
+                    'payment_url': None,
                 }
 
         return Response(
@@ -989,18 +1186,58 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(OrderDetailSerializer(order).data)
 
 
+def _wallet_browser_result(title, message, code, *, tone='info'):
+    html = _render_payment_html(title=title, heading=title, message=message, tone=tone)
+    return HttpResponse(html, status=code, content_type='text/html')
+
+
+def _verify_wallet_in_browser(tx, *, callback_amount_mismatch=False):
+    try:
+        _, observation = verify_wallet_payment(tx, callback_amount_mismatch=callback_amount_mismatch)
+    except PaymentReconciliationRequired as exc:
+        return _wallet_browser_result('Payment Received', str(exc), status.HTTP_409_CONFLICT)
+    except PaymentConflict as exc:
+        return _wallet_browser_result('Verification Conflict', str(exc), status.HTTP_409_CONFLICT, tone='error')
+    except PaymentCallbackAmountMismatch:
+        return _wallet_browser_result(
+            'Verification Conflict', 'The reported eSewa amount did not match the order total. '
+            'Return to Chaad Baad to verify before paying again.', status.HTTP_400_BAD_REQUEST, tone='error',
+        )
+    except (PaymentGatewayError, PaymentConfigurationError):
+        return _wallet_browser_result(
+            'Verification Pending', 'Return to Chaad Baad and tap Verify Payment before trying to pay again.',
+            status.HTTP_502_BAD_GATEWAY,
+        )
+
+    if observation.amount is not None:
+        return _wallet_browser_result(
+            'Payment Successful', 'Payment Successful — You can return to Chaad Baad.',
+            status.HTTP_200_OK, tone='success',
+        )
+    return _wallet_browser_result(
+        'Payment Not Completed', 'Return to Chaad Baad and tap Verify Payment to check your payment status.',
+        status.HTTP_200_OK,
+    )
+
+
 class EsewaPayBridgeView(APIView):
     """
     GET /api/orders/payments/esewa/pay/<transaction_uuid>/
     Returns an auto-submitting HTML POST form for eSewa ePay v2.
     """
 
+    http_method_names = ['get', 'options']
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
 
+    @method_decorator(never_cache)
     def get(self, request, transaction_uuid):
+        with transaction.atomic():
+            return self._claim_bridge(request, transaction_uuid)
+
+    def _claim_bridge(self, request, transaction_uuid):
         try:
-            tx = PaymentTransaction.objects.get(
+            tx = PaymentTransaction.objects.select_for_update().get(
                 transaction_uuid=transaction_uuid,
                 gateway=PaymentTransaction.Gateway.ESEWA,
             )
@@ -1012,6 +1249,19 @@ class EsewaPayBridgeView(APIView):
                 tone='error',
             )
             return HttpResponse(html, status=status.HTTP_404_NOT_FOUND, content_type='text/html')
+
+        if PaymentReconciliationReceipt.objects.filter(payment=tx).exists():
+            return _wallet_browser_result(
+                'Payment Session Unavailable',
+                'Return to Chaad Baad to check this payment. Please do not pay again until you verify its status.',
+                status.HTTP_409_CONFLICT,
+            )
+
+        if tx.status == PaymentTransaction.Status.COMPLETED and _recorded_completion(tx) is None:
+            return _wallet_browser_result(
+                'Verify Payment', 'Return to Chaad Baad to check this payment before trying to pay again.',
+                status.HTTP_409_CONFLICT,
+            )
 
         if tx.status == PaymentTransaction.Status.COMPLETED:
             html = _render_payment_html(
@@ -1033,12 +1283,22 @@ class EsewaPayBridgeView(APIView):
             )
             return HttpResponse(html, status=status.HTTP_400_BAD_REQUEST, content_type='text/html')
 
+        orders = list(_payment_orders(tx).select_for_update(of=('self',)))
+        if _operational_field(tx, ESEWA_BRIDGE_KEY) != 'ready' or not _unpaid_wallet_allocation(tx, orders):
+            return _wallet_browser_result(
+                'Payment Session Unavailable',
+                'Return to Chaad Baad to check your payment status before trying to pay again.',
+                status.HTTP_409_CONFLICT,
+            )
+
         base_url = get_public_base_url(request)
         success_url = f"{base_url}{reverse('orders:esewa-callback')}"
         failure_url = (
             f"{base_url}{reverse('orders:esewa-failure')}?transaction_uuid={tx.transaction_uuid}"
         )
         form_fields = build_esewa_form_fields(tx, success_url=success_url, failure_url=failure_url)
+        tx.raw_response = {**tx.raw_response, ESEWA_BRIDGE_KEY: 'issued'}
+        tx.save(update_fields=['raw_response', 'updated_at'])
 
         html = _render_payment_html(
             title='Redirecting to eSewa',
@@ -1064,7 +1324,8 @@ class EsewaCallbackView(APIView):
     authentication_classes = []
 
     def get(self, request):
-        encoded_data = request.query_params.get('data', '')
+        encoded_values = request.query_params.getlist('data')
+        encoded_data = encoded_values[0] if len(encoded_values) == 1 else ''
         try:
             payload = decode_esewa_callback_data(encoded_data)
         except PaymentGatewayError as exc:
@@ -1080,10 +1341,7 @@ class EsewaCallbackView(APIView):
             payload,
             expected_product_code=settings.ESEWA_PRODUCT_CODE,
         ):
-            security_logger.warning(
-                'eSewa callback rejected: signature or product_code mismatch tx_uuid=%s',
-                str(payload.get('transaction_uuid') or '')[:64],
-            )
+            security_logger.warning('eSewa callback rejected: signature or product_code mismatch.')
             html = _render_payment_html(
                 title='Signature Mismatch',
                 heading='Payment Verification Failed',
@@ -1092,7 +1350,7 @@ class EsewaCallbackView(APIView):
             )
             return HttpResponse(html, status=status.HTTP_400_BAD_REQUEST, content_type='text/html')
 
-        tx_uuid = str(payload.get('transaction_uuid') or '').strip()
+        tx_uuid = payload['transaction_uuid']
         try:
             tx = PaymentTransaction.objects.get(
                 transaction_uuid=tx_uuid,
@@ -1107,72 +1365,14 @@ class EsewaCallbackView(APIView):
             )
             return HttpResponse(html, status=status.HTTP_404_NOT_FOUND, content_type='text/html')
 
-        if not verify_esewa_callback_signature(
+        callback_amount_mismatch = not verify_esewa_callback_signature(
             payload,
             expected_amount=tx.amount,
             expected_product_code=settings.ESEWA_PRODUCT_CODE,
-        ):
-            security_logger.warning(
-                'eSewa callback rejected: amount mismatch tx_uuid=%s expected=%s reported=%s',
-                tx.transaction_uuid,
-                tx.amount,
-                str(payload.get('total_amount') or '')[:32],
-            )
-            html = _render_payment_html(
-                title='Amount Mismatch',
-                heading='Payment Verification Failed',
-                message='The reported eSewa amount did not match the order total.',
-                tone='error',
-            )
-            return HttpResponse(html, status=status.HTTP_400_BAD_REQUEST, content_type='text/html')
-
-        try:
-            status_res = check_esewa_status(tx)
-        except PaymentGatewayError as exc:
-            html = _render_payment_html(
-                title='Verification Pending',
-                heading='Verification Pending',
-                message=f'{exc} Please return to Chaad Baad and tap Verify Payment.',
-                tone='info',
-                detail_line=f'Transaction: {tx.transaction_uuid}',
-            )
-            return HttpResponse(html, status=status.HTTP_502_BAD_GATEWAY, content_type='text/html')
-
-        if status_res['status'] == 'COMPLETE':
-            ref_id = status_res['ref_id'] or str(payload.get('transaction_code') or '').strip()
-            mark_transaction_completed(
-                tx.id,
-                ref_id=ref_id,
-                raw_response=status_res['raw'],
-            )
-            html = _render_payment_html(
-                title='Payment Successful',
-                heading='Payment Successful',
-                message='Payment Successful — You can return to Chaad Baad.',
-                tone='success',
-                detail_line=f'Transaction: {tx.transaction_uuid}'
-                + (f' · Ref: {ref_id}' if ref_id else ''),
-            )
-            return HttpResponse(html, status=status.HTTP_200_OK, content_type='text/html')
-
-        if tx.status == PaymentTransaction.Status.INITIATED and status_res['status'] in (
-            'CANCELED',
-            'FAILED',
-            'FULL_REFUND',
-            'NOT_FOUND',
-        ):
-            tx.status = PaymentTransaction.Status.FAILED
-            tx.raw_response = status_res['raw']
-            tx.save(update_fields=['status', 'raw_response', 'updated_at'])
-
-        html = _render_payment_html(
-            title='Payment Incomplete',
-            heading='Payment Not Completed',
-            message='Your eSewa payment was not completed. Please return to Chaad Baad.',
-            tone='error',
-            detail_line=f"Status: {status_res['status'] or 'PENDING'} · Ref: {tx.transaction_uuid}",
         )
-        return HttpResponse(html, status=status.HTTP_200_OK, content_type='text/html')
+        if callback_amount_mismatch:
+            security_logger.warning('eSewa callback amount mismatch requires authoritative verification.')
+        return _verify_wallet_in_browser(tx, callback_amount_mismatch=callback_amount_mismatch)
 
 
 class EsewaFailureView(APIView):
@@ -1187,9 +1387,9 @@ class EsewaFailureView(APIView):
     def get(self, request):
         tx_uuid = request.query_params.get('transaction_uuid', '').strip()
         html = _render_payment_html(
-            title='Payment Canceled',
-            heading='eSewa Payment Canceled',
-            message='Payment was canceled or did not complete. Return to Chaad Baad to retry or cancel the order.',
+            title='Verify Payment',
+            heading='Check Your eSewa Payment',
+            message='Return to Chaad Baad and verify this payment before trying to pay again.',
             tone='error',
             detail_line=f'Transaction: {tx_uuid}' if tx_uuid else '',
         )
@@ -1206,93 +1406,41 @@ class KhaltiCallbackView(APIView):
     authentication_classes = []
 
     def get(self, request):
-        pidx = str(request.query_params.get('pidx') or '').strip()
-        purchase_order_id = str(request.query_params.get('purchase_order_id') or '').strip()
-
-        tx = None
-        if pidx:
-            tx = PaymentTransaction.objects.filter(
-                pidx=pidx,
-                gateway=PaymentTransaction.Gateway.KHALTI,
-            ).first()
-        if tx is None and purchase_order_id:
-            tx = PaymentTransaction.objects.filter(
-                transaction_uuid=purchase_order_id,
-                gateway=PaymentTransaction.Gateway.KHALTI,
-            ).first()
-
-        if tx is None:
-            html = _render_payment_html(
-                title='Transaction Not Found',
-                heading='Payment Session Not Found',
-                message='We could not find a matching Khalti payment session.',
-                tone='error',
-            )
-            return HttpResponse(html, status=status.HTTP_404_NOT_FOUND, content_type='text/html')
-
-        effective_pidx = pidx or tx.pidx
-        try:
-            lookup_res = lookup_khalti_payment(effective_pidx)
-        except (PaymentConfigurationError, PaymentGatewayError) as exc:
-            html = _render_payment_html(
-                title='Verification Pending',
-                heading='Could Not Verify Payment Yet',
-                message=f'{exc} Please return to Chaad Baad and tap Verify Payment.',
-                tone='info',
-                detail_line=f'Transaction: {tx.transaction_uuid}',
-            )
-            return HttpResponse(html, status=status.HTTP_502_BAD_GATEWAY, content_type='text/html')
-
-        if lookup_res['status'] == 'Completed':
-            expected_paisa = int((tx.amount * Decimal('100')).quantize(Decimal('1')))
-            reported_paisa = lookup_res.get('total_amount')
-            if reported_paisa is not None:
-                try:
-                    if int(reported_paisa) != expected_paisa:
-                        html = _render_payment_html(
-                            title='Amount Mismatch',
-                            heading='Payment Verification Failed',
-                            message='The reported Khalti amount did not match the order total.',
-                            tone='error',
-                        )
-                        return HttpResponse(html, status=status.HTTP_400_BAD_REQUEST, content_type='text/html')
-                except (TypeError, ValueError):
-                    pass
-
-            ref_id = lookup_res['transaction_id'] or effective_pidx
-            mark_transaction_completed(
-                tx.id,
-                ref_id=ref_id,
-                raw_response=lookup_res['raw'],
-            )
-            html = _render_payment_html(
-                title='Payment Successful',
-                heading='Payment Successful',
-                message='Payment Successful — You can return to Chaad Baad.',
-                tone='success',
-                detail_line=f'Transaction: {tx.transaction_uuid}'
-                + (f' · Ref: {ref_id}' if ref_id else ''),
-            )
-            return HttpResponse(html, status=status.HTTP_200_OK, content_type='text/html')
-
-        if tx.status == PaymentTransaction.Status.INITIATED and lookup_res['status'] in (
-            'User canceled',
-            'Expired',
-            'Failed',
-            'Refunded',
+        pidx_values = request.query_params.getlist('pidx')
+        order_values = request.query_params.getlist('purchase_order_id')
+        if (
+            len(pidx_values) != 1 or not valid_provider_identifier(pidx_values[0])
+            or len(order_values) > 1
+            or (order_values and not valid_provider_identifier(order_values[0], max_length=64))
         ):
-            tx.status = PaymentTransaction.Status.FAILED
-            tx.raw_response = lookup_res['raw']
-            tx.save(update_fields=['status', 'raw_response', 'updated_at'])
+            return _wallet_browser_result(
+                'Invalid Payment Identity', 'The Khalti payment identifiers could not be verified.',
+                status.HTTP_400_BAD_REQUEST, tone='error',
+            )
 
-        html = _render_payment_html(
-            title='Payment Incomplete',
-            heading='Khalti Payment Not Completed',
-            message='Your Khalti payment was not completed. Please return to Chaad Baad.',
-            tone='error',
-            detail_line=f"Status: {lookup_res['status'] or 'Pending'} · Ref: {tx.transaction_uuid}",
-        )
-        return HttpResponse(html, status=status.HTTP_200_OK, content_type='text/html')
+        pidx = pidx_values[0]
+        attempts = PaymentTransaction.objects.filter(gateway=PaymentTransaction.Gateway.KHALTI)
+        try:
+            if order_values:
+                tx = attempts.get(transaction_uuid=order_values[0])
+            else:
+                tx = attempts.get(pidx=pidx)
+        except PaymentTransaction.DoesNotExist:
+            return _wallet_browser_result(
+                'Payment Session Not Found', 'No matching Khalti payment session was found.',
+                status.HTTP_404_NOT_FOUND, tone='error',
+            )
+        except PaymentTransaction.MultipleObjectsReturned:
+            return _wallet_browser_result(
+                'Verification Conflict', 'The Khalti payment could not be located unambiguously.',
+                status.HTTP_409_CONFLICT, tone='error',
+            )
+        if tx.pidx != pidx:
+            return _wallet_browser_result(
+                'Invalid Payment Identity', 'The Khalti payment identifiers could not be verified.',
+                status.HTTP_400_BAD_REQUEST, tone='error',
+            )
+        return _verify_wallet_in_browser(tx)
 
 
 class PaymentVerifyView(APIView):
@@ -1318,69 +1466,21 @@ class PaymentVerifyView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        if tx.status in (
-            PaymentTransaction.Status.INITIATED,
-            PaymentTransaction.Status.FAILED,
-        ):
-            if tx.gateway == PaymentTransaction.Gateway.ESEWA:
-                try:
-                    status_res = check_esewa_status(tx)
-                except PaymentGatewayError as exc:
-                    return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+        try:
+            if PaymentReconciliationReceipt.objects.filter(payment=tx).exists():
+                raise PaymentReconciliationRequired(RECONCILIATION_MESSAGE)
+            if _recorded_completion(tx) is None:
+                tx, _ = verify_wallet_payment(tx)
+        except PaymentReconciliationRequired:
+            return _payment_reconciliation_response()
+        except PaymentConflict as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_409_CONFLICT)
+        except PaymentConfigurationError:
+            return Response({'detail': 'Payment gateway is unavailable.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except PaymentGatewayError:
+            return Response({'detail': 'Unable to verify payment right now.'}, status=status.HTTP_502_BAD_GATEWAY)
 
-                if status_res['status'] == 'COMPLETE':
-                    tx, orders = mark_transaction_completed(
-                        tx.id,
-                        ref_id=status_res['ref_id'],
-                        raw_response=status_res['raw'],
-                    )
-                else:
-                    if status_res['status'] in ('CANCELED', 'FAILED', 'FULL_REFUND', 'NOT_FOUND'):
-                        tx.status = PaymentTransaction.Status.FAILED
-                    tx.raw_response = status_res['raw']
-                    tx.save(update_fields=['status', 'raw_response', 'updated_at'])
-                    orders = list(
-                        Order.objects.select_related('shop', 'customer')
-                        .prefetch_related('items')
-                        .filter(payment_transactions=tx)
-                        .order_by('id')
-                    )
-            else:
-                try:
-                    lookup_res = lookup_khalti_payment(tx.pidx)
-                except PaymentConfigurationError as exc:
-                    return Response(
-                        {'detail': str(exc)},
-                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    )
-                except PaymentGatewayError as exc:
-                    return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
-
-                if lookup_res['status'] == 'Completed':
-                    ref_id = lookup_res['transaction_id'] or tx.pidx
-                    tx, orders = mark_transaction_completed(
-                        tx.id,
-                        ref_id=ref_id,
-                        raw_response=lookup_res['raw'],
-                    )
-                else:
-                    if lookup_res['status'] in ('User canceled', 'Expired', 'Failed'):
-                        tx.status = PaymentTransaction.Status.FAILED
-                    tx.raw_response = lookup_res['raw']
-                    tx.save(update_fields=['status', 'raw_response', 'updated_at'])
-                    orders = list(
-                        Order.objects.select_related('shop', 'customer')
-                        .prefetch_related('items')
-                        .filter(payment_transactions=tx)
-                        .order_by('id')
-                    )
-        else:
-            orders = list(
-                Order.objects.select_related('shop', 'customer')
-                .prefetch_related('items')
-                .filter(payment_transactions=tx)
-                .order_by('id')
-            )
+        orders = _payment_orders(tx).select_related('shop', 'customer').prefetch_related('items')
 
         return Response(
             {
@@ -1389,11 +1489,93 @@ class PaymentVerifyView(APIView):
                 'amount': format_esewa_amount(tx.amount),
                 'status': tx.status,
                 'gateway_ref_id': tx.gateway_ref_id,
-                'pidx': tx.pidx,
                 'orders': OrderListSerializer(orders, many=True).data,
             },
             status=status.HTTP_200_OK,
         )
+
+
+def _verification_required_response():
+    return Response(
+        {'code': 'payment_verification_required', 'detail': 'Check your payment status before trying to pay again.'},
+        status=status.HTTP_409_CONFLICT,
+    )
+
+
+def _resume_unavailable_response():
+    return Response(
+        {'detail': 'This payment cannot be reopened. Check its status before trying to pay again.'},
+        status=status.HTTP_409_CONFLICT,
+    )
+
+
+def _resume_closed_state(tx):
+    if PaymentReconciliationReceipt.objects.filter(payment=tx).exists():
+        return _payment_reconciliation_response()
+    if tx.status == PaymentTransaction.Status.COMPLETED:
+        if _recorded_completion(tx):
+            return Response({'status': PaymentTransaction.Status.COMPLETED})
+        return _verification_required_response()
+    return None
+
+
+class PaymentResumeView(APIView):
+    """Release an existing Khalti URL only after a fresh unpaid eligibility check."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    @method_decorator(never_cache)
+    def post(self, request, transaction_uuid):
+        with transaction.atomic():
+            try:
+                attempt = PaymentTransaction.objects.select_for_update().get(transaction_uuid=transaction_uuid)
+            except PaymentTransaction.DoesNotExist:
+                return Response({'detail': 'Payment transaction not found.'}, status=status.HTTP_404_NOT_FOUND)
+            if attempt.user_id != request.user.id:
+                return Response({'detail': 'You do not have permission to resume this payment.'}, status=status.HTTP_403_FORBIDDEN)
+            closed = _resume_closed_state(attempt)
+            if closed is not None:
+                return closed
+            if attempt.gateway != PaymentTransaction.Gateway.KHALTI:
+                return _resume_unavailable_response()
+            orders = list(_payment_orders(attempt).select_for_update(of=('self',)))
+            session = _operational_field(attempt, KHALTI_SESSION_KEY)
+            checkout_binding = _order_bindings(orders)
+            if not _unpaid_wallet_allocation(attempt, orders) or not khalti_session_url(session, attempt.pidx):
+                return _resume_unavailable_response()
+
+        upstream_error = None
+        try:
+            data = lookup_khalti_payment(attempt.pidx)
+            observation = interpret_khalti_lookup(attempt.pidx, data)
+        except PaymentConfigurationError:
+            upstream_error = status.HTTP_503_SERVICE_UNAVAILABLE
+        except PaymentGatewayError:
+            upstream_error = status.HTTP_502_BAD_GATEWAY
+
+        with transaction.atomic():
+            current = PaymentTransaction.objects.select_for_update().filter(pk=attempt.pk).first()
+            if current is None or _payment_binding(current) != _payment_binding(attempt):
+                return _resume_unavailable_response()
+            closed = _resume_closed_state(current)
+            if closed is not None:
+                return closed
+            orders = list(_payment_orders(current).select_for_update(of=('self',)))
+            if _order_bindings(orders) != checkout_binding:
+                return _resume_unavailable_response()
+            if upstream_error is not None:
+                return Response({'detail': 'Unable to check payment status right now.'}, status=upstream_error)
+            if observation.amount is not None:
+                return _verification_required_response()
+
+            current_session = _operational_field(current, KHALTI_SESSION_KEY)
+            payment_url = khalti_session_url(current_session, current.pidx)
+            if (
+                not _unpaid_wallet_allocation(current, orders) or current_session != session
+                or not payment_url or not khalti_lookup_allows_resume(data, current.amount)
+            ):
+                return _resume_unavailable_response()
+            return Response({'status': 'resumable', 'payment_url': payment_url})
 
 
 class PaymentCancelView(APIView):
@@ -1421,6 +1603,8 @@ class PaymentCancelView(APIView):
 
         try:
             tx, orders = cancel_payment_transaction(tx.id)
+        except PaymentReconciliationRequired:
+            return _payment_reconciliation_response()
         except ValueError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 

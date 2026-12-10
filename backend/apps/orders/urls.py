@@ -11,6 +11,7 @@ from .views import (
     OrderTrackingView,
     OrderViewSet,
     PaymentCancelView,
+    PaymentResumeView,
     PaymentVerifyView,
     RiderAvailabilityView,
     RiderDeliverView,
@@ -112,6 +113,11 @@ urlpatterns = [
         'payments/<str:transaction_uuid>/cancel/',
         PaymentCancelView.as_view(),
         name='payment-cancel',
+    ),
+    path(
+        'payments/<str:transaction_uuid>/resume/',
+        PaymentResumeView.as_view(),
+        name='payment-resume',
     ),
     path('', include(router.urls)),
 ]

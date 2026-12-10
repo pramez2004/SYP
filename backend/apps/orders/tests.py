@@ -2,9 +2,12 @@ import base64
 import json
 from datetime import timedelta
 from decimal import Decimal
-from io import StringIO
+from io import BytesIO, StringIO
 from unittest.mock import patch
+from urllib.parse import urlencode
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.management import call_command
 from django.test import override_settings
 from django.urls import reverse
@@ -16,8 +19,11 @@ from rest_framework.test import APITestCase
 from apps.authentication.models import DeliveryPartnerProfile
 from apps.festivals.models import Festival
 from apps.marketplace.models import Category, Product, Shop
-from apps.orders.models import CartItem, Order, OrderItem, OrderTrackingEvent, PaymentTransaction
+from apps.orders.models import (
+    CartItem, Order, OrderItem, OrderTrackingEvent, PaymentReconciliationReceipt, PaymentTransaction,
+)
 from apps.orders.payments import (
+    KHALTI_SESSION_KEY,
     PaymentGatewayError,
     build_esewa_form_fields,
     generate_esewa_signature,
@@ -1141,7 +1147,8 @@ class PaymentGatewayAPITests(APITestCase):
                 'status': 'COMPLETE',
                 'ref_id': 'ESW-REF-900',
                 'total_amount': '700.00',
-                'raw': {'status': 'COMPLETE', 'ref_id': 'ESW-REF-900'},
+                'product_code': 'EPAYTEST',
+                'transaction_uuid': tx_uuid,
             },
         ):
             good_cb = self.client.get(reverse('orders:esewa-callback'), {'data': good_encoded})
@@ -1235,7 +1242,10 @@ class PaymentGatewayAPITests(APITestCase):
         wrong_amt_b64 = base64.b64encode(
             json.dumps(wrong_amt_payload).encode('utf-8')
         ).decode('utf-8')
-        with self.assertLogs('security', level='WARNING') as amt_logs:
+        with (
+            self.assertLogs('security', level='WARNING') as amt_logs,
+            patch('apps.orders.payments._http_json_request', return_value=self._esewa_proof(tx)),
+        ):
             bad_amt_res = self.client.get(
                 reverse('orders:esewa-callback'),
                 {'data': wrong_amt_b64},
@@ -1265,7 +1275,10 @@ class PaymentGatewayAPITests(APITestCase):
         verify_url = reverse('orders:payment-verify', kwargs={'transaction_uuid': tx_uuid})
         with patch(
             'apps.orders.views.check_esewa_status',
-            return_value={'status': 'FAILED', 'ref_id': '', 'total_amount': '300.00', 'raw': {'status': 'FAILED'}},
+            return_value={
+                'status': 'NOT_FOUND', 'ref_id': None, 'total_amount': '300.00',
+                'product_code': settings.ESEWA_PRODUCT_CODE, 'transaction_uuid': tx_uuid,
+            },
         ):
             verify_res = self.client.post(verify_url)
         self.assertEqual(verify_res.status_code, status.HTTP_200_OK)
@@ -1333,10 +1346,7 @@ class PaymentGatewayAPITests(APITestCase):
         self._add_two_shop_items()
 
         with patch('apps.orders.payments._http_json_request') as mock_http:
-            mock_http.return_value = {
-                'pidx': 'pidx-cb-001',
-                'payment_url': 'https://test-pay.khalti.com/?pidx=pidx-cb-001',
-            }
+            mock_http.return_value = self._khalti_session('pidx-cb-001')
             res = self.client.post(
                 self.checkout_url,
                 self._checkout_payload(payment_method='khalti'),
@@ -1345,11 +1355,9 @@ class PaymentGatewayAPITests(APITestCase):
 
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         self.assertEqual(res.data['payment_method'], 'khalti')
-        self.assertEqual(res.data['payment']['pidx'], 'pidx-cb-001')
-        self.assertEqual(
-            res.data['payment']['payment_url'],
-            'https://test-pay.khalti.com/?pidx=pidx-cb-001',
-        )
+        self.assertNotIn('pidx', res.data['payment'])
+        self.assertNotContains(res, 'pidx-cb-001', status_code=201)
+        self.assertIsNone(res.data['payment']['payment_url'])
         # Verify paisa conversion (700.00 NPR == 70000 paisa) and Auth header
         call_kwargs = mock_http.call_args.kwargs
         self.assertEqual(call_kwargs['payload']['amount'], 70000)
@@ -1359,6 +1367,16 @@ class PaymentGatewayAPITests(APITestCase):
         tx = PaymentTransaction.objects.get(transaction_uuid=tx_uuid)
         self.assertEqual(tx.pidx, 'pidx-cb-001')
         self.assertEqual(tx.orders.count(), 2)
+        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_initiated(tx)) as lookup:
+            pending = self._verify(tx)
+            self.assertEqual(pending.data['status'], 'initiated')
+            self.assertNotIn('pidx', pending.data)
+            self.assertNotIn('payment_url', pending.data)
+            self.assertNotContains(pending, tx.pidx)
+            self.assertEqual(self._resume(tx).data['payment_url'], 'https://test-pay.khalti.com/?pidx=pidx-cb-001')
+            self.assertEqual(lookup.call_count, 2)
+            for call in lookup.call_args_list:
+                self.assertEqual(call.kwargs['payload'], {'pidx': tx.pidx})
 
         # Khalti callback verifies server-to-server lookup and marks both orders paid
         with patch(
@@ -1387,10 +1405,7 @@ class PaymentGatewayAPITests(APITestCase):
         # Second Khalti session: verify via authenticated POST /verify/ endpoint
         CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=1)
         with patch('apps.orders.payments._http_json_request') as mock_http:
-            mock_http.return_value = {
-                'pidx': 'pidx-cb-002',
-                'payment_url': 'https://test-pay.khalti.com/?pidx=pidx-cb-002',
-            }
+            mock_http.return_value = self._khalti_session('pidx-cb-002')
             res2 = self.client.post(
                 self.checkout_url,
                 self._checkout_payload(payment_method='khalti'),
@@ -1412,6 +1427,9 @@ class PaymentGatewayAPITests(APITestCase):
             )
         self.assertEqual(verify2.status_code, status.HTTP_200_OK)
         self.assertEqual(verify2.data['status'], 'completed')
+        self.assertNotIn('pidx', verify2.data)
+        self.assertNotIn('payment_url', verify2.data)
+        self.assertNotContains(verify2, 'pidx-cb-002')
         self.assertEqual(verify2.data['gateway_ref_id'], 'KHL-TXN-89')
         self.assertEqual(verify2.data['orders'][0]['payment_status'], 'paid')
         self.assertTrue(verify2.data['orders'][0]['is_paid'])
@@ -1421,10 +1439,7 @@ class PaymentGatewayAPITests(APITestCase):
         stock_before = self.prod1.stock
         CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=2)
         with patch('apps.orders.payments._http_json_request') as mock_http:
-            mock_http.return_value = {
-                'pidx': 'pidx-cb-003',
-                'payment_url': 'https://test-pay.khalti.com/?pidx=pidx-cb-003',
-            }
+            mock_http.return_value = self._khalti_session('pidx-cb-003')
             res3 = self.client.post(
                 self.checkout_url,
                 self._checkout_payload(payment_method='khalti'),
@@ -1441,6 +1456,585 @@ class PaymentGatewayAPITests(APITestCase):
         self.assertEqual(cancel3.data['status'], 'canceled')
         self.prod1.refresh_from_db()
         self.assertEqual(self.prod1.stock, stock_before)
+
+
+    @staticmethod
+    def _khalti_session(pidx):
+        return {
+            'pidx': pidx,
+            'payment_url': f"https://test-pay.khalti.com/?{urlencode({'pidx': pidx})}",
+            'expires_at': (timezone.now() + timedelta(hours=1)).isoformat(),
+        }
+
+    def _wallet_checkout(self, method='khalti', pidx='khalti-proof', *, two_shops=True):
+        self.client.force_authenticate(self.customer1)
+        if two_shops:
+            self._add_two_shop_items()
+        else:
+            CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=1)
+        with patch(
+            'apps.orders.payments._http_json_request',
+            return_value=self._khalti_session(pidx),
+        ):
+            res = self.client.post(self.checkout_url, self._checkout_payload(method), format='json')
+        self.assertEqual(res.status_code, 201)
+        return PaymentTransaction.objects.get(transaction_uuid=res.data['payment']['transaction_uuid'])
+
+    def _verify(self, tx):
+        return self.client.post(reverse('orders:payment-verify', args=[tx.transaction_uuid]))
+
+    def _resume(self, tx, data=None):
+        return self.client.post(reverse('orders:payment-resume', args=[tx.transaction_uuid]), data=data)
+
+    def _khalti_callback(self, tx, pidx=None):
+        return self.client.get(reverse('orders:khalti-callback'), {
+            'pidx': tx.pidx if pidx is None else pidx,
+            'purchase_order_id': tx.transaction_uuid,
+        })
+
+    def _khalti_proof(self, tx, **changes):
+        return {
+            'status': 'Completed', 'pidx': tx.pidx, 'transaction_id': 'khalti-reference',
+            'total_amount': int(tx.amount * 100), 'refunded': False, **changes,
+        }
+
+    def _khalti_initiated(self, tx, **changes):
+        return {**self._khalti_proof(tx), 'status': 'Initiated', 'transaction_id': None, **changes}
+
+    def test_guarded_resume_repeats_lookup_without_creating_or_writing_a_payment(self):
+        tx = self._wallet_checkout(pidx=' Precise-Id\t')
+        payment_before = PaymentTransaction.objects.values().get(pk=tx.pk)
+        orders_before = list(tx.orders.values())
+        stock_before = list(Product.objects.order_by('pk').values_list('stock', flat=True))
+        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_initiated(tx)) as provider:
+            for _ in range(2):
+                response = self._resume(tx, {'payment_url': 'https://invalid.example/replacement'})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data, {
+                    'status': 'resumable', 'payment_url': tx.raw_response[KHALTI_SESSION_KEY]['payment_url'],
+                })
+                self.assertIn('no-store', response['Cache-Control'])
+            self.assertEqual(provider.call_count, 2)
+            for call in provider.call_args_list:
+                self.assertTrue(call.args[0].endswith('/epayment/lookup/'))
+                self.assertEqual(call.kwargs['payload'], {'pidx': tx.pidx})
+        self.assertEqual(PaymentTransaction.objects.count(), 1)
+        self.assertEqual(PaymentTransaction.objects.values().get(pk=tx.pk), payment_before)
+        self.assertEqual(list(tx.orders.values()), orders_before)
+        self.assertEqual(list(Product.objects.order_by('pk').values_list('stock', flat=True)), stock_before)
+        self.assertFalse(PaymentReconciliationReceipt.objects.exists())
+
+    def test_resume_requires_owner_without_provider_contact(self):
+        tx = self._wallet_checkout()
+        with patch('apps.orders.payments._http_json_request') as provider:
+            self.assertEqual(self.client.post(reverse('orders:payment-resume', args=['missing'])).status_code, 404)
+            self.client.force_authenticate(self.customer2)
+            for forbidden in (self._resume(tx), self._verify(tx)):
+                self.assertEqual(set(forbidden.data), {'detail'})
+                self.assertNotContains(forbidden, tx.pidx, status_code=403)
+            self.client.force_authenticate(None)
+            anonymous = self._resume(tx)
+            self.assertIn(anonymous.status_code, (401, 403))
+            self.assertEqual(set(anonymous.data), {'detail'})
+            self.assertNotContains(anonymous, tx.pidx, status_code=anonymous.status_code)
+            provider.assert_not_called()
+
+    def test_resume_distinguishes_confirmed_receipt_from_verification_required_and_settled(self):
+        tx = self._wallet_checkout()
+        payment_before = PaymentTransaction.objects.values().get(pk=tx.pk)
+        orders_before = list(tx.orders.values())
+        proof = self._khalti_proof(tx, total_amount=69999)
+        with patch('apps.orders.payments._http_json_request', return_value=proof):
+            response = self._resume(tx)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.data['code'], 'payment_verification_required')
+            self.assertNotIn('payment_url', response.data)
+            self.assertEqual(PaymentTransaction.objects.values().get(pk=tx.pk), payment_before)
+            self.assertEqual(list(tx.orders.values()), orders_before)
+            self.assertFalse(PaymentReconciliationReceipt.objects.exists())
+            self.assertEqual(self._verify(tx).data['code'], 'payment_reconciliation_required')
+        receipt = PaymentReconciliationReceipt.objects.values().get(payment=tx)
+        with patch('apps.orders.payments._http_json_request') as provider:
+            for response in (self._verify(tx), self._resume(tx), self.client.post(reverse('orders:payment-cancel', args=[tx.transaction_uuid]))):
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(set(response.data), {'code', 'detail'})
+                self.assertEqual(response.data['code'], 'payment_reconciliation_required')
+                self.assertIn('Please do not pay again', response.data['detail'])
+                self.assertNotContains(response, tx.pidx, status_code=409)
+            provider.assert_not_called()
+        self.assertEqual(PaymentReconciliationReceipt.objects.values().get(payment=tx), receipt)
+
+        paid = self._wallet_checkout(pidx='paid-checkout')
+        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_proof(paid, transaction_id='paid-ref')):
+            self.assertEqual(self._verify(paid).data['status'], 'completed')
+        with patch('apps.orders.payments._http_json_request') as provider:
+            self.assertEqual(self._resume(paid).data, {'status': 'completed'})
+            self.assertEqual(self.client.post(reverse('orders:payment-cancel', args=[paid.transaction_uuid])).status_code, 400)
+            PaymentTransaction.objects.filter(pk=paid.pk).update(raw_response={})
+            self.assertEqual(self._resume(paid).data['code'], 'payment_verification_required')
+            provider.assert_not_called()
+
+    def test_failed_unpaid_khalti_attempt_allows_owner_cancellation_but_not_resume(self):
+        tx = self._wallet_checkout(two_shops=False)
+        cancel = reverse('orders:payment-cancel', args=[tx.transaction_uuid])
+        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_initiated(tx, status='Expired')):
+            verified = self._verify(tx)
+        self.assertEqual(verified.data['status'], 'failed')
+        self.assertNotIn('pidx', verified.data)
+        tx.refresh_from_db()
+        failed_evidence = tx.raw_response
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 9)
+        with patch('apps.orders.payments._http_json_request') as provider:
+            self.assertEqual(self._resume(tx).status_code, 409)
+            self.client.force_authenticate(self.customer2)
+            self.assertEqual(self.client.post(cancel).status_code, 403)
+            self.client.force_authenticate(self.customer1)
+            for _ in range(2):
+                response = self.client.post(cancel)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data['status'], 'canceled')
+                self.assertNotIn('pidx', response.data)
+                self.assertNotIn('payment_url', response.data)
+            provider.assert_not_called()
+        tx.refresh_from_db()
+        self.prod1.refresh_from_db()
+        order = tx.orders.get()
+        self.assertEqual(self.prod1.stock, 10)
+        self.assertEqual((order.status, order.payment_status, order.is_paid), ('cancelled', 'failed', False))
+        self.assertEqual(order.tracking_events.filter(event_type=OrderTrackingEvent.EventType.CANCELLED).count(), 1)
+        self.assertEqual(tx.raw_response, failed_evidence)
+        self.assertEqual(PaymentTransaction.objects.count(), 1)
+        self.assertFalse(PaymentReconciliationReceipt.objects.exists())
+
+    def test_resume_fails_closed_for_ambiguous_or_unavailable_provider_status(self):
+        tx = self._wallet_checkout()
+        for proof, expected_status in (
+            (self._khalti_initiated(tx, status='Pending'), 409),
+            (self._khalti_initiated(tx, status='unknown'), 502),
+            (self._khalti_initiated(tx, pidx='another-id'), 502),
+            (self._khalti_initiated(tx, total_amount='70000'), 409),
+            (self._khalti_initiated(tx, total_amount=69999), 409),
+            (self._khalti_initiated(tx, transaction_id='unexpected-provider-reference'), 409),
+            (self._khalti_initiated(tx, refunded=True), 409),
+            ({'status': 'Initiated', 'pidx': tx.pidx, 'total_amount': 70000}, 409),
+        ):
+            with self.subTest(proof=proof), patch('apps.orders.payments._http_json_request', return_value=proof):
+                response = self._resume(tx)
+                self.assertEqual(response.status_code, expected_status)
+                self.assertNotIn('code', response.data)
+                self.assertNotIn('payment_url', response.data)
+        with patch('apps.orders.payments._http_json_request', side_effect=PaymentGatewayError('mock timeout')):
+            self.assertEqual(self._resume(tx).status_code, 502)
+        self.assertFalse(PaymentReconciliationReceipt.objects.exists())
+        self.assertFalse(tx.orders.filter(is_paid=True).exists())
+
+    def test_resume_rejects_locally_ineligible_checkout_before_provider_contact(self):
+        tx = self._wallet_checkout()
+        original = tx.raw_response
+        for session in (
+            {},
+            {KHALTI_SESSION_KEY: {**original[KHALTI_SESSION_KEY], 'expires_at': timezone.now().isoformat()}},
+            {KHALTI_SESSION_KEY: {**original[KHALTI_SESSION_KEY], 'payment_url': 'https://test-pay.khalti.com/?pidx=other'}},
+            {KHALTI_SESSION_KEY: {**original[KHALTI_SESSION_KEY], 'payment_url': 'https://paypal.example.invalid/?pidx=khalti-proof'}},
+        ):
+            PaymentTransaction.objects.filter(pk=tx.pk).update(raw_response=session)
+            with patch('apps.orders.payments._http_json_request') as provider:
+                self.assertEqual(self._resume(tx).status_code, 409)
+                provider.assert_not_called()
+        PaymentTransaction.objects.filter(pk=tx.pk).update(raw_response=original)
+        order = tx.orders.first()
+        tx.orders.filter(pk=order.pk).update(status=Order.Status.CANCELLED)
+        with patch('apps.orders.payments._http_json_request') as provider:
+            self.assertEqual(self._resume(tx).status_code, 409)
+            provider.assert_not_called()
+
+    def test_invalid_khalti_initiation_metadata_rolls_back_checkout(self):
+        self.client.force_authenticate(self.customer1)
+        CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=1)
+        session = self._khalti_session('init-validation')
+        for invalid in (
+            {'expires_at': None}, {'expires_at': '2030-01-01T00:00:00'},
+            {'payment_url': 'https://test-pay.khalti.com@invalid.example/?pidx=init-validation'},
+            {'payment_url': 'https://test-pay.khalti.com/?pidx=init-validation&pidx=wrong'},
+        ):
+            with self.subTest(invalid=invalid), patch('apps.orders.payments._http_json_request', return_value={**session, **invalid}):
+                self.assertEqual(self.client.post(self.checkout_url, self._checkout_payload('khalti'), format='json').status_code, 502)
+                self.assertFalse(PaymentTransaction.objects.exists())
+                self.assertFalse(Order.objects.exists())
+                self.assertEqual(CartItem.objects.count(), 1)
+                self.prod1.refresh_from_db()
+                self.assertEqual(self.prod1.stock, 10)
+
+    def test_esewa_initial_bridge_can_issue_one_form_and_resume_never_returns_url(self):
+        tx = self._wallet_checkout(method='esewa')
+        bridge = reverse('orders:esewa-pay-bridge', args=[tx.transaction_uuid])
+        with patch('apps.orders.payments._http_json_request') as provider:
+            self.assertEqual(self._resume(tx).status_code, 409)
+            self.assertEqual(self.client.head(bridge).status_code, 405)
+            tx.refresh_from_db()
+            self.assertEqual(tx.raw_response['esewa_bridge'], 'ready')
+            first = self.client.get(bridge)
+            self.assertContains(first, '<form', status_code=200)
+            self.assertIn('no-store', first['Cache-Control'])
+            self.assertNotContains(self.client.get(bridge), '<form', status_code=409)
+            self.assertEqual(self._resume(tx).status_code, 409)
+            provider.assert_not_called()
+        tx.refresh_from_db()
+        self.assertEqual(tx.raw_response['esewa_bridge'], 'issued')
+        self.assertEqual(tx.status, PaymentTransaction.Status.INITIATED)
+        self.assertFalse(tx.orders.filter(is_paid=True).exists())
+        self.assertEqual(PaymentTransaction.objects.count(), 1)
+
+    def _esewa_proof(self, tx, **changes):
+        return {
+            'status': 'COMPLETE', 'product_code': settings.ESEWA_PRODUCT_CODE,
+            'transaction_uuid': tx.transaction_uuid, 'ref_id': 'esewa-reference',
+            'total_amount': str(tx.amount), **changes,
+        }
+
+    def _signed_esewa_callback(self, tx, amount, *, changes=None, signed_fields=None):
+        fields = signed_fields or (
+            'transaction_code,status,total_amount,transaction_uuid,product_code,signed_field_names'
+        )
+        payload = {
+            'transaction_code': 'signed-esewa-code', 'status': 'COMPLETE', 'total_amount': amount,
+            'transaction_uuid': tx.transaction_uuid, 'product_code': settings.ESEWA_PRODUCT_CODE,
+            'signed_field_names': fields, **(changes or {}),
+        }
+        payload['signature'] = generate_esewa_signature(','.join(
+            f'{field}={payload[field]}' for field in fields.split(',')
+        ))
+        return base64.b64encode(json.dumps(payload).encode()).decode()
+
+    def test_khalti_callback_binds_opaque_identity_and_requires_consistent_selectors(self):
+        tx = self._wallet_checkout(pidx=' Order-Case\t')
+        callback = reverse('orders:khalti-callback')
+        self.client.force_authenticate(user=None)
+        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_proof(tx)) as upstream:
+            self.assertEqual(self._khalti_callback(tx, pidx=tx.pidx.strip()).status_code, 400)
+            self.assertEqual(self.client.get(callback, {'purchase_order_id': tx.transaction_uuid}).status_code, 400)
+            self.assertEqual(self.client.get(callback, {'pidx': [tx.pidx, tx.pidx]}).status_code, 400)
+            self.assertEqual(self.client.get(callback, {
+                'pidx': tx.pidx, 'purchase_order_id': 'other-attempt',
+            }).status_code, 404)
+            upstream.assert_not_called()
+            result = self._khalti_callback(tx)
+            self.assertEqual(result.status_code, 200)
+            self.assertContains(result, 'Payment Successful')
+            self.assertEqual(upstream.call_args.kwargs['payload'], {'pidx': tx.pidx})
+        tx.refresh_from_db()
+        self.assertEqual(tx.status, PaymentTransaction.Status.COMPLETED)
+        self.assertEqual(tx.pidx, ' Order-Case\t')
+
+    def test_khalti_rejects_ambiguous_or_malformed_provider_proof(self):
+        tx = self._wallet_checkout()
+        original = self._khalti_proof(tx)
+        invalid = [
+            {k: v for k, v in original.items() if k != key}
+            for key in ('pidx', 'total_amount', 'transaction_id')
+        ] + [
+            {**original, **values} for values in (
+                {'pidx': 'different-pidx'}, {'pidx': False}, {'transaction_id': ' \t'},
+                {'total_amount': None}, {'total_amount': True}, {'total_amount': '70000'},
+                {'total_amount': 70000.25}, {'total_amount': -1}, {'total_amount': 0},
+                {'total_amount': {}}, {'total_amount': float('nan')}, {'refunded': True},
+                {'status': 'COMPLETED'},
+            )
+        ]
+        for data in invalid:
+            with self.subTest(proof=data), patch('apps.orders.payments._http_json_request', return_value=data):
+                self.assertEqual(self._verify(tx).status_code, 502)
+                self.assertEqual(self._khalti_callback(tx).status_code, 502)
+        with patch('apps.orders.payments._http_json_request', side_effect=PaymentGatewayError('timeout')):
+            self.assertEqual(self._verify(tx).status_code, 502)
+            self.assertEqual(self._khalti_callback(tx).status_code, 502)
+        with patch('apps.orders.payments._http_json_request', return_value={**original, 'status': 'Pending'}):
+            self.assertEqual(self._verify(tx).data['status'], PaymentTransaction.Status.INITIATED)
+        tx.refresh_from_db()
+        self.assertEqual(tx.status, PaymentTransaction.Status.INITIATED)
+        self.assertFalse(tx.orders.filter(is_paid=True).exists())
+        self.assertFalse(PaymentReconciliationReceipt.objects.exists())
+
+    def test_khalti_missing_stored_binding_and_foreign_owner_never_call_provider(self):
+        tx = self._wallet_checkout()
+        tx.pidx = '\t\u2003'
+        tx.save(update_fields=['pidx'])
+        with patch('apps.orders.payments._http_json_request') as upstream:
+            self.assertEqual(self._verify(tx).status_code, 502)
+            self.assertEqual(self._khalti_callback(tx, pidx='other-pidx').status_code, 400)
+            self.client.force_authenticate(self.customer2)
+            self.assertEqual(self._verify(tx).status_code, 403)
+            self.client.force_authenticate(user=None)
+            self.assertIn(self._verify(tx).status_code, (401, 403))
+            upstream.assert_not_called()
+
+    def test_khalti_discrepancies_reconcile_entire_checkout_once(self):
+        for paisa, use_callback in ((69999, False), (70001, True)):
+            with self.subTest(paisa=paisa):
+                tx = self._wallet_checkout(pidx=f'khalti-{paisa}')
+                proof = self._khalti_proof(tx, total_amount=paisa, transaction_id=f'ref-{paisa}', extra='private-data')
+                with patch('apps.orders.payments._http_json_request', return_value=proof):
+                    result = self._khalti_callback(tx) if use_callback else self._verify(tx)
+                    self.assertContains(result, 'Please do not pay again', status_code=409)
+                    receipt = PaymentReconciliationReceipt.objects.get(payment=tx)
+                    self.assertContains(self._khalti_callback(tx), 'requires reconciliation', status_code=409)
+                with patch('apps.orders.payments._http_json_request') as upstream:
+                    self.assertContains(self._verify(tx), 'Please do not pay again', status_code=409)
+                    cancel = self.client.post(reverse('orders:payment-cancel', args=[tx.transaction_uuid]))
+                    self.assertContains(cancel, 'requires reconciliation', status_code=409)
+                    upstream.assert_not_called()
+                tx.refresh_from_db()
+                self.assertEqual(tx.status, PaymentTransaction.Status.INITIATED)
+                self.assertFalse(tx.orders.filter(is_paid=True).exists())
+                self.assertEqual(receipt.expected_amount, Decimal('700.00'))
+                self.assertEqual(receipt.received_amount, Decimal(paisa).scaleb(-2))
+                self.assertEqual(receipt.reason, PaymentReconciliationReceipt.Reason.AMOUNT_MISMATCH)
+                self.assertEqual(receipt.provider_reference, tx.gateway_ref_id)
+                self.assertEqual(receipt.currency, 'NPR')
+                self.assertEqual(receipt.status, PaymentReconciliationReceipt.Status.PENDING)
+                self.assertEqual([o['total'] for o in receipt.order_snapshot], ['200.00', '500.00'])
+                self.assertNotIn('extra', receipt.verification_evidence)
+                self.assertEqual(PaymentReconciliationReceipt.objects.filter(payment=tx).count(), 1)
+                with patch('apps.orders.payments._http_json_request', return_value={**proof, 'total_amount': 70000}):
+                    self.assertContains(self._khalti_callback(tx), 'conflicts with a recorded receipt', status_code=409)
+                receipt.refresh_from_db()
+                self.assertEqual(receipt.received_amount, Decimal(paisa).scaleb(-2))
+
+    def test_khalti_one_order_cancelled_holds_both_allocations_without_restoring_twice(self):
+        tx = self._wallet_checkout()
+        order = tx.orders.get(shop=self.shop1)
+        self.assertEqual(self.client.post(reverse('orders:order-cancel', args=[order.pk])).status_code, 200)
+        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_proof(tx)):
+            self.assertContains(self._verify(tx), 'requires reconciliation', status_code=409)
+            self.assertContains(self._khalti_callback(tx), 'requires reconciliation', status_code=409)
+        receipt = PaymentReconciliationReceipt.objects.get(payment=tx)
+        self.assertEqual(receipt.received_amount, tx.amount)
+        self.assertEqual(receipt.reason, PaymentReconciliationReceipt.Reason.CANCELED_CHECKOUT)
+        self.assertEqual(list(tx.orders.order_by('pk').values_list('status', 'payment_status', 'is_paid')), [
+            (Order.Status.CANCELLED, Order.PaymentStatus.PENDING, False),
+            (Order.Status.PLACED, Order.PaymentStatus.PENDING, False),
+        ])
+        self.prod1.refresh_from_db()
+        self.prod2.refresh_from_db()
+        self.assertEqual((self.prod1.stock, self.prod2.stock), (10, 4))
+
+    def test_khalti_canceled_attempt_with_still_active_orders_holds_allocation(self):
+        tx = self._wallet_checkout()
+        tx.status = PaymentTransaction.Status.CANCELED
+        tx.save(update_fields=['status'])
+        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_proof(tx)):
+            self.assertContains(self._verify(tx), 'requires reconciliation', status_code=409)
+        tx.refresh_from_db()
+        self.assertEqual(tx.status, PaymentTransaction.Status.CANCELED)
+        self.assertEqual(tx.orders.filter(status=Order.Status.PLACED, is_paid=False).count(), 2)
+        receipt = PaymentReconciliationReceipt.objects.get(payment=tx)
+        self.assertEqual(receipt.reason, PaymentReconciliationReceipt.Reason.CANCELED_CHECKOUT)
+        self.prod1.refresh_from_db()
+        self.prod2.refresh_from_db()
+        self.assertEqual((self.prod1.stock, self.prod2.stock), (8, 4))
+
+    def test_khalti_completion_history_survives_conflicts_and_later_order_cancellation(self):
+        tx = self._wallet_checkout()
+        proof = self._khalti_proof(tx)
+        with patch('apps.orders.payments._http_json_request', return_value=proof):
+            self.assertEqual(self._verify(tx).status_code, 200)
+            self.assertContains(self._khalti_callback(tx), 'Payment Successful')
+        tx.refresh_from_db()
+        original = tx.raw_response
+        order = tx.orders.get(shop=self.shop1)
+        self.assertEqual(self.client.post(reverse('orders:order-cancel', args=[order.pk])).status_code, 200)
+        with patch('apps.orders.payments._http_json_request', return_value=proof):
+            self.assertContains(self._khalti_callback(tx), 'Payment Successful')
+        self.assertFalse(PaymentReconciliationReceipt.objects.filter(payment=tx).exists())
+        with patch('apps.orders.payments._http_json_request', return_value={**proof, 'transaction_id': 'conflicting'}):
+            self.assertContains(self._khalti_callback(tx), 'conflicts with payment history', status_code=409)
+        with patch('apps.orders.payments._http_json_request', return_value={**proof, 'total_amount': 69999}):
+            self.assertContains(self._khalti_callback(tx), 'requires reconciliation', status_code=409)
+        tx.refresh_from_db()
+        self.assertEqual(tx.status, PaymentTransaction.Status.COMPLETED)
+        self.assertEqual(tx.raw_response, original)
+        self.assertEqual(tx.orders.filter(is_paid=True).count(), 2)
+        self.assertEqual(tx.orders.get(pk=order.pk).status, Order.Status.CANCELLED)
+        self.assertEqual(tx.reconciliation_receipt.reason, PaymentReconciliationReceipt.Reason.AMOUNT_MISMATCH_AFTER_SETTLEMENT)
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 10)
+
+    def test_khalti_identifier_collision_rolls_back_checkout_and_conflicting_settlement(self):
+        tx = self._wallet_checkout(two_shops=False)
+        CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=1)
+        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_session(tx.pidx)):
+            self.assertEqual(self.client.post(self.checkout_url, self._checkout_payload('khalti'), format='json').status_code, 502)
+        self.assertEqual(Order.objects.count(), 1)
+        self.assertEqual(CartItem.objects.count(), 1)
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 9)
+        CartItem.objects.all().delete()
+        other = self._wallet_checkout(pidx='other-pidx', two_shops=False)
+        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_proof(tx, total_amount=9999)):
+            self.assertEqual(self._verify(tx).status_code, 409)
+        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_proof(other)):
+            self.assertContains(self._verify(other), 'already associated', status_code=409)
+        other.refresh_from_db()
+        self.assertEqual(other.status, PaymentTransaction.Status.INITIATED)
+        self.assertEqual(other.gateway_ref_id, '')
+        self.assertFalse(other.orders.filter(is_paid=True).exists())
+        self.assertEqual(PaymentReconciliationReceipt.objects.count(), 1)
+
+    def test_esewa_signature_and_amount_rules_preserve_exact_grouped_amounts(self):
+        Product.objects.filter(pk=self.prod1.pk).update(price=Decimal('1000.00'))
+        tx = self._wallet_checkout(method='esewa', two_shops=False)
+        callback = reverse('orders:esewa-callback')
+        invalid_payloads = [
+            self._signed_esewa_callback(tx, '1,00.0'),
+            self._signed_esewa_callback(tx, '1000.0000000000000000001'),
+            self._signed_esewa_callback(tx, '1,000.0', changes={'status': 'PENDING'}),
+            self._signed_esewa_callback(tx, '1,000.0', signed_fields='transaction_code,status,total_amount,transaction_uuid,signed_field_names'),
+            self._signed_esewa_callback(tx, '1,000.0', signed_fields='transaction_code,status,total_amount,transaction_uuid,transaction_uuid,signed_field_names'),
+        ]
+        with patch('apps.orders.payments._http_json_request', return_value=self._esewa_proof(tx)) as upstream:
+            for data in invalid_payloads:
+                self.assertEqual(self.client.get(callback, {'data': data}).status_code, 400)
+            upstream.assert_not_called()
+            valid = self._signed_esewa_callback(tx, '1,000.0')
+            self.assertContains(self.client.get(callback, {'data': valid}), 'Payment Successful')
+        tx.refresh_from_db()
+        self.assertEqual(tx.gateway_ref_id, 'esewa-reference')
+        self.assertTrue(tx.orders.get().is_paid)
+
+    def test_esewa_authoritative_lookup_rejects_wrong_echo_and_binary_float_rounding(self):
+        tx = self._wallet_checkout(method='esewa')
+        for values in (
+            {'transaction_uuid': 'not-this-attempt'}, {'product_code': 'other-merchant'}, {'ref_id': None},
+            {'total_amount': '700.00000000001'}, {'total_amount': True}, {'total_amount': 'NaN'},
+        ):
+            with self.subTest(values=values), patch(
+                'apps.orders.payments._http_json_request', return_value=self._esewa_proof(tx, **values),
+            ):
+                self.assertEqual(self._verify(tx).status_code, 502)
+        raw = json.dumps(self._esewa_proof(tx, total_amount='raw-number')).replace(
+            '"raw-number"', '700.00000000000000001',
+        )
+        with patch('apps.orders.payments.urllib.request.urlopen', return_value=BytesIO(raw.encode())):
+            self.assertEqual(self._verify(tx).status_code, 502)
+        tx.refresh_from_db()
+        self.assertEqual(tx.status, PaymentTransaction.Status.INITIATED)
+        self.assertFalse(PaymentReconciliationReceipt.objects.exists())
+        self.assertFalse(tx.orders.filter(is_paid=True).exists())
+
+    def test_esewa_authoritative_discrepancy_blocks_success_and_payment_bridge(self):
+        tx = self._wallet_checkout(method='esewa')
+        callback = reverse('orders:esewa-callback')
+        data = self._signed_esewa_callback(tx, '699.99')
+        with patch('apps.orders.payments._http_json_request', return_value=self._esewa_proof(tx, total_amount='699.99')) as lookup:
+            self.assertContains(self.client.get(callback, {'data': data}), 'requires reconciliation', status_code=409)
+            self.assertIn('total_amount=700.00', lookup.call_args.args[0])
+        self.assertContains(self._verify(tx), 'requires reconciliation', status_code=409)
+        bridge = self.client.get(reverse('orders:esewa-pay-bridge', args=[tx.transaction_uuid]))
+        self.assertContains(bridge, 'Please do not pay again', status_code=409)
+        self.assertNotContains(bridge, '<form', status_code=409)
+        receipt = PaymentReconciliationReceipt.objects.get(payment=tx)
+        self.assertEqual(receipt.provider_payment_id, tx.transaction_uuid)
+        self.assertEqual(receipt.received_amount, Decimal('699.99'))
+        self.assertFalse(tx.orders.filter(is_paid=True).exists())
+
+    def test_esewa_owner_can_settle_exact_authoritative_amount_without_callback(self):
+        tx = self._wallet_checkout(method='esewa')
+        with patch('apps.orders.payments._http_json_request', return_value=self._esewa_proof(tx)) as lookup:
+            self.assertEqual(self._verify(tx).data['status'], PaymentTransaction.Status.COMPLETED)
+        self.assertIn(f'transaction_uuid={tx.transaction_uuid}', lookup.call_args.args[0])
+        self.assertIn('total_amount=700.00', lookup.call_args.args[0])
+        tx.refresh_from_db()
+        self.assertEqual(tx.gateway_ref_id, 'esewa-reference')
+        self.assertEqual(tx.orders.filter(is_paid=True).count(), 2)
+        self.assertFalse(PaymentReconciliationReceipt.objects.exists())
+
+    def test_legacy_completed_payment_requires_verified_binding_for_successful_retry(self):
+        tx = self._wallet_checkout(method='esewa')
+        tx.orders.update(is_paid=True, payment_status=Order.PaymentStatus.PAID)
+        tx.status = PaymentTransaction.Status.COMPLETED
+        tx.gateway_ref_id = 'esewa-reference'
+        tx.raw_response = {'status': 'COMPLETE'}
+        tx.save(update_fields=['status', 'gateway_ref_id', 'raw_response'])
+        with patch('apps.orders.payments._http_json_request', return_value={'status': 'COMPLETE'}) as lookup:
+            self.assertEqual(self._verify(tx).status_code, 502)
+            lookup.assert_called_once()
+        with patch('apps.orders.payments._http_json_request', return_value=self._esewa_proof(tx)) as lookup:
+            self.assertEqual(self._verify(tx).data['status'], PaymentTransaction.Status.COMPLETED)
+            lookup.assert_called_once()
+        tx.refresh_from_db()
+        self.assertEqual(tx.raw_response, {'status': 'COMPLETE'})
+        self.assertEqual(tx.orders.filter(is_paid=True).count(), 2)
+        self.assertFalse(PaymentReconciliationReceipt.objects.exists())
+
+    def test_legacy_completed_payment_retains_fresh_discrepancy_for_same_reference(self):
+        tx = self._wallet_checkout(method='esewa')
+        tx.orders.update(is_paid=True, payment_status=Order.PaymentStatus.PAID)
+        tx.status = PaymentTransaction.Status.COMPLETED
+        tx.raw_response = {'status': 'COMPLETE'}
+        tx.save(update_fields=['status', 'raw_response'])
+        orders = tx.orders.order_by('pk').values('pk', 'total', 'status', 'payment_status', 'is_paid')
+        prior_orders = list(orders)
+        provider = self._esewa_proof(tx, total_amount='699.99')
+
+        with patch('apps.orders.payments._http_json_request', return_value=provider):
+            for prior_reference in ('', 'different-reference'):
+                with self.subTest(prior_reference=prior_reference):
+                    PaymentTransaction.objects.filter(pk=tx.pk).update(gateway_ref_id=prior_reference)
+                    self.assertNotContains(self._verify(tx), 'requires reconciliation', status_code=409)
+                    self.assertFalse(PaymentReconciliationReceipt.objects.filter(payment=tx).exists())
+
+            PaymentTransaction.objects.filter(pk=tx.pk).update(gateway_ref_id=provider['ref_id'])
+            self.assertContains(self._verify(tx), 'requires reconciliation', status_code=409)
+            receipts = PaymentReconciliationReceipt.objects.filter(payment=tx)
+            receipt = receipts.values().get()
+            self.assertEqual(receipt['reason'], PaymentReconciliationReceipt.Reason.AMOUNT_MISMATCH_AFTER_SETTLEMENT)
+            self.assertEqual(receipt['expected_amount'], Decimal('700.00'))
+            self.assertEqual(receipt['received_amount'], Decimal('699.99'))
+            self.assertEqual(receipt['provider_reference'], provider['ref_id'])
+
+            callback = reverse('orders:esewa-callback')
+            signed = self._signed_esewa_callback(tx, str(tx.amount))
+            self.assertContains(self.client.get(callback, {'data': signed}), 'requires reconciliation', status_code=409)
+            self.assertEqual(receipts.values().get(), receipt)
+
+        tx.refresh_from_db()
+        self.assertEqual(tx.status, PaymentTransaction.Status.COMPLETED)
+        self.assertEqual(tx.gateway_ref_id, provider['ref_id'])
+        self.assertEqual(tx.raw_response, {'status': 'COMPLETE'})
+        self.assertEqual(list(orders.all()), prior_orders)
+        self.prod1.refresh_from_db()
+        self.prod2.refresh_from_db()
+        self.assertEqual((self.prod1.stock, self.prod2.stock), (8, 4))
+
+    def test_reconciliation_admin_view_requires_permission_and_financial_rows_are_read_only(self):
+        tx = self._wallet_checkout()
+        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_proof(tx, total_amount=1)):
+            self.assertEqual(self._verify(tx).status_code, 409)
+        receipt = PaymentReconciliationReceipt.objects.get(payment=tx)
+        list_url = reverse('admin:orders_paymentreconciliationreceipt_changelist')
+        detail_url = reverse('admin:orders_paymentreconciliationreceipt_change', args=[receipt.pk])
+        account = User.objects.create_user(
+            username='wallet-auditor', email='wallet-auditor@example.invalid', is_staff=True,
+        )
+        self.client.force_login(self.seller1)
+        self.assertEqual(self.client.get(detail_url).status_code, 302)
+        self.client.force_login(account)
+        self.assertEqual(self.client.get(detail_url).status_code, 403)
+        account.user_permissions.add(*Permission.objects.filter(content_type__app_label='orders'))
+        self.client.force_login(account)
+        payment_detail_url = reverse('admin:orders_paymenttransaction_change', args=[tx.pk])
+        self.assertNotContains(self.client.get(payment_detail_url), tx.raw_response[KHALTI_SESSION_KEY]['payment_url'])
+        self.assertContains(self.client.get(list_url, {'status__exact': 'pending', 'q': tx.transaction_uuid}), tx.transaction_uuid)
+        self.assertContains(self.client.get(detail_url), 'Expected amount')
+        self.assertEqual(self.client.post(detail_url, {'expected_amount': '0.01'}).status_code, 403)
+        self.assertEqual(self.client.post(reverse('admin:orders_paymentreconciliationreceipt_delete', args=[receipt.pk]), {'post': 'yes'}).status_code, 403)
+        self.assertEqual(self.client.post(reverse('admin:orders_paymenttransaction_change', args=[tx.pk]), {'status': 'completed'}).status_code, 403)
+        wallet_order = tx.orders.first()
+        self.assertEqual(self.client.post(reverse('admin:orders_order_change', args=[wallet_order.pk]), {'is_paid': True}).status_code, 403)
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.expected_amount, Decimal('700.00'))
+        self.assertFalse(tx.orders.filter(is_paid=True).exists())
 
 
 class DeliveryTrackingAPITests(APITestCase):

@@ -61,6 +61,8 @@ export const API_ENDPOINTS = {
   orderCancel: (id: number) => `/api/orders/${id}/cancel/`,
   paymentVerify: (transactionUuid: string) =>
     `/api/orders/payments/${transactionUuid}/verify/`,
+  paymentResume: (transactionUuid: string) =>
+    `/api/orders/payments/${transactionUuid}/resume/`,
   paymentCancel: (transactionUuid: string) =>
     `/api/orders/payments/${transactionUuid}/cancel/`,
   DELIVERY_PARTNERS: '/api/orders/delivery-partners/',

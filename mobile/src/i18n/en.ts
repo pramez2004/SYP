@@ -487,15 +487,33 @@ export const en = {
     paymentSuccessMessage:
       'Your {gateway} payment was verified and your order is confirmed.',
     paymentStillPending:
-      'Payment is still pending. Complete it in your browser, then tap Verify Payment again.',
+      'Payment is still pending. Check the status before trying to pay again.',
     paymentFailedMessage:
-      'Payment was not completed. You can reopen the payment page or cancel this payment.',
+      'This attempt is marked failed. Check its status if you need to confirm whether funds were received.',
     paymentVerifyError: 'Could not verify payment right now. Please try again.',
     paymentCanceledTitle: 'Payment Cancelled',
     paymentCanceledMessage:
       'Unpaid order was cancelled and item stock has been restored.',
     paymentOpenUrlFailed:
-      'Could not open browser automatically. Tap Reopen Payment Page below.',
+      'Could not open the payment page. Check the payment status before trying again.',
+    paymentReceivedTitle: 'Payment received',
+    paymentReconciliationInstructions:
+      'Your payment is awaiting manual review. Please do not pay again. Contact Chaad Baad support if you need help.',
+    paymentReceiptPreviouslyConfirmedTitle: 'Payment receipt previously confirmed',
+    paymentReceiptPreviouslyConfirmedInstructions:
+      'The last confirmed status showed your payment was received and awaiting manual review. Please do not pay again.',
+    paymentReceiptRefreshFailed:
+      'We could not refresh your payment status. Please keep the payment on hold and try checking its status again.',
+    paymentReceiptStatusConflict:
+      'The latest status did not confirm the recorded receipt. Please do not pay again. Contact Chaad Baad support for help.',
+    paymentRecoveryTitle: 'Check payment status',
+    paymentRecoveryInstructions:
+      'Confirm this payment’s status before trying to pay again.',
+    paymentRecoveryStorageError:
+      'Payment recovery is unavailable. Try again before starting a wallet payment.',
+    paymentViewOrders: 'View orders',
+    paymentPreviousTitle: 'Previous wallet payments',
+    paymentPreviousAction: 'Check payment {reference}',
     gatewayUnavailableTitle: '{gateway} Unavailable',
     gatewayUnavailableMessage:
       '{gateway} payment is currently unavailable. Your cart is safe — please choose eSewa or Cash on Delivery.',

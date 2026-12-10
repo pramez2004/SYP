@@ -2,6 +2,12 @@ from django.db import models
 from django.conf import settings
 
 
+# Match any non-whitespace character, with the same explicit set on SQLite and PostgreSQL.
+PROVIDER_IDENTIFIER_ASSIGNED = '[^\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]'
+KHALTI_PIDX_CONSTRAINT = 'orders_khalti_pidx_assigned_uniq'
+KHALTI_REFERENCE_CONSTRAINT = 'orders_khalti_ref_assigned_uniq'
+
+
 class Order(models.Model):
     """
     A customer order for puja items.
@@ -207,9 +213,60 @@ class PaymentTransaction(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['pidx'],
+                condition=models.Q(gateway='khalti', pidx__regex=PROVIDER_IDENTIFIER_ASSIGNED),
+                name=KHALTI_PIDX_CONSTRAINT,
+            ),
+            models.UniqueConstraint(
+                fields=['gateway_ref_id'],
+                condition=models.Q(gateway='khalti', gateway_ref_id__regex=PROVIDER_IDENTIFIER_ASSIGNED),
+                name=KHALTI_REFERENCE_CONSTRAINT,
+            ),
+        ]
 
     def __str__(self):
         return f"{self.gateway}:{self.transaction_uuid} ({self.status})"
+
+
+class PaymentReconciliationReceipt(models.Model):
+    """Verified funds held for review separately from the order's allocated payment."""
+
+    class Reason(models.TextChoices):
+        CANCELED_CHECKOUT = 'canceled_checkout', 'Canceled checkout'
+        AMOUNT_MISMATCH = 'amount_mismatch', 'Amount mismatch'
+        AMOUNT_MISMATCH_AFTER_SETTLEMENT = 'amount_mismatch_after_settlement', 'Amount mismatch after settlement'
+
+    class Status(models.TextChoices):
+        PENDING = 'pending', 'Pending review'
+
+    payment = models.OneToOneField(
+        PaymentTransaction, on_delete=models.PROTECT, related_name='reconciliation_receipt',
+    )
+    gateway = models.CharField(max_length=20, choices=PaymentTransaction.Gateway.choices)
+    provider_payment_id = models.CharField(max_length=120)
+    provider_reference = models.CharField(max_length=120)
+    currency = models.CharField(max_length=3, default='NPR')
+    expected_amount = models.DecimalField(max_digits=10, decimal_places=2)
+    received_amount = models.DecimalField(max_digits=20, decimal_places=2)
+    verified_at = models.DateTimeField()
+    reason = models.CharField(max_length=40, choices=Reason.choices)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    order_snapshot = models.JSONField()
+    verification_evidence = models.JSONField()
+
+    class Meta:
+        ordering = ['-verified_at', '-id']
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(expected_amount__gt=0, received_amount__gt=0, currency='NPR'),
+                name='orders_receipt_amounts_and_currency',
+            ),
+        ]
+
+    def __str__(self):
+        return f'Reconciliation receipt for {self.payment.transaction_uuid}'
 
 
 class OrderItem(models.Model):

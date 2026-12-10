@@ -394,8 +394,7 @@ export interface PaymentSessionInfo {
   gateway: 'esewa' | 'khalti';
   amount: string;
   status: string;
-  payment_url: string;
-  pidx?: string;
+  payment_url: string | null;
 }
 
 export interface PaymentVerifyResponse {
@@ -404,7 +403,6 @@ export interface PaymentVerifyResponse {
   amount: string;
   status: string;
   gateway_ref_id: string;
-  pidx: string;
   orders: OrderSummary[];
 }
 
@@ -414,6 +412,10 @@ export interface PaymentCancelResponse {
   status: string;
   orders: OrderSummary[];
 }
+
+export type PaymentResumeResponse =
+  | { status: 'resumable'; payment_url: string }
+  | { status: 'completed' };
 
 export interface OrderSummary {
   id: number;

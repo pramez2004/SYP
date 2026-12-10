@@ -15,6 +15,7 @@ import {
   OrderTrackingEvent,
   OrderTrackingResponse,
   PaymentCancelResponse,
+  PaymentResumeResponse,
   PaymentVerifyResponse,
   RiderDeliveryOrder,
   RiderGpsResponse,
@@ -132,6 +133,13 @@ export async function cancelPayment(
 ): Promise<PaymentCancelResponse> {
   const { data } = await apiClient.post<PaymentCancelResponse>(
     API_ENDPOINTS.paymentCancel(transactionUuid),
+  );
+  return data;
+}
+
+export async function resumePayment(transactionUuid: string): Promise<PaymentResumeResponse> {
+  const { data } = await apiClient.post<PaymentResumeResponse>(
+    API_ENDPOINTS.paymentResume(transactionUuid),
   );
   return data;
 }
