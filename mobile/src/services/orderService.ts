@@ -10,7 +10,6 @@ import {
   GpsCoordinates,
   OrderDetail,
   OrderQueryParams,
-  OrderStatus,
   OrderSummary,
   OrderTrackingEvent,
   OrderTrackingResponse,
@@ -20,6 +19,7 @@ import {
   RiderDeliveryOrder,
   RiderGpsResponse,
   RiderProfile,
+  SellerOrderStatus,
 } from '../types/api';
 
 interface PaginatedResponse<T> {
@@ -105,13 +105,28 @@ export async function getSellerOrdersWithDetails(
 
 export async function updateOrderStatus(
   id: number,
-  nextStatus: OrderStatus,
+  nextStatus: SellerOrderStatus,
 ): Promise<OrderDetail> {
   const { data } = await apiClient.post<OrderDetail>(
     API_ENDPOINTS.orderUpdateStatus(id),
     { status: nextStatus },
   );
   return data;
+}
+
+export async function completeShopPickup(
+  id: number,
+  payload: { cod_collected?: true },
+): Promise<OrderDetail> {
+  const { data } = await apiClient.post<OrderDetail>(
+    `${API_ENDPOINTS.orderDetail(id)}complete-pickup/`,
+    payload,
+  );
+  return data;
+}
+
+export function requiresCodCollection(order: { payment_method?: string; is_paid: boolean }): boolean {
+  return !order.is_paid && (order.payment_method === 'cod' || order.payment_method === 'cash_on_delivery');
 }
 
 export async function cancelOrder(id: number): Promise<OrderDetail> {

@@ -221,6 +221,24 @@ export type OrderStatus =
   | 'delivered'
   | 'cancelled';
 
+export type SellerOrderStatus = Extract<OrderStatus, 'confirmed' | 'packed' | 'cancelled'>;
+
+export type OrderAction =
+  | 'confirm'
+  | 'pack'
+  | 'cancel'
+  | 'assign_rider'
+  | 'pickup'
+  | 'deliver'
+  | 'complete_pickup';
+
+export type OrderActionHold = 'payment_pending' | 'reconciliation_required' | 'review_required';
+
+interface OrderActionAvailability {
+  allowed_actions?: OrderAction[];
+  action_hold?: OrderActionHold | null;
+}
+
 export interface CartItem {
   id: number;
   product: number;
@@ -334,7 +352,7 @@ export interface ShopLocation {
   longitude: number | null;
 }
 
-export interface OrderTrackingResponse {
+export interface OrderTrackingResponse extends OrderActionAvailability {
   order_id: number;
   status: OrderStatus;
   fulfillment_type: FulfillmentType;
@@ -354,7 +372,7 @@ export interface OrderTrackingResponse {
   delivery_otp: string | null;
 }
 
-export interface RiderDeliveryOrder {
+export interface RiderDeliveryOrder extends OrderActionAvailability {
   id: number;
   status: OrderStatus;
   shop: number;
@@ -417,7 +435,7 @@ export type PaymentResumeResponse =
   | { status: 'resumable'; payment_url: string }
   | { status: 'completed' };
 
-export interface OrderSummary {
+export interface OrderSummary extends OrderActionAvailability {
   id: number;
   status: OrderStatus;
   shop_name: string;
@@ -439,7 +457,7 @@ export interface OrderSummary {
   delivery_partner_summary?: DeliveryPartnerSummary | null;
 }
 
-export interface OrderDetail {
+export interface OrderDetail extends OrderActionAvailability {
   id: number;
   status: OrderStatus;
   customer_name: string;

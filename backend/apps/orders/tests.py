@@ -6,15 +6,18 @@ from io import BytesIO, StringIO
 from unittest.mock import patch
 from urllib.parse import urlencode
 from django.conf import settings
+from django.core.cache.backends.locmem import LocMemCache
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.management import call_command
+from django.db import IntegrityError, transaction
 from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.test import APITestCase
+from rest_framework.throttling import ScopedRateThrottle
 
 from apps.authentication.models import DeliveryPartnerProfile
 from apps.festivals.models import Festival
@@ -557,7 +560,7 @@ class OrdersAPITests(APITestCase):
 
     def test_status_progression_invalid_transitions_and_cancel_stock_restoration(self):
         """
-        - Forward transitions placed -> confirmed -> packed -> out_for_delivery -> delivered succeed.
+        - Seller confirms and packs. Assigned rider completes delivery after pickup and PIN.
         - delivered sets delivered_at and is_paid=True; terminal states reject further changes.
         - Customer cancels placed order cleanly (restores stock once; 2nd cancel -> 400).
         - Seller cancels confirmed order cleanly (restores stock once).
@@ -581,7 +584,7 @@ class OrdersAPITests(APITestCase):
             product_name=self.prod1.name_en,
             unit_price=self.prod1.price,
             quantity=3,
-            line_total='300.00',
+            line_total='300.00', reservation_state=OrderItem.ReservationState.RESERVED,
         )
 
         update_status_url = reverse('orders:order-update-status', kwargs={'pk': order.pk})
@@ -640,18 +643,28 @@ class OrdersAPITests(APITestCase):
             self.client.post(update_status_url, {'status': 'cancelled'}).status_code,
             status.HTTP_400_BAD_REQUEST,
         )
-        self.assertEqual(
-            self.client.post(update_status_url, {'status': 'out_for_delivery'}).status_code,
-            status.HTTP_200_OK,
-        )
-        res_deliv = self.client.post(update_status_url, {'status': 'delivered'})
+        for target in ('out_for_delivery', 'delivered'):
+            self.assertEqual(self.client.post(update_status_url, {'status': target}).status_code, 400)
+        call_command('seed_riders', stdout=StringIO())
+        rider = User.objects.get(username='rider_damak')
+        self.assertEqual(self.client.post(
+            reverse('orders:order-assign-rider', args=[order.pk]), {'rider_id': rider.pk},
+        ).status_code, 200)
+        order.refresh_from_db()
+        self.client.force_authenticate(user=rider)
+        self.assertEqual(self.client.post(reverse('orders:order-rider-pickup', args=[order.pk])).status_code, 200)
+        res_deliv = self.client.post(reverse('orders:order-rider-deliver', args=[order.pk]),
+                                     {'otp': order.delivery_otp, 'cod_collected': True}, format='json')
         self.assertEqual(res_deliv.status_code, status.HTTP_200_OK)
         order.refresh_from_db()
         self.assertEqual(order.status, Order.Status.DELIVERED)
         self.assertTrue(order.is_paid)
         self.assertIsNotNone(order.delivered_at)
 
+        self.assertEqual(order.items.get().reservation_state, OrderItem.ReservationState.CONSUMED)
+
         # Terminal delivered -> cancelled rejected
+        self.client.force_authenticate(user=self.seller1)
         self.assertEqual(
             self.client.post(update_status_url, {'status': 'cancelled'}).status_code,
             status.HTTP_400_BAD_REQUEST,
@@ -674,7 +687,7 @@ class OrdersAPITests(APITestCase):
             product_name=self.prod1.name_en,
             unit_price=self.prod1.price,
             quantity=2,
-            line_total='200.00',
+            line_total='200.00', reservation_state=OrderItem.ReservationState.RESERVED,
         )
         self.client.force_authenticate(user=self.customer1)
         cust_cancel_url = reverse('orders:order-cancel', kwargs={'pk': order_cust_cancel.pk})
@@ -704,7 +717,7 @@ class OrdersAPITests(APITestCase):
             product_name=self.prod1.name_en,
             unit_price=self.prod1.price,
             quantity=1,
-            line_total='100.00',
+            line_total='100.00', reservation_state=OrderItem.ReservationState.RESERVED,
         )
         self.client.force_authenticate(user=self.seller1)
         seller_cancel_url = reverse('orders:order-update-status', kwargs={'pk': order_seller_cancel.pk})
@@ -1686,6 +1699,80 @@ class PaymentGatewayAPITests(APITestCase):
         self.assertFalse(tx.orders.filter(is_paid=True).exists())
         self.assertEqual(PaymentTransaction.objects.count(), 1)
 
+    def test_legacy_reservations_block_new_wallet_payment_actions_and_keep_receipts_verifiable(self):
+        for gateway in ('esewa', 'khalti'):
+            for mixed in (False, True):
+                with self.subTest(gateway=gateway, mixed=mixed):
+                    tx = self._wallet_checkout(method=gateway, pidx=f'{gateway}-{mixed}', two_shops=mixed)
+                    lines = OrderItem.objects.filter(order__in=tx.orders.all()).order_by('pk')
+                    # One shop in the mixed checkout still has a valid reservation.
+                    lines.filter(order=tx.orders.get(shop=self.shop1)).update(reservation_state=None)
+                    self.assertEqual(set(lines.values_list('reservation_state', flat=True)),
+                                     {None, 'reserved'} if mixed else {None})
+                    payment_before = PaymentTransaction.objects.values().get(pk=tx.pk)
+                    orders_before = list(tx.orders.order_by('pk').values())
+                    lines_before = list(lines.values())
+                    stock_before = list(Product.objects.order_by('pk').values_list('pk', 'stock'))
+                    with patch('apps.orders.payments._http_json_request') as provider:
+                        if gateway == 'esewa':
+                            response = self.client.get(reverse('orders:esewa-pay-bridge', args=[tx.transaction_uuid]))
+                            self.assertNotContains(response, '<form', status_code=409)
+                        else:
+                            response = self._resume(tx)
+                            self.assertEqual(response.status_code, 409)
+                            self.assertEqual(set(response.data), {'detail'})
+                            self.assertNotIn(tx.pidx, response.content.decode())
+                        provider.assert_not_called()
+                    self.assertEqual(PaymentTransaction.objects.values().get(pk=tx.pk), payment_before)
+                    self.assertEqual(list(tx.orders.order_by('pk').values()), orders_before)
+                    self.assertEqual(list(lines.values()), lines_before)
+                    self.assertEqual(list(Product.objects.order_by('pk').values_list('pk', 'stock')), stock_before)
+                    self.assertFalse(PaymentReconciliationReceipt.objects.filter(payment=tx).exists())
+
+                    # Previously sent wallet funds still follow authoritative verification.
+                    reference = f'legacy-{gateway}-{mixed}'
+                    if gateway == 'esewa':
+                        proof = self._esewa_proof(tx, ref_id=reference, total_amount='699.99' if mixed else str(tx.amount))
+                    else:
+                        proof = self._khalti_proof(
+                            tx, transaction_id=reference, total_amount=69999 if mixed else int(tx.amount * 100),
+                        )
+                    with patch('apps.orders.payments._http_json_request', return_value=proof) as provider:
+                        verified = self._verify(tx)
+                        provider.assert_called_once()
+                    if mixed:
+                        self.assertEqual(verified.status_code, 409)
+                        self.assertEqual(verified.data['code'], 'payment_reconciliation_required')
+                        self.assertEqual(tx.reconciliation_receipt.provider_reference, reference)
+                        self.assertEqual(list(tx.orders.order_by('pk').values()), orders_before)
+                    else:
+                        self.assertEqual(verified.status_code, 200)
+                        self.assertEqual(verified.data['status'], 'completed')
+                        self.assertTrue(tx.orders.get().is_paid)
+                    self.assertEqual(list(lines.values()), lines_before)
+                    self.assertEqual(list(Product.objects.order_by('pk').values_list('pk', 'stock')), stock_before)
+
+    def test_khalti_resume_rechecks_reservations_before_releasing_url(self):
+        tx = self._wallet_checkout()
+        line = OrderItem.objects.filter(order__in=tx.orders.all()).order_by('pk').first()
+        payment_before = PaymentTransaction.objects.values().get(pk=tx.pk)
+
+        def change_reservation_during_lookup(*args, **kwargs):
+            OrderItem.objects.filter(pk=line.pk).update(reservation_state=None)
+            return self._khalti_initiated(tx)
+
+        with patch('apps.orders.payments._http_json_request', side_effect=change_reservation_during_lookup) as provider:
+            response = self._resume(tx)
+        provider.assert_called_once()
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(set(response.data), {'detail'})
+        self.assertEqual(PaymentTransaction.objects.values().get(pk=tx.pk), payment_before)
+        self.assertFalse(tx.orders.filter(is_paid=True).exists())
+        self.assertFalse(PaymentReconciliationReceipt.objects.filter(payment=tx).exists())
+        self.prod1.refresh_from_db()
+        self.prod2.refresh_from_db()
+        self.assertEqual((self.prod1.stock, self.prod2.stock), (8, 4))
+
     def _esewa_proof(self, tx, **changes):
         return {
             'status': 'COMPLETE', 'product_code': settings.ESEWA_PRODUCT_CODE,
@@ -1843,7 +1930,14 @@ class PaymentGatewayAPITests(APITestCase):
         tx.refresh_from_db()
         original = tx.raw_response
         order = tx.orders.get(shop=self.shop1)
-        self.assertEqual(self.client.post(reverse('orders:order-cancel', args=[order.pk])).status_code, 200)
+        self.assertEqual(self.client.post(reverse('orders:order-cancel', args=[order.pk])).status_code, 409)
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 8)
+        self.assertEqual(order.items.get().reservation_state, OrderItem.ReservationState.RESERVED)
+        # Materialize existing legacy cancellation history without invoking a new cancellation.
+        Order.objects.filter(pk=order.pk).update(status=Order.Status.CANCELLED)
+        order.items.update(reservation_state=None)
+        Product.objects.filter(pk=self.prod1.pk).update(stock=10)
         with patch('apps.orders.payments._http_json_request', return_value=proof):
             self.assertContains(self._khalti_callback(tx), 'Payment Successful')
         self.assertFalse(PaymentReconciliationReceipt.objects.filter(payment=tx).exists())
@@ -1859,6 +1953,34 @@ class PaymentGatewayAPITests(APITestCase):
         self.assertEqual(tx.reconciliation_receipt.reason, PaymentReconciliationReceipt.Reason.AMOUNT_MISMATCH_AFTER_SETTLEMENT)
         self.prod1.refresh_from_db()
         self.assertEqual(self.prod1.stock, 10)
+
+    def test_pending_reconciliation_holds_active_order_and_rejects_seller_or_buyer_cancellation(self):
+        tx = self._wallet_checkout(two_shops=False)
+        order = tx.orders.get()
+        self.client.force_authenticate(self.seller1)
+        confirm = reverse('orders:order-update-status', args=[order.pk])
+        before = self.client.post(confirm, {'status': 'confirmed'})
+        self.assertEqual(before.status_code, 409)
+        self.assertEqual(before.json()['code'], 'payment_pending')
+        self.client.force_authenticate(self.customer1)
+        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_proof(tx, total_amount=9999)):
+            self.assertEqual(self._verify(tx).status_code, 409)
+        self.assertEqual(self.client.post(reverse('orders:order-cancel', args=[order.pk])).status_code, 409)
+        visible = self.client.get(reverse('orders:order-detail', args=[order.pk]))
+        self.assertEqual(visible.data['action_hold'], 'reconciliation_required')
+        self.assertEqual(visible.data['allowed_actions'], [])
+        self.assertNotIn('verification_evidence', visible.data)
+        self.client.force_authenticate(self.seller1)
+        for target in ('confirmed', 'cancelled'):
+            denied = self.client.post(confirm, {'status': target})
+            self.assertEqual(denied.status_code, 409)
+            self.assertEqual(denied.json()['code'], 'reconciliation_required')
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.PLACED)
+        self.assertFalse(order.is_paid)
+        self.assertEqual(order.items.get().reservation_state, 'reserved')
+        self.prod1.refresh_from_db()
+        self.assertEqual(self.prod1.stock, 9)
 
     def test_khalti_identifier_collision_rolls_back_checkout_and_conflicting_settlement(self):
         tx = self._wallet_checkout(two_shops=False)
@@ -2116,6 +2238,15 @@ class DeliveryTrackingAPITests(APITestCase):
         )
         self.assertEqual(checkout_res.status_code, status.HTTP_201_CREATED)
         order_id = checkout_res.data['orders'][0]['id']
+        if payment_method == 'esewa':
+            attempt = PaymentTransaction.objects.get(orders=order_id)
+            proof = {
+                'transaction_uuid': attempt.transaction_uuid, 'product_code': settings.ESEWA_PRODUCT_CODE,
+                'status': 'COMPLETE', 'ref_id': 'demo-verified-reference', 'total_amount': str(attempt.amount),
+            }
+            with patch('apps.orders.payments._http_json_request', return_value=proof):
+                verified = self.client.post(reverse('orders:payment-verify', args=[attempt.transaction_uuid]))
+            self.assertEqual(verified.status_code, 200, verified.data)
 
         self.client.force_authenticate(self.seller)
         update_url = reverse('orders:order-update-status', kwargs={'pk': order_id})
@@ -2391,11 +2522,12 @@ class DeliveryTrackingAPITests(APITestCase):
         self.assertEqual(cust_track.data['delivery_partner']['id'], damak_rider.id)
         self.assertEqual(cust_track.data['fulfillment_method'], 'delivery')
 
-        # Admin sees OTP
+        # Administrators can track the order without the buyer's PIN.
         self.client.force_authenticate(self.admin)
         admin_track = self.client.get(tracking_url)
         self.assertEqual(admin_track.status_code, status.HTTP_200_OK)
-        self.assertEqual(admin_track.data['delivery_otp'], otp)
+        self.assertIsNone(admin_track.data['delivery_otp'])
+        self.assertIn('no-store', cust_track.headers['Cache-Control'])
 
         # Rider profile & availability update
         self.client.force_authenticate(damak_rider)
@@ -2505,9 +2637,7 @@ class DeliveryTrackingAPITests(APITestCase):
         damak_rider = User.objects.get(username='rider_damak')
 
         order = self._create_packed_order(payment_method='esewa')
-        order.payment_status = Order.PaymentStatus.PAID
-        order.is_paid = True
-        order.save(update_fields=['payment_status', 'is_paid', 'updated_at'])
+        self.assertTrue(order.is_paid)
 
         self.client.force_authenticate(self.seller)
         self.assertEqual(
@@ -2588,3 +2718,138 @@ class DeliveryTrackingAPITests(APITestCase):
         self.client.force_authenticate(self.seller)
         blocked_res = self.client.post(assign_url, {'rider_id': itahari_rider.id}, format='json')
         self.assertEqual(blocked_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_shop_pickup_is_actor_specific_and_records_cod_collection_once(self):
+        order = self._create_packed_order(fulfillment_type='pickup')
+        complete_url = reverse('orders:order-complete-pickup', args=[order.pk])
+        self.assertEqual(self.client.post(complete_url).status_code, 400)
+        self.assertEqual(order.items.get().reservation_state, OrderItem.ReservationState.RESERVED)
+        foreign_seller = User.objects.create_user(username='pickup-outsider', role='seller')
+        self.client.force_authenticate(foreign_seller)
+        self.assertEqual(self.client.post(complete_url, {'cod_collected': True}).status_code, 403)
+        self.client.force_authenticate(self.seller)
+        detail = self.client.get(reverse('orders:order-detail', args=[order.pk]))
+        self.assertEqual(detail.data['allowed_actions'], ['complete_pickup'])
+        handoff = self.client.post(complete_url, {'cod_collected': True}, format='json')
+        self.assertEqual(handoff.status_code, 200)
+        self.assertEqual(handoff.data['status'], 'delivered')
+        self.assertTrue(handoff.data['is_paid'])
+        self.assertEqual(handoff.data['allowed_actions'], [])
+        self.assertEqual(self.client.post(complete_url, {'cod_collected': True}).status_code, 400)
+        event = order.tracking_events.get(event_type=OrderTrackingEvent.EventType.DELIVERED)
+        self.assertEqual(event.actor_id, self.seller.pk)
+        self.assertIn('collection confirmed', event.description)
+        self.assertEqual(order.items.get().reservation_state, OrderItem.ReservationState.CONSUMED)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 18)
+
+    def test_standard_delivery_cannot_be_reclassified_as_shop_pickup(self):
+        order = self._create_packed_order()
+        response = self.client.post(
+            reverse('orders:order-complete-pickup', args=[order.pk]),
+            {'fulfillment_type': 'pickup', 'cod_collected': True}, format='json',
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.client.patch(reverse('orders:order-detail', args=[order.pk]), {
+            'fulfillment_type': 'pickup',
+        }).status_code, 405)
+        order.refresh_from_db()
+        self.assertEqual(order.fulfillment_type, Order.FulfillmentType.DELIVERY)
+        self.assertEqual(order.status, Order.Status.PACKED)
+        self.assertFalse(order.is_paid)
+        self.assertEqual(order.items.get().reservation_state, OrderItem.ReservationState.RESERVED)
+
+    def test_reservation_evidence_is_required_and_database_rejects_invalid_shape(self):
+        order = self._create_packed_order(fulfillment_type='pickup')
+        line = order.items.get()
+        for values in ({'reservation_state': 'invalid'}, {'product': None}, {'quantity': 0}):
+            with self.subTest(values=values), self.assertRaises(IntegrityError), transaction.atomic():
+                OrderItem.objects.filter(pk=line.pk).update(**values)
+        line.refresh_from_db()
+        self.assertEqual((line.reservation_state, line.product_id, line.quantity), ('reserved', self.product.pk, 2))
+        # The historical fixture intentionally has no verifiable reservation marker.
+        OrderItem.objects.filter(pk=line.pk).update(reservation_state=None)
+        complete = reverse('orders:order-complete-pickup', args=[order.pk])
+        result = self.client.post(complete, {'cod_collected': True})
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(result.json()['code'], 'review_required')
+        detail = self.client.get(reverse('orders:order-detail', args=[order.pk]))
+        self.assertEqual(detail.data['allowed_actions'], [])
+        self.assertEqual(detail.data['action_hold'], 'review_required')
+        self.client.force_authenticate(self.customer)
+        order.status = Order.Status.PLACED
+        order.save(update_fields=['status'])
+        self.assertEqual(self.client.post(reverse('orders:order-cancel', args=[order.pk])).status_code, 409)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 18)
+        self.assertIsNone(order.items.get().reservation_state)
+        self.assertFalse(order.tracking_events.filter(event_type__in=['delivered', 'cancelled']).exists())
+
+    def test_wallet_pickup_fulfills_without_rewriting_verified_financial_evidence(self):
+        order = self._create_packed_order(payment_method='esewa', fulfillment_type='pickup')
+        attempt = PaymentTransaction.objects.get(orders=order)
+        proof = attempt.raw_response
+        result = self.client.post(reverse('orders:order-complete-pickup', args=[order.pk]), {
+            'cod_collected': True,
+        }, format='json')
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(order.items.get().reservation_state, 'consumed')
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.raw_response, proof)
+        self.assertNotIn('collection confirmed', order.tracking_events.get(event_type='delivered').description)
+
+    def test_invalid_and_leading_zero_delivery_pins_do_not_mutate_wallet_or_stock(self):
+        order = self._create_packed_order(payment_method='esewa')
+        call_command('seed_riders', stdout=StringIO())
+        rider = User.objects.get(username='rider_damak')
+        self.assertEqual(self.client.post(
+            reverse('orders:order-assign-rider', args=[order.pk]), {'rider_id': rider.pk},
+        ).status_code, 200)
+        Order.objects.filter(pk=order.pk).update(delivery_otp='0427')
+        self.client.force_authenticate(rider)
+        self.assertEqual(self.client.post(reverse('orders:order-rider-pickup', args=[order.pk])).status_code, 200)
+        complete = reverse('orders:order-rider-deliver', args=[order.pk])
+        for payload in ({}, {'otp': '427'}, {'otp': '०४२७'}, {'otp': ' 0427'}, {'otp': '0042'}):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.client.post(complete, payload, format='json').status_code, 400)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.OUT_FOR_DELIVERY)
+        self.assertEqual(order.items.get().reservation_state, 'reserved')
+        self.assertEqual(self.client.post(complete, {'otp': '0427'}, format='json').status_code, 200)
+        self.assertEqual(order.items.get().reservation_state, 'consumed')
+        self.client.force_authenticate(self.customer)
+        tracked = self.client.get(reverse('orders:order-tracking', args=[order.pk]))
+        self.assertIsNone(tracked.data['delivery_otp'])
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 18)
+
+    def test_delivery_pin_throttle_rejects_retry_without_changing_order(self):
+        order = self._create_packed_order()
+        call_command('seed_riders', stdout=StringIO())
+        rider = User.objects.get(username='rider_damak')
+        self.assertEqual(self.client.post(
+            reverse('orders:order-assign-rider', args=[order.pk]), {'rider_id': rider.pk},
+        ).status_code, 200)
+        Order.objects.filter(pk=order.pk).update(delivery_otp='3176')
+        self.client.force_authenticate(rider)
+        self.assertEqual(self.client.post(reverse('orders:order-rider-pickup', args=[order.pk])).status_code, 200)
+        complete = reverse('orders:order-rider-deliver', args=[order.pk])
+        private_cache = LocMemCache('delivery-throttle-regression', {})
+        private_cache.clear()
+        with (
+            patch.object(ScopedRateThrottle, 'cache', private_cache),
+            patch.object(ScopedRateThrottle, 'THROTTLE_RATES', {'delivery_pin': '2/minute'}),
+        ):
+            for _ in range(2):
+                rejected = self.client.post(complete, {'otp': '1122'}, format='json')
+                self.assertEqual(rejected.status_code, 400)
+                self.assertNotIn('1122', rejected.content.decode())
+            result = self.client.post(complete, {'otp': '3176', 'cod_collected': True}, format='json')
+            self.assertEqual(result.status_code, 429)
+            self.assertGreater(int(result.headers['Retry-After']), 0)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.OUT_FOR_DELIVERY)
+        self.assertFalse(order.is_paid)
+        self.assertIsNone(order.delivered_at)
+        self.assertEqual(order.items.get().reservation_state, 'reserved')
+        self.assertFalse(order.tracking_events.filter(event_type='delivered').exists())

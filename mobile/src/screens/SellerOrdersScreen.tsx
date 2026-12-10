@@ -50,14 +50,17 @@ import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import {
   assignRider,
+  completeShopPickup,
   fetchDeliveryPartners,
   getSellerOrdersWithDetails,
+  requiresCodCollection,
   updateOrderStatus,
 } from '../services/orderService';
 import {
   DeliveryPartnerOption,
   OrderDetail,
   OrderStatus,
+  SellerOrderStatus,
 } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
@@ -124,6 +127,7 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
   };
 
   const openDispatchSheet = async (order: OrderDetail) => {
+    if (!order.allowed_actions?.includes('assign_rider')) return;
     setDispatchOrder(order);
     setRiderCityScope('city');
     setRiders([]);
@@ -149,7 +153,7 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
   const handleAssignRider = async (
     payload: { rider_id?: number; auto_assign?: boolean },
   ) => {
-    if (!dispatchOrder) {
+    if (!dispatchOrder?.allowed_actions?.includes('assign_rider') || autoAssigning || assigningRiderId !== null) {
       return;
     }
     const previousRiderId = dispatchOrder.delivery_partner_summary?.id;
@@ -181,9 +185,16 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
       );
       await loadOrders();
     } catch (error) {
-      setRidersError(
-        extractReadableError(error, t.common.error, t.common.networkError),
-      );
+      const message = extractReadableError(error, t.common.error, t.common.networkError);
+      const updatedOrders = await loadOrders();
+      if (updatedOrders && !updatedOrders.some(
+        (order) => order.id === dispatchOrder.id && order.allowed_actions?.includes('assign_rider'),
+      )) {
+        setDispatchOrder(null);
+        setActionError(message);
+      } else {
+        setRidersError(message);
+      }
     } finally {
       setAutoAssigning(false);
       setAssigningRiderId(null);
@@ -214,6 +225,7 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
         selectedStatus ? { status: selectedStatus } : undefined,
       );
       setOrders(data);
+      return data;
     } catch (error) {
       setErrorMessage(
         extractReadableError(error, t.common.loadFailed, t.common.networkError),
@@ -239,12 +251,17 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
     loadOrders();
   };
 
-  const applyTransition = async (order: OrderDetail, nextStatus: OrderStatus) => {
+  const updateOrder = async (
+    order: OrderDetail,
+    nextStatus: OrderStatus,
+    submit: () => Promise<OrderDetail>,
+  ) => {
+    if (updatingId !== null) return;
     setUpdatingId(order.id);
     setActionError('');
     setActionFeedback('');
     try {
-      await updateOrderStatus(order.id, nextStatus);
+      await submit();
       setActionFeedback(
         t.orders.statusUpdatedSuccess
           .replace('{id}', String(order.id))
@@ -255,9 +272,16 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
       setActionError(
         extractReadableError(error, t.common.error, t.common.networkError),
       );
+      await loadOrders();
     } finally {
       setUpdatingId(null);
     }
+  };
+
+  const applyTransition = (order: OrderDetail, nextStatus: SellerOrderStatus) => {
+    const action = nextStatus === 'confirmed' ? 'confirm' : nextStatus === 'packed' ? 'pack' : 'cancel';
+    if (!order.allowed_actions?.includes(action)) return;
+    return updateOrder(order, nextStatus, () => updateOrderStatus(order.id, nextStatus));
   };
 
   const confirmCancelOrder = (order: OrderDetail) => {
@@ -270,6 +294,31 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
           text: t.orders.cancelOrder,
           style: 'destructive',
           onPress: () => applyTransition(order, 'cancelled'),
+        },
+      ],
+    );
+  };
+
+  const confirmShopPickup = (order: OrderDetail) => {
+    if (!order.allowed_actions?.includes('complete_pickup') || updatingId !== null) return;
+    const needsCash = requiresCodCollection(order);
+    const orderId = language === 'ne' ? toNepaliDigits(order.id) : String(order.id);
+    const message = needsCash
+      ? t.orders.confirmPickupCashMessage.replace(
+          '{amount}', formatCurrencyNPR(order.total, t.marketplace.currencyPrefix, language),
+        )
+      : t.orders.confirmPickupHandoffMessage;
+    Alert.alert(
+      t.orders.completeShopPickup,
+      message.replace('{id}', orderId),
+      [
+        { text: t.common.cancel, style: 'cancel' },
+        {
+          text: needsCash ? t.orders.confirmPickupCashAndHandoff : t.orders.confirmPickupHandoff,
+          onPress: () => updateOrder(
+            order, 'delivered',
+            () => completeShopPickup(order.id, needsCash ? { cod_collected: true } : {}),
+          ),
         },
       ],
     );
@@ -365,6 +414,11 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
         }
         renderItem={({ item }) => {
           const isBusy = updatingId === item.id;
+          const actions = item.allowed_actions ?? [];
+          const canAssign = actions.includes('assign_rider');
+          const showActions = (canAssign && !item.delivery_partner_summary) ||
+            actions.includes('confirm') || actions.includes('pack') ||
+            actions.includes('cancel') || actions.includes('complete_pickup');
           const rawDate = new Date(item.placed_at).toLocaleDateString();
           const placedDate =
             language === 'ne' ? toNepaliDigits(rawDate) : rawDate;
@@ -453,12 +507,13 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                   </View>
 
                   <View style={styles.riderStripActions}>
-                    {item.status === 'packed' &&
-                    (item.fulfillment_type ?? 'delivery') !== 'pickup' ? (
+                    {canAssign ? (
                       <Pressable
                         onPress={() => openDispatchSheet(item)}
+                        disabled={updatingId !== null}
                         accessibilityRole="button"
                         accessibilityLabel={t.delivery.changeRider}
+                        accessibilityState={{ disabled: updatingId !== null }}
                         style={({ pressed }) => [
                           styles.changeRiderBtn,
                           pressed && styles.pressedFade,
@@ -491,51 +546,42 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                 </View>
               ) : null}
 
-              {/* State Machine Actions */}
-              {item.status === 'placed' ? (
-                <View style={styles.actionsStack}>
-                  <Button
-                    title={t.orders.confirmOrder}
-                    onPress={() => applyTransition(item, 'confirmed')}
-                    variant="primary"
-                    fullWidth
-                    loading={isBusy}
-                    disabled={updatingId !== null}
-                  />
-                  <Button
-                    title={t.orders.cancelOrder}
-                    onPress={() => confirmCancelOrder(item)}
-                    variant="destructiveOutline"
-                    fullWidth
-                    disabled={updatingId !== null}
-                  />
-                </View>
+              {item.action_hold ? (
+                <FeedbackBanner message={t.orders.actionHolds[item.action_hold]} variant="error" />
               ) : null}
 
-              {item.status === 'confirmed' ? (
+              {showActions ? (
                 <View style={styles.actionsStack}>
-                  <Button
-                    title={t.orders.markPacked}
-                    onPress={() => applyTransition(item, 'packed')}
-                    variant="primary"
-                    fullWidth
-                    loading={isBusy}
-                    disabled={updatingId !== null}
-                  />
-                  <Button
-                    title={t.orders.cancelOrder}
-                    onPress={() => confirmCancelOrder(item)}
-                    variant="destructiveOutline"
-                    fullWidth
-                    disabled={updatingId !== null}
-                  />
-                </View>
-              ) : null}
-
-              {item.status === 'packed' ? (
-                <View style={styles.actionsStack}>
-                  {(item.fulfillment_type ?? 'delivery') !== 'pickup' &&
-                  !item.delivery_partner_summary ? (
+                  {actions.includes('confirm') ? (
+                    <Button
+                      title={t.orders.confirmOrder}
+                      onPress={() => applyTransition(item, 'confirmed')}
+                      variant="primary"
+                      fullWidth
+                      loading={isBusy}
+                      disabled={updatingId !== null}
+                    />
+                  ) : null}
+                  {actions.includes('pack') ? (
+                    <Button
+                      title={t.orders.markPacked}
+                      onPress={() => applyTransition(item, 'packed')}
+                      variant="primary"
+                      fullWidth
+                      loading={isBusy}
+                      disabled={updatingId !== null}
+                    />
+                  ) : null}
+                  {actions.includes('cancel') ? (
+                    <Button
+                      title={t.orders.cancelOrder}
+                      onPress={() => confirmCancelOrder(item)}
+                      variant="destructiveOutline"
+                      fullWidth
+                      disabled={updatingId !== null}
+                    />
+                  ) : null}
+                  {canAssign && !item.delivery_partner_summary ? (
                     <Button
                       title={t.delivery.assignDeliveryRider}
                       onPress={() => openDispatchSheet(item)}
@@ -551,36 +597,16 @@ export default function SellerOrdersScreen({ route, navigation }: any) {
                       }
                     />
                   ) : null}
-                  <Button
-                    title={t.orders.markOutForDelivery}
-                    onPress={() => applyTransition(item, 'out_for_delivery')}
-                    variant={
-                      (item.fulfillment_type ?? 'delivery') !== 'pickup' &&
-                      !item.delivery_partner_summary
-                        ? 'secondary'
-                        : 'primary'
-                    }
-                    fullWidth
-                    loading={isBusy}
-                    disabled={updatingId !== null}
-                  />
-                </View>
-              ) : null}
-
-              {item.status === 'out_for_delivery' ? (
-                <View style={styles.actionsStack}>
-                  <Button
-                    title={
-                      (item.payment_method ?? 'cod') !== 'cod' || item.is_paid
-                        ? t.orders.markDeliveredPrepaid
-                        : t.orders.markDelivered
-                    }
-                    onPress={() => applyTransition(item, 'delivered')}
-                    variant="primary"
-                    fullWidth
-                    loading={isBusy}
-                    disabled={updatingId !== null}
-                  />
+                  {actions.includes('complete_pickup') ? (
+                    <Button
+                      title={t.orders.completeShopPickup}
+                      onPress={() => confirmShopPickup(item)}
+                      variant="primary"
+                      fullWidth
+                      loading={isBusy}
+                      disabled={updatingId !== null}
+                    />
+                  ) : null}
                 </View>
               ) : null}
 

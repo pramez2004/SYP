@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FeedbackBanner } from '../components/auth/AuthChrome';
 import { LiveRiderMap } from '../components/orders/LiveRiderMap';
 import {
   ORDER_PROGRESS_STEPS,
@@ -230,10 +231,13 @@ export default function OrderTrackingScreen({ route }: any) {
   const orderIdDisplay =
     language === 'ne' ? toNepaliDigits(tracking.order_id) : String(tracking.order_id);
   const currentStepIdx = ORDER_PROGRESS_STEPS.indexOf(tracking.status);
+  const deliveryPin = tracking.delivery_otp ?? '';
   const showPinCard =
-    Boolean(tracking.delivery_otp) &&
+    Array.isArray(tracking.allowed_actions) &&
+    tracking.fulfillment_type === 'delivery' &&
+    /^[0-9]{4}$/.test(deliveryPin) &&
     (tracking.status === 'packed' || tracking.status === 'out_for_delivery');
-  const pinDigits = (tracking.delivery_otp || '').split('');
+  const pinDigits = showPinCard ? deliveryPin.split('') : [];
   const etaDisplay = formatTimeOnly(tracking.estimated_delivery_at);
   const latitude = Number(tracking.delivery_partner?.current_lat ?? NaN);
   const longitude = Number(tracking.delivery_partner?.current_lng ?? NaN);
@@ -306,6 +310,10 @@ export default function OrderTrackingScreen({ route }: any) {
             </View>
           ) : null}
         </View>
+
+        {tracking.action_hold ? (
+          <FeedbackBanner message={t.orders.actionHolds[tracking.action_hold]} variant="error" />
+        ) : null}
 
         {/* 5-Step Progress Bar */}
         {tracking.status === 'cancelled' ? (

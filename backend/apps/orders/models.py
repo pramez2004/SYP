@@ -43,12 +43,12 @@ class Order(models.Model):
 
     customer = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name='orders',
     )
     shop = models.ForeignKey(
         'marketplace.Shop',
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name='orders',
     )
 
@@ -105,7 +105,7 @@ class Order(models.Model):
         settings.AUTH_USER_MODEL,
         null=True,
         blank=True,
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         related_name='assigned_deliveries',
     )
     assigned_at = models.DateTimeField(null=True, blank=True)
@@ -121,19 +121,6 @@ class Order(models.Model):
 
     class Meta:
         ordering = ['-placed_at']
-
-    def save(self, *args, **kwargs):
-        update_fields = kwargs.get('update_fields')
-        if self.payment_status == self.PaymentStatus.PAID:
-            if not self.is_paid:
-                self.is_paid = True
-            if update_fields is not None and 'is_paid' not in update_fields:
-                kwargs['update_fields'] = [*update_fields, 'is_paid']
-        elif self.is_paid and self.payment_status == self.PaymentStatus.PENDING:
-            self.payment_status = self.PaymentStatus.PAID
-            if update_fields is not None and 'payment_status' not in update_fields:
-                kwargs['update_fields'] = [*update_fields, 'payment_status']
-        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"Order #{self.pk} — {self.customer.get_full_name()} ({self.status})"
@@ -154,7 +141,7 @@ class OrderTrackingEvent(models.Model):
 
     order = models.ForeignKey(
         Order,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name='tracking_events',
     )
     event_type = models.CharField(max_length=30, choices=EventType.choices)
@@ -164,7 +151,7 @@ class OrderTrackingEvent(models.Model):
         settings.AUTH_USER_MODEL,
         null=True,
         blank=True,
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         related_name='order_tracking_events',
     )
     latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
@@ -194,7 +181,7 @@ class PaymentTransaction(models.Model):
     transaction_uuid = models.CharField(max_length=64, unique=True, db_index=True)
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name='payment_transactions',
     )
     orders = models.ManyToManyField(Order, related_name='payment_transactions')
@@ -272,12 +259,17 @@ class PaymentReconciliationReceipt(models.Model):
 class OrderItem(models.Model):
     """Individual line item in an order."""
 
+    class ReservationState(models.TextChoices):
+        RESERVED = 'reserved', 'Reserved'
+        RELEASED = 'released', 'Released'
+        CONSUMED = 'consumed', 'Consumed'
+
     order = models.ForeignKey(
-        Order, on_delete=models.CASCADE, related_name='items'
+        Order, on_delete=models.PROTECT, related_name='items'
     )
     product = models.ForeignKey(
         'marketplace.Product',
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         null=True,
         related_name='order_items',
     )
@@ -287,9 +279,22 @@ class OrderItem(models.Model):
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
     quantity = models.PositiveIntegerField(default=1)
     line_total = models.DecimalField(max_digits=10, decimal_places=2)
+    reservation_state = models.CharField(
+        max_length=8, choices=ReservationState.choices, null=True, editable=False,
+    )
 
     class Meta:
         ordering = ['id']
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(reservation_state__isnull=True) | models.Q(
+                    reservation_state__in=('reserved', 'released', 'consumed'),
+                    product__isnull=False,
+                    quantity__gt=0,
+                ),
+                name='orders_valid_stock_reservation',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.quantity}x {self.product_name}"

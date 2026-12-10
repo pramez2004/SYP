@@ -1,8 +1,11 @@
 from rest_framework import viewsets, permissions, filters, status
 from rest_framework.decorators import action
+from rest_framework.generics import get_object_or_404
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import APIException, PermissionDenied
+from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
 from django.db.models import Count, Q
 
 from .models import Category, Shop, Product
@@ -22,6 +25,24 @@ from apps.authentication.permissions import (
     IsVerifiedShopSeller,
     IsAdminUser,
 )
+
+
+class LinkedHistoryConflict(APIException):
+    status_code = 409
+    default_detail = 'This record has linked order history. Deactivate it instead.'
+
+
+def delete_catalog_record(instance):
+    try:
+        with transaction.atomic():
+            instance.delete()
+    except ProtectedError as exc:
+        raise LinkedHistoryConflict() from exc
+    except IntegrityError as exc:
+        # PostgreSQL may see an order inserted after Django collected related records.
+        if getattr(exc.__cause__, 'sqlstate', None) != '23503':
+            raise
+        raise LinkedHistoryConflict() from exc
 
 
 def _parse_bool_param(value):
@@ -149,9 +170,16 @@ class ShopViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user, is_verified=False)
 
+    @transaction.atomic
     def perform_update(self, serializer):
+        current = get_object_or_404(Shop.objects.select_for_update(no_key=True), pk=serializer.instance.pk)
+        self.check_object_permissions(self.request, current)
+        serializer.instance = current
         # Never allow sellers to verify their own shop via PATCH/PUT.
-        serializer.save(is_verified=serializer.instance.is_verified)
+        serializer.save(is_verified=current.is_verified)
+
+    def perform_destroy(self, instance):
+        delete_catalog_record(instance)
 
     @action(
         detail=False,
@@ -317,13 +345,35 @@ class ProductViewSet(viewsets.ModelViewSet):
 
         serializer.save(shop=shop)
 
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        return super().update(request, *args, **kwargs)
+
+    def get_object(self):
+        if self.action in {'update', 'partial_update'}:
+            instance = get_object_or_404(
+                self.filter_queryset(self.get_queryset()).select_for_update(of=('self',)),
+                **{self.lookup_field: self.kwargs[self.lookup_url_kwarg or self.lookup_field]},
+            )
+            self.check_object_permissions(self.request, instance)
+            return instance
+        return super().get_object()
+
     def perform_update(self, serializer):
         requested_shop = serializer.validated_data.get('shop')
         if requested_shop is not None and requested_shop.owner != self.request.user:
             raise PermissionDenied('You cannot move a product to a shop you do not own.')
         if requested_shop is not None and not (requested_shop.is_verified and requested_shop.is_active):
             raise PermissionDenied('Target shop must be verified and active.')
+        if (
+            requested_shop is not None and requested_shop.pk != serializer.instance.shop_id
+            and serializer.instance.order_items.exists()
+        ):
+            raise LinkedHistoryConflict()
         serializer.save()
+
+    def perform_destroy(self, instance):
+        delete_catalog_record(instance)
 
     @action(
         detail=False,

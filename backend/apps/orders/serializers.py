@@ -3,6 +3,7 @@ from rest_framework import serializers
 from apps.authentication.models import DeliveryPartnerProfile
 from apps.marketplace.serializers import ProductSerializer
 from .models import Order, OrderItem, OrderTrackingEvent, CartItem
+from .lifecycle import read_actions
 
 NEPAL_MOBILE_REGEX = re.compile(r'^(96|97|98)\d{8}$')
 
@@ -100,7 +101,26 @@ class OrderTrackingEventSerializer(serializers.ModelSerializer):
         return (obj.actor.get_full_name() or obj.actor.username).strip()
 
 
-class OrderListSerializer(serializers.ModelSerializer):
+class OrderActionsSerializer(serializers.ModelSerializer):
+    allowed_actions = serializers.SerializerMethodField()
+    action_hold = serializers.SerializerMethodField()
+
+    def _actions(self, order):
+        if not hasattr(self, '_action_cache'):
+            self._action_cache = {}
+        if order.pk not in self._action_cache:
+            request = self.context.get('request')
+            self._action_cache[order.pk] = read_actions(order, getattr(request, 'user', None))
+        return self._action_cache[order.pk]
+
+    def get_allowed_actions(self, order):
+        return self._actions(order)[0]
+
+    def get_action_hold(self, order):
+        return self._actions(order)[1]
+
+
+class OrderListSerializer(OrderActionsSerializer):
     item_count = serializers.IntegerField(source='items.count', read_only=True)
     shop_name = serializers.CharField(source='shop.name', read_only=True)
     delivery_partner_summary = serializers.SerializerMethodField()
@@ -114,13 +134,14 @@ class OrderListSerializer(serializers.ModelSerializer):
             'delivery_area', 'delivery_landmark', 'delivery_address',
             'delivery_phone', 'address_label', 'fulfillment_type',
             'delivery_partner_summary',
+            'allowed_actions', 'action_hold',
         ]
 
     def get_delivery_partner_summary(self, obj):
         return build_delivery_partner_summary(obj)
 
 
-class OrderDetailSerializer(serializers.ModelSerializer):
+class OrderDetailSerializer(OrderActionsSerializer):
     items = OrderItemSerializer(many=True, read_only=True)
     shop_name = serializers.CharField(source='shop.name', read_only=True)
     customer_name = serializers.CharField(source='customer.get_full_name', read_only=True)
@@ -141,6 +162,7 @@ class OrderDetailSerializer(serializers.ModelSerializer):
             'delivery_partner_summary',
             'placed_at', 'confirmed_at', 'assigned_at',
             'picked_up_at', 'estimated_delivery_at', 'delivered_at',
+            'allowed_actions', 'action_hold',
         ]
 
     def get_delivery_partner_summary(self, obj):
@@ -200,7 +222,7 @@ class RiderAvailabilityUpdateSerializer(serializers.Serializer):
     )
 
 
-class RiderOrderSerializer(serializers.ModelSerializer):
+class RiderOrderSerializer(OrderActionsSerializer):
     """Order payload for assigned riders (strictly omits delivery_otp)."""
 
     items = OrderItemSerializer(many=True, read_only=True)
@@ -224,6 +246,7 @@ class RiderOrderSerializer(serializers.ModelSerializer):
             'total', 'payment_method', 'payment_status', 'is_paid',
             'tracking_events', 'placed_at', 'assigned_at',
             'picked_up_at', 'estimated_delivery_at', 'delivered_at',
+            'allowed_actions', 'action_hold',
         ]
 
     def get_customer_name(self, obj):
@@ -253,9 +276,12 @@ class RiderGPSUpdateSerializer(serializers.Serializer):
     last_location_updated_at = serializers.DateTimeField(read_only=True)
 
 
-class RiderDeliverSerializer(serializers.Serializer):
-    otp = serializers.CharField(max_length=10, required=True, allow_blank=False)
+class PickupCompletionSerializer(serializers.Serializer):
     cod_collected = serializers.BooleanField(required=False, default=False)
+
+
+class RiderDeliverSerializer(PickupCompletionSerializer):
+    otp = serializers.RegexField(r'\A[0-9]{4}\Z', min_length=4, max_length=4, trim_whitespace=False)
 
 
 class CartItemSerializer(serializers.ModelSerializer):

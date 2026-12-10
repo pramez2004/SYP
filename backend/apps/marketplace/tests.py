@@ -12,6 +12,7 @@ from rest_framework.test import APITestCase
 
 from apps.festivals.models import Festival, PujaItem, RitualStep
 from apps.marketplace.models import Category, Product, Shop
+from apps.orders.models import Order, OrderItem
 
 User = get_user_model()
 
@@ -66,6 +67,35 @@ class MarketplaceAPITests(APITestCase):
         self.my_shops_url = reverse('marketplace:shop-my-shops')
         self.products_url = reverse('marketplace:product-list')
         self.my_products_url = reverse('marketplace:product-my-products')
+
+    def test_linked_products_and_shops_retain_order_history(self):
+        shop = Shop.objects.create(owner=self.seller1, name='Linked Shop', city='Damak', is_verified=True)
+        target = Shop.objects.create(owner=self.seller1, name='Other Shop', city='Damak', is_verified=True)
+        product = Product.objects.create(shop=shop, category=self.category, name_en='Reserved', price=100, stock=8)
+        order = Order.objects.create(customer=self.customer, shop=shop, subtotal=200, total=200)
+        line = OrderItem.objects.create(
+            order=order, product=product, product_name=product.name_en,
+            quantity=2, unit_price=100, line_total=200, reservation_state='reserved',
+        )
+        self.client.force_authenticate(self.seller1)
+        shop_url = reverse('marketplace:shop-detail', args=[shop.pk])
+        product_url = reverse('marketplace:product-detail', args=[product.pk])
+        self.assertEqual(self.client.delete(shop_url).status_code, 409)
+        self.assertEqual(self.client.delete(product_url).status_code, 409)
+        self.assertEqual(self.client.patch(product_url, {'shop': target.pk}, format='json').status_code, 409)
+        self.assertEqual(self.client.patch(product_url, {'is_available': False}, format='json').status_code, 200)
+        product.refresh_from_db()
+        line.refresh_from_db()
+        self.assertEqual((product.shop_id, product.stock, product.is_available), (shop.pk, 8, False))
+        self.assertEqual((line.product_id, line.quantity, line.reservation_state), (product.pk, 2, 'reserved'))
+
+    def test_product_update_returns_not_found_for_malformed_id(self):
+        self.client.force_authenticate(self.seller1)
+        url = reverse('marketplace:product-detail', args=['invalid-id'])
+        for method in (self.client.patch, self.client.put):
+            with self.subTest(method=method.__name__):
+                response = method(url, {'name_en': 'Fixture item'}, format='json')
+                self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     # --- Original Core Tests ---
 

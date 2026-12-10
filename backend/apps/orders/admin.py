@@ -1,5 +1,5 @@
 from django.contrib import admin
-from django.core.exceptions import PermissionDenied
+from django.db.models import Exists, OuterRef, Q
 from .models import (
     CartItem,
     Order,
@@ -11,64 +11,7 @@ from .models import (
 from .payments import KHALTI_SESSION_KEY
 
 
-class OrderItemInline(admin.TabularInline):
-    model = OrderItem
-    extra = 0
-    readonly_fields = ('product_name', 'unit_price', 'quantity', 'line_total')
-
-
-class OrderTrackingEventInline(admin.TabularInline):
-    model = OrderTrackingEvent
-    extra = 0
-    readonly_fields = ('event_type', 'title', 'description', 'actor', 'latitude', 'longitude', 'created_at')
-
-
-@admin.register(Order)
-class OrderAdmin(admin.ModelAdmin):
-    list_display = (
-        'id', 'customer', 'shop', 'delivery_partner', 'status', 'total',
-        'payment_method', 'payment_status', 'is_paid', 'placed_at',
-    )
-    list_filter = ('status', 'payment_method', 'payment_status', 'is_paid', 'delivery_city')
-    search_fields = ('customer__username', 'shop__name', 'delivery_partner__username')
-    readonly_fields = (
-        'placed_at', 'confirmed_at', 'assigned_at',
-        'picked_up_at', 'estimated_delivery_at', 'delivered_at', 'payment_method',
-    )
-    inlines = [OrderItemInline, OrderTrackingEventInline]
-
-    def has_change_permission(self, request, obj=None):
-        if obj is not None and self._is_wallet_order(obj):
-            return False
-        return super().has_change_permission(request, obj)
-
-    def has_delete_permission(self, request, obj=None):
-        if obj is not None and self._is_wallet_order(obj):
-            return False
-        return super().has_delete_permission(request, obj)
-
-    def delete_queryset(self, request, queryset):
-        # Django evaluates bulk deletion permissions at the model level.
-        if queryset.exclude(payment_method=Order.PaymentMethod.COD).exists() or queryset.filter(
-            payment_transactions__isnull=False,
-        ).exists():
-            raise PermissionDenied
-        super().delete_queryset(request, queryset)
-
-    @staticmethod
-    def _is_wallet_order(order):
-        return order.payment_method != Order.PaymentMethod.COD or order.payment_transactions.exists()
-
-
-@admin.register(OrderTrackingEvent)
-class OrderTrackingEventAdmin(admin.ModelAdmin):
-    list_display = ('id', 'order', 'event_type', 'title', 'actor', 'created_at')
-    list_filter = ('event_type', 'created_at')
-    search_fields = ('order__id', 'title', 'description', 'actor__username')
-    readonly_fields = ('created_at',)
-
-
-class ReadOnlyPaymentAdmin(admin.ModelAdmin):
+class ReadOnlyOrderAdmin(admin.ModelAdmin):
     def has_view_permission(self, request, obj=None):
         return request.user.has_perm(f'{self.opts.app_label}.view_{self.opts.model_name}')
 
@@ -82,8 +25,63 @@ class ReadOnlyPaymentAdmin(admin.ModelAdmin):
         return False
 
 
+class OrderItemInline(admin.TabularInline):
+    model = OrderItem
+    extra = 0
+    can_delete = False
+    readonly_fields = ('product', 'product_name', 'unit_price', 'quantity', 'line_total', 'reservation_state')
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+class OrderTrackingEventInline(admin.TabularInline):
+    model = OrderTrackingEvent
+    extra = 0
+    can_delete = False
+    readonly_fields = ('event_type', 'title', 'description', 'actor', 'latitude', 'longitude', 'created_at')
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+class ReservationReviewFilter(admin.SimpleListFilter):
+    title = 'reservation history'
+    parameter_name = 'reservation_review'
+
+    def lookups(self, request, model_admin):
+        return (('required', 'Unproven reservation'),)
+
+    def queryset(self, request, queryset):
+        if self.value() == 'required':
+            lines = OrderItem.objects.filter(order_id=OuterRef('pk'))
+            return queryset.filter(
+                Q(~Exists(lines)) | Q(Exists(lines.filter(reservation_state__isnull=True)))
+            )
+        return queryset
+
+
+@admin.register(Order)
+class OrderAdmin(ReadOnlyOrderAdmin):
+    exclude = ('delivery_otp',)
+    list_display = (
+        'id', 'customer', 'shop', 'delivery_partner', 'status', 'total',
+        'payment_method', 'payment_status', 'is_paid', 'placed_at',
+    )
+    list_filter = ('status', 'payment_method', 'payment_status', 'is_paid', 'delivery_city', ReservationReviewFilter)
+    search_fields = ('customer__username', 'shop__name', 'delivery_partner__username')
+    inlines = [OrderItemInline, OrderTrackingEventInline]
+
+
+@admin.register(OrderTrackingEvent)
+class OrderTrackingEventAdmin(ReadOnlyOrderAdmin):
+    list_display = ('id', 'order', 'event_type', 'title', 'actor', 'created_at')
+    list_filter = ('event_type', 'created_at')
+    search_fields = ('order__id', 'title', 'description', 'actor__username')
+
+
 @admin.register(PaymentTransaction)
-class PaymentTransactionAdmin(ReadOnlyPaymentAdmin):
+class PaymentTransactionAdmin(ReadOnlyOrderAdmin):
     list_display = (
         'id', 'transaction_uuid', 'user', 'gateway',
         'amount', 'status', 'gateway_ref_id', 'pidx', 'created_at',
@@ -99,7 +97,7 @@ class PaymentTransactionAdmin(ReadOnlyPaymentAdmin):
 
 
 @admin.register(PaymentReconciliationReceipt)
-class PaymentReconciliationReceiptAdmin(ReadOnlyPaymentAdmin):
+class PaymentReconciliationReceiptAdmin(ReadOnlyOrderAdmin):
     list_display = (
         'payment', 'gateway', 'provider_reference', 'expected_amount', 'received_amount',
         'currency', 'reason', 'status', 'verified_at',

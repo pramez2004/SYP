@@ -17,6 +17,7 @@ from django.utils.html import escape
 from django.views.decorators.cache import never_cache
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
@@ -57,6 +58,26 @@ from .payments import (
     valid_provider_identifier,
     verify_esewa_callback_signature,
 )
+from .lifecycle import (
+    ASSIGN_RIDER,
+    CANCEL,
+    COMPLETE_PICKUP,
+    CONFIRM,
+    DELIVER,
+    PACK,
+    PICKUP,
+    OrderConflict,
+    is_cod,
+    lock_checkout,
+    lock_reservations,
+    payment_holds,
+    read_actions,
+    receipt_exists,
+    record_reservation_state,
+    recorded_completion,
+    release_stock,
+    valid_pin,
+)
 from .serializers import (
     OrderListSerializer,
     OrderDetailSerializer,
@@ -72,18 +93,16 @@ from .serializers import (
     RiderGPSUpdateSerializer,
     RiderLocationUpdateSerializer,
     RiderDeliverSerializer,
+    PickupCompletionSerializer,
     build_delivery_partner_summary,
     build_shop_location,
 )
 
 
-SELLER_ALLOWED_TRANSITIONS = {
-    Order.Status.PLACED: [Order.Status.CONFIRMED, Order.Status.CANCELLED],
-    Order.Status.CONFIRMED: [Order.Status.PACKED, Order.Status.CANCELLED],
-    Order.Status.PACKED: [Order.Status.OUT_FOR_DELIVERY],
-    Order.Status.OUT_FOR_DELIVERY: [Order.Status.DELIVERED],
-    Order.Status.DELIVERED: [],
-    Order.Status.CANCELLED: [],
+SELLER_STATUS_ACTIONS = {
+    Order.Status.CONFIRMED: CONFIRM,
+    Order.Status.PACKED: PACK,
+    Order.Status.CANCELLED: CANCEL,
 }
 
 STATUS_EVENT_METADATA = {
@@ -96,16 +115,6 @@ STATUS_EVENT_METADATA = {
         OrderTrackingEvent.EventType.PACKED,
         'Order Packed',
         'Order is packed and ready for dispatch.',
-    ),
-    Order.Status.OUT_FOR_DELIVERY: (
-        OrderTrackingEvent.EventType.OUT_FOR_DELIVERY,
-        'Out for Delivery',
-        'Order is on the way to the customer.',
-    ),
-    Order.Status.DELIVERED: (
-        OrderTrackingEvent.EventType.DELIVERED,
-        'Delivered',
-        'Order has been delivered successfully.',
     ),
     Order.Status.CANCELLED: (
         OrderTrackingEvent.EventType.CANCELLED,
@@ -134,29 +143,6 @@ def create_tracking_event(
         latitude=latitude,
         longitude=longitude,
     )
-
-
-def restore_order_stock(order):
-    """
-    Lock referenced products inside an active transaction (ordered by id to
-    prevent deadlocks) and restore stock for every line item.
-    """
-    items = list(order.items.all())
-    product_ids = sorted({item.product_id for item in items if item.product_id})
-    if not product_ids:
-        return
-
-    locked_products = {
-        p.id: p
-        for p in Product.objects.select_for_update()
-        .filter(id__in=product_ids)
-        .order_by('id')
-    }
-    for item in items:
-        product = locked_products.get(item.product_id)
-        if product is not None:
-            product.stock += item.quantity
-            product.save(update_fields=['stock'])
 
 
 class PaymentConflict(Exception):
@@ -205,8 +191,9 @@ def _order_bindings(orders):
     return [(order.pk, order.customer_id, order.payment_method, order.total) for order in orders]
 
 
-def _unpaid_wallet_allocation(tx, orders):
-    return (
+def _payable_wallet_allocation(tx, orders):
+    """Check payment eligibility and lock its reservations before exposing a payable session."""
+    eligible = (
         tx.status == PaymentTransaction.Status.INITIATED and not tx.gateway_ref_id
         and bool(orders) and tx.amount > 0 and sum(order.total for order in orders) == tx.amount
         and all(
@@ -216,6 +203,13 @@ def _unpaid_wallet_allocation(tx, orders):
             for order in orders
         )
     )
+    if not eligible:
+        return False
+    try:
+        lock_reservations(orders)
+    except OrderConflict:
+        return False
+    return True
 
 
 def _operational_field(tx, key):
@@ -248,36 +242,6 @@ def _record_wallet_receipt(tx, orders, observation, reason, verified_at, checkou
             **evidence, 'checkout_canceled': checkout_canceled, 'prior_payment_status': tx.status,
         },
     )
-
-
-def _recorded_completion(tx):
-    if tx.status != PaymentTransaction.Status.COMPLETED:
-        return None
-    evidence = tx.raw_response
-    if not isinstance(evidence, dict):
-        return None
-    canonical = 'provider_reference' in evidence
-    try:
-        if tx.gateway == PaymentTransaction.Gateway.KHALTI:
-            data = {
-                'pidx': evidence.get('provider_payment_id'), 'status': evidence.get('status'),
-                'transaction_id': evidence.get('provider_reference'), 'total_amount': evidence.get('total_amount_paisa'),
-            } if canonical else evidence
-            prior = interpret_khalti_lookup(tx.pidx, data)
-        elif tx.gateway == PaymentTransaction.Gateway.ESEWA:
-            data = {
-                'transaction_uuid': evidence.get('provider_payment_id'), 'status': evidence.get('status'),
-                'ref_id': evidence.get('provider_reference'), 'total_amount': evidence.get('amount'),
-                'product_code': evidence.get('product_code'),
-            } if canonical else evidence
-            prior = interpret_esewa_status(tx, data, settings.ESEWA_PRODUCT_CODE)
-        else:
-            return None
-    except PaymentGatewayError:
-        return None
-    if prior.amount == tx.amount and prior.evidence.get('provider_reference') == tx.gateway_ref_id:
-        return prior
-    return None
 
 
 def _apply_wallet_observation(attempt, allocations, observation, verified_at):
@@ -376,46 +340,48 @@ def verify_wallet_payment(tx, *, callback_amount_mismatch=False):
     return tx, observation
 
 
-def cancel_payment_transaction(tx_id):
-    """
-    Atomically cancel an uncompleted PaymentTransaction, mark unpaid orders
-    cancelled/failed, and restore product stock.
-    """
+def cancel_payment_transaction(tx_id, actor):
+    """Release the still-active reservations of an eligible unpaid checkout."""
     with transaction.atomic():
         tx = PaymentTransaction.objects.select_for_update().get(pk=tx_id)
-        if PaymentReconciliationReceipt.objects.filter(payment=tx).exists():
+        if tx.user_id != actor.pk:
+            raise PermissionDenied('You do not have permission to cancel this payment.')
+        if receipt_exists(tx.pk):
             raise PaymentReconciliationRequired(RECONCILIATION_MESSAGE)
         if tx.status == PaymentTransaction.Status.COMPLETED:
             raise ValueError('Completed payment cannot be canceled.')
 
-        orders = list(
-            _payment_orders(tx).select_for_update(of=('self',)).prefetch_related('items')
-        )
+        orders = list(_payment_orders(tx).select_for_update(of=('self',)))
+        if tx.status == PaymentTransaction.Status.CANCELED:
+            return tx, orders
 
-        if tx.status != PaymentTransaction.Status.CANCELED:
-            for order in orders:
-                if (
-                    order.status != Order.Status.CANCELLED
-                    and not order.is_paid
-                    and order.payment_status != Order.PaymentStatus.PAID
-                ):
-                    order.status = Order.Status.CANCELLED
-                    order.payment_status = Order.PaymentStatus.FAILED
-                    order.save(update_fields=['status', 'payment_status', 'updated_at'])
-                    restore_order_stock(order)
-                    create_tracking_event(
-                        order,
-                        OrderTrackingEvent.EventType.CANCELLED,
-                        'Order Cancelled',
-                        'Unpaid payment session cancelled.',
-                        actor=tx.user,
-                    )
+        active_orders = [order for order in orders if order.status != Order.Status.CANCELLED]
+        if not orders:
+            raise OrderConflict()
+        _, cancel_hold = payment_holds(orders[0], [tx], orders)
+        if cancel_hold:
+            raise OrderConflict(cancel_hold)
+        if any(
+            order.status not in {Order.Status.PLACED, Order.Status.CONFIRMED}
+            or order.delivery_partner_id or order.picked_up_at or order.delivered_at
+            for order in active_orders
+        ):
+            raise ValueError('This checkout contains an order that cannot be canceled.')
+        items = lock_reservations(active_orders)
+        release_stock(items)
+        for order in active_orders:
+            order.status = Order.Status.CANCELLED
+            order.payment_status = Order.PaymentStatus.FAILED
+            order.save(update_fields=['status', 'payment_status', 'updated_at'])
+            create_tracking_event(
+                order, OrderTrackingEvent.EventType.CANCELLED, 'Order Cancelled',
+                'Unpaid payment session cancelled.', actor=actor,
+            )
 
-            tx.status = PaymentTransaction.Status.CANCELED
-            tx.save(update_fields=['status', 'updated_at'])
+        tx.status = PaymentTransaction.Status.CANCELED
+        tx.save(update_fields=['status', 'updated_at'])
 
-    refreshed_orders = list(_payment_orders(tx).select_related('shop', 'customer').prefetch_related('items'))
-    return tx, refreshed_orders
+    return tx, orders
 
 
 def _render_payment_html(title, heading, message, tone='info', detail_line='', auto_submit_form=None):
@@ -532,6 +498,46 @@ def _render_payment_html(title, heading, message, tone='info', detail_line='', a
     return html
 
 
+class CartChanged(APIException):
+    status_code = 409
+    default_detail = 'Your cart changed during checkout. Review it before trying again.'
+
+
+def _checkout_quote(cart_items, products, delivery_city, fulfillment_type):
+    if not cart_items:
+        raise ValidationError({'detail': 'Your cart is empty.'})
+
+    binding = []
+    shops = {}
+    for item in cart_items:
+        product = products.get(item.product_id)
+        if product is None:
+            raise ValidationError({'detail': 'A product in your cart is no longer available.'})
+        shop = product.shop
+        if not shop.is_active or not shop.is_verified:
+            raise ValidationError({'detail': f'Shop "{shop.name}" is currently inactive or not verified.'})
+        if (
+            fulfillment_type == Order.FulfillmentType.DELIVERY
+            and delivery_city.lower() != shop.city.strip().lower()
+        ):
+            raise ValidationError({'detail': (
+                f'Delivery city "{delivery_city}" does not match '
+                f'shop city "{shop.city}" for shop "{shop.name}" '
+                f'(product "{product.name_en}").'
+            )})
+        if not product.is_available:
+            raise ValidationError({'detail': f'Product "{product.name_en}" is currently unavailable.'})
+        if item.quantity <= 0 or item.quantity > product.stock:
+            raise ValidationError({'detail': (
+                f'Insufficient stock for "{product.name_en}". '
+                f'Requested: {item.quantity}, available: {product.stock}.'
+            )})
+
+        binding.append((item.pk, item.product_id, item.quantity, shop.pk, shop.owner_id, product.effective_price))
+        shops.setdefault(shop.pk, []).append((item, product))
+    return binding, shops
+
+
 class CartViewSet(viewsets.GenericViewSet):
     """
     GET    /api/orders/cart/           — View cart items & computed totals
@@ -641,86 +647,82 @@ class CartViewSet(viewsets.GenericViewSet):
             'payment_method', Order.PaymentMethod.COD
         )
 
-        gateway_error_response = None
+        cart = CartItem.objects.filter(user=request.user).order_by('product_id', 'pk')
         tx = None
-        khalti_data = None
+        initial_binding = None
+        if payment_method == Order.PaymentMethod.KHALTI:
+            cart_items = list(cart.select_related('product__shop'))
+            initial_binding, _ = _checkout_quote(
+                cart_items, {item.product_id: item.product for item in cart_items},
+                delivery_city, fulfillment_type,
+            )
+            amount = sum((row[2] * row[5] for row in initial_binding), Decimal('0.00'))
+            tx = PaymentTransaction(
+                transaction_uuid=generate_transaction_uuid(), user=request.user,
+                gateway=payment_method, amount=amount,
+            )
+            base_url = get_public_base_url(request)
+            customer_info = {
+                'name': (request.user.get_full_name() or request.user.username or 'Customer').strip(),
+                'email': request.user.email or '',
+                'phone': serializer.validated_data['delivery_phone'],
+            }
+            try:
+                session = initiate_khalti_payment(
+                    tx, return_url=f"{base_url}{reverse('orders:khalti-callback')}",
+                    website_url=base_url, customer_info=customer_info,
+                )
+            except PaymentConfigurationError as exc:
+                return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            except PaymentGatewayError as exc:
+                return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+            tx.pidx = session['pidx']
+            tx.raw_response = {KHALTI_SESSION_KEY: session[KHALTI_SESSION_KEY]}
 
         with transaction.atomic():
-            cart_items = list(
-                CartItem.objects.filter(user=request.user)
-                .select_related('product', 'product__shop')
-                .order_by('product_id', 'id')
-            )
-            if not cart_items:
-                return Response(
-                    {'detail': 'Your cart is empty.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+            if tx is not None:
+                try:
+                    with transaction.atomic():
+                        tx.save(force_insert=True)
+                except IntegrityError as exc:
+                    if not _is_khalti_identity_collision(exc):
+                        raise
+                    return Response(
+                        {'detail': 'Khalti returned an identity already associated with another payment.'},
+                        status=status.HTTP_502_BAD_GATEWAY,
+                    )
 
-            product_ids = sorted({item.product_id for item in cart_items})
+            cart_items = list(cart)
+            product_ids = {item.product_id for item in cart_items}
             locked_products = {
-                p.id: p
-                for p in Product.objects.select_for_update()
-                .select_related('shop')
-                .filter(id__in=product_ids)
-                .order_by('id')
+                product.pk: product
+                for product in Product.objects.select_for_update(of=('self',))
+                .filter(pk__in=product_ids).order_by('pk')
             }
+            # Product locks precede shop locks, including when two checkouts share a shop.
+            shop_ids = {product.shop_id for product in locked_products.values()}
+            locked_shops = {
+                shop.pk: shop
+                for shop in Shop.objects.select_for_update(no_key=True)
+                .filter(pk__in=shop_ids).order_by('pk')
+            }
+            for product in locked_products.values():
+                product.shop = locked_shops[product.shop_id]
 
-            for item in cart_items:
-                product = locked_products.get(item.product_id)
-                if not product:
-                    return Response(
-                        {'detail': f'Product "{item.product.name_en}" is no longer available.'},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                shop = product.shop
-                if not shop.is_active or not shop.is_verified:
-                    return Response(
-                        {'detail': f'Shop "{shop.name}" is currently inactive or not verified.'},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                if (
-                    fulfillment_type == Order.FulfillmentType.DELIVERY
-                    and delivery_city.lower() != shop.city.strip().lower()
-                ):
-                    return Response(
-                        {
-                            'detail': (
-                                f'Delivery city "{delivery_city}" does not match '
-                                f'shop city "{shop.city}" for shop "{shop.name}" '
-                                f'(product "{product.name_en}").'
-                            )
-                        },
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                if not product.is_available:
-                    return Response(
-                        {'detail': f'Product "{product.name_en}" is currently unavailable.'},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-                if item.quantity > product.stock:
-                    return Response(
-                        {
-                            'detail': (
-                                f'Insufficient stock for "{product.name_en}". '
-                                f'Requested: {item.quantity}, available: {product.stock}.'
-                            )
-                        },
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-
-            shops = {}
-            for item in cart_items:
-                product = locked_products[item.product_id]
-                shop = product.shop
-                if shop.id not in shops:
-                    shops[shop.id] = {'shop': shop, 'items': []}
-                shops[shop.id]['items'].append((item, product))
+            # A transaction that preceded these locks may have changed or consumed the cart.
+            cart_items = list(cart.all())
+            try:
+                binding, shops = _checkout_quote(cart_items, locked_products, delivery_city, fulfillment_type)
+            except ValidationError:
+                if initial_binding is not None:
+                    raise CartChanged() from None
+                raise
+            if initial_binding is not None and binding != initial_binding:
+                raise CartChanged()
 
             created_orders = []
-            for shop_data in shops.values():
-                shop = shop_data['shop']
-                items_with_products = shop_data['items']
+            for items_with_products in shops.values():
+                shop = items_with_products[0][1].shop
 
                 subtotal = sum(
                     (product.effective_price * item.quantity for item, product in items_with_products),
@@ -763,6 +765,7 @@ class CartViewSet(viewsets.GenericViewSet):
                         unit_price=product.effective_price,
                         quantity=item.quantity,
                         line_total=product.effective_price * item.quantity,
+                        reservation_state=OrderItem.ReservationState.RESERVED,
                     )
                     product.stock -= item.quantity
                     product.save(update_fields=['stock'])
@@ -776,72 +779,28 @@ class CartViewSet(viewsets.GenericViewSet):
                 )
                 created_orders.append(order)
 
-            CartItem.objects.filter(user=request.user).delete()
+            # Consume only the rows and quantities included in this purchase.
+            cart_binding = Q()
+            for cart_id, product_id, quantity, *_ in binding:
+                cart_binding |= Q(pk=cart_id, product_id=product_id, quantity=quantity)
+            deleted, _ = cart.filter(cart_binding).delete()
+            if deleted != len(binding):
+                raise CartChanged()
 
-            if payment_method in (Order.PaymentMethod.ESEWA, Order.PaymentMethod.KHALTI):
-                total_tx_amount = sum(
-                    (o.total for o in created_orders),
-                    Decimal('0.00'),
-                )
+            if payment_method == Order.PaymentMethod.ESEWA:
                 tx = PaymentTransaction.objects.create(
                     transaction_uuid=generate_transaction_uuid(),
                     user=request.user,
                     gateway=payment_method,
-                    amount=total_tx_amount,
-                    status=PaymentTransaction.Status.INITIATED,
-                    raw_response={ESEWA_BRIDGE_KEY: 'ready'} if payment_method == Order.PaymentMethod.ESEWA else {},
+                    amount=sum((order.total for order in created_orders), Decimal('0.00')),
+                    raw_response={ESEWA_BRIDGE_KEY: 'ready'},
                 )
+            if tx is not None:
                 tx.orders.set(created_orders)
-
-                if payment_method == Order.PaymentMethod.KHALTI:
-                    base_url = get_public_base_url(request)
-                    return_url = f"{base_url}{reverse('orders:khalti-callback')}"
-                    customer_name = (
-                        request.user.get_full_name() or request.user.username or 'Customer'
-                    ).strip()
-                    customer_info = {
-                        'name': customer_name,
-                        'email': request.user.email or '',
-                        'phone': serializer.validated_data['delivery_phone'],
-                    }
-                    try:
-                        khalti_data = initiate_khalti_payment(
-                            tx,
-                            return_url=return_url,
-                            website_url=base_url,
-                            customer_info=customer_info,
-                        )
-                        with transaction.atomic():
-                            tx.pidx = khalti_data['pidx']
-                            tx.raw_response = {KHALTI_SESSION_KEY: khalti_data[KHALTI_SESSION_KEY]}
-                            tx.save(update_fields=['pidx', 'raw_response', 'updated_at'])
-                    except PaymentConfigurationError as exc:
-                        transaction.set_rollback(True)
-                        gateway_error_response = Response(
-                            {'detail': str(exc)},
-                            status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        )
-                    except PaymentGatewayError as exc:
-                        transaction.set_rollback(True)
-                        gateway_error_response = Response(
-                            {'detail': str(exc)},
-                            status=status.HTTP_502_BAD_GATEWAY,
-                        )
-                    except IntegrityError as exc:
-                        if not _is_khalti_identity_collision(exc):
-                            raise
-                        transaction.set_rollback(True)
-                        gateway_error_response = Response(
-                            {'detail': 'Khalti returned an identity already associated with another payment.'},
-                            status=status.HTTP_502_BAD_GATEWAY,
-                        )
-
-        if gateway_error_response is not None:
-            return gateway_error_response
 
         response_payload = {
             'message': f'{len(created_orders)} order(s) placed successfully.',
-            'orders': OrderListSerializer(created_orders, many=True).data,
+            'orders': OrderListSerializer(created_orders, many=True, context={'request': request}).data,
             'payment_method': payment_method,
             'payment_status': Order.PaymentStatus.PENDING,
         }
@@ -860,7 +819,7 @@ class CartViewSet(viewsets.GenericViewSet):
                     'status': tx.status,
                     'payment_url': f'{base_url}{bridge_path}',
                 }
-            elif payment_method == Order.PaymentMethod.KHALTI and khalti_data is not None:
+            elif payment_method == Order.PaymentMethod.KHALTI:
                 response_payload['payment'] = {
                     'transaction_uuid': tx.transaction_uuid,
                     'gateway': PaymentTransaction.Gateway.KHALTI,
@@ -906,7 +865,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             'shop', 'customer', 'delivery_partner', 'delivery_partner__delivery_profile'
         ).prefetch_related('items')
 
-        if self.action in ('update_status', 'cancel'):
+        if self.action in ('update_status', 'cancel', 'complete_pickup'):
             return base_qs.order_by('-placed_at', '-id')
 
         if getattr(user, 'role', '') == 'admin' or user.is_staff:
@@ -1078,112 +1037,92 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         permission_classes=[permissions.IsAuthenticated, IsSeller],
     )
     def update_status(self, request, pk=None):
-        """
-        POST /api/orders/{id}/update_status/
-        Strict forward-only transition by the order's shop owner; restores stock if cancelled.
-        """
         order_ref = self.get_object()
-        if order_ref.shop.owner != request.user:
-            return Response(
-                {'detail': 'Only the shop owner can update order status.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        new_status = request.data.get('status')
-
+        target = request.data.get('status')
         with transaction.atomic():
-            order = (
-                Order.objects.select_for_update()
-                .select_related('shop', 'customer')
-                .get(pk=order_ref.pk)
-            )
-            allowed_statuses = SELLER_ALLOWED_TRANSITIONS.get(order.status, [])
-
-            if not new_status or new_status not in allowed_statuses:
-                return Response(
-                    {
-                        'detail': f'Cannot transition order from "{order.status}" to "{new_status}".',
-                        'allowed_transitions': allowed_statuses,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            was_cancelled = order.status == Order.Status.CANCELLED
-            order.status = new_status
-            update_fields = ['status', 'updated_at']
-
-            if new_status == Order.Status.CONFIRMED:
+            checkout = lock_checkout(order_ref.pk)
+            order = checkout.order
+            if order.shop.owner_id != request.user.pk:
+                raise PermissionDenied('Only the shop owner can update order status.')
+            next_action = SELLER_STATUS_ACTIONS.get(target) if isinstance(target, str) else None
+            try:
+                if next_action is None:
+                    raise ValidationError({'detail': 'This status is not available through the seller status action.'})
+                items = checkout.require(next_action, request.user, seller_cancel=True)
+            except ValidationError as exc:
+                actions, _ = read_actions(order, request.user)
+                return Response({
+                    **exc.detail,
+                    'allowed_transitions': [
+                        state for state, action_name in SELLER_STATUS_ACTIONS.items()
+                        if action_name in actions
+                    ],
+                }, status=status.HTTP_400_BAD_REQUEST)
+            fields = ['status', 'updated_at']
+            if next_action == CANCEL:
+                release_stock(items)
+            elif next_action == CONFIRM:
                 order.confirmed_at = timezone.now()
-                update_fields.append('confirmed_at')
-            elif new_status == Order.Status.DELIVERED:
-                order.delivered_at = timezone.now()
-                order.payment_status = Order.PaymentStatus.PAID
-                order.is_paid = True
-                update_fields.extend(['delivered_at', 'payment_status', 'is_paid'])
-            elif new_status == Order.Status.CANCELLED and not was_cancelled:
-                restore_order_stock(order)
+                fields.append('confirmed_at')
+            order.status = target
+            order.save(update_fields=fields)
+            create_tracking_event(order, *STATUS_EVENT_METADATA[target], actor=request.user)
+        return Response(OrderDetailSerializer(order, context={'request': request}).data)
 
-            order.save(update_fields=update_fields)
-            event_meta = STATUS_EVENT_METADATA.get(new_status)
-            if event_meta:
-                event_type, title, desc = event_meta
-                create_tracking_event(
-                    order,
-                    event_type,
-                    title,
-                    desc,
-                    actor=request.user,
-                )
-
-        return Response(OrderDetailSerializer(order).data)
-
-    @action(
-        detail=True,
-        methods=['post'],
-        permission_classes=[permissions.IsAuthenticated],
-    )
+    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
     def cancel(self, request, pk=None):
-        """
-        POST /api/orders/{id}/cancel/
-        Customer cancels their own order only while status == 'placed'; restores stock.
-        """
         order_ref = self.get_object()
-        if order_ref.customer != request.user:
-            return Response(
-                {'detail': 'You can only cancel your own orders.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
         with transaction.atomic():
-            order = (
-                Order.objects.select_for_update()
-                .select_related('shop', 'customer')
-                .get(pk=order_ref.pk)
-            )
+            checkout = lock_checkout(order_ref.pk)
+            order = checkout.order
+            if order.customer_id != request.user.pk:
+                raise PermissionDenied('You can only cancel your own orders.')
             if order.status != Order.Status.PLACED:
-                return Response(
-                    {
-                        'detail': (
-                            f'Cannot cancel order with status "{order.status}". '
-                            'Only orders with status "placed" can be cancelled.'
-                        ),
-                        'allowed_transitions': [],
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
+                raise ValidationError({'detail': 'Only placed orders can be cancelled by the buyer.'})
+            items = checkout.require(CANCEL, request.user)
+            release_stock(items)
             order.status = Order.Status.CANCELLED
             order.save(update_fields=['status', 'updated_at'])
-            restore_order_stock(order)
             create_tracking_event(
-                order,
-                OrderTrackingEvent.EventType.CANCELLED,
-                'Order Cancelled',
-                'Order cancelled by customer before confirmation.',
-                actor=request.user,
+                order, *STATUS_EVENT_METADATA[Order.Status.CANCELLED], actor=request.user,
             )
+        return Response(OrderDetailSerializer(order, context={'request': request}).data)
 
-        return Response(OrderDetailSerializer(order).data)
+    @action(
+        detail=True, methods=['post'], url_path='complete-pickup',
+        permission_classes=[permissions.IsAuthenticated, IsSeller],
+    )
+    def complete_pickup(self, request, pk=None):
+        serializer = PickupCompletionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            checkout = lock_checkout(self.get_object().pk)
+            items = checkout.require(COMPLETE_PICKUP, request.user)
+            complete_handoff(
+                checkout.order, items, request.user, serializer.validated_data['cod_collected'],
+                'Shop pickup completed.',
+            )
+        return Response(OrderDetailSerializer(checkout.order, context={'request': request}).data)
+
+
+def complete_handoff(order, items, actor, cod_collected, description, *, latitude=None, longitude=None):
+    fields = ['status', 'delivered_at', 'updated_at']
+    if is_cod(order):
+        if not cod_collected:
+            raise ValidationError({'detail': 'Confirm Cash on Delivery collection before completing this order.'})
+        order.payment_status = Order.PaymentStatus.PAID
+        order.is_paid = True
+        fields.extend(['payment_status', 'is_paid'])
+        description += ' Cash on Delivery collection confirmed by the handoff actor.'
+
+    record_reservation_state(items, OrderItem.ReservationState.CONSUMED)
+    order.status = Order.Status.DELIVERED
+    order.delivered_at = timezone.now()
+    order.save(update_fields=fields)
+    create_tracking_event(
+        order, OrderTrackingEvent.EventType.DELIVERED, 'Delivered', description,
+        actor=actor, latitude=latitude, longitude=longitude,
+    )
 
 
 def _wallet_browser_result(title, message, code, *, tone='info'):
@@ -1257,7 +1196,7 @@ class EsewaPayBridgeView(APIView):
                 status.HTTP_409_CONFLICT,
             )
 
-        if tx.status == PaymentTransaction.Status.COMPLETED and _recorded_completion(tx) is None:
+        if tx.status == PaymentTransaction.Status.COMPLETED and recorded_completion(tx) is None:
             return _wallet_browser_result(
                 'Verify Payment', 'Return to Chaad Baad to check this payment before trying to pay again.',
                 status.HTTP_409_CONFLICT,
@@ -1284,7 +1223,7 @@ class EsewaPayBridgeView(APIView):
             return HttpResponse(html, status=status.HTTP_400_BAD_REQUEST, content_type='text/html')
 
         orders = list(_payment_orders(tx).select_for_update(of=('self',)))
-        if _operational_field(tx, ESEWA_BRIDGE_KEY) != 'ready' or not _unpaid_wallet_allocation(tx, orders):
+        if _operational_field(tx, ESEWA_BRIDGE_KEY) != 'ready' or not _payable_wallet_allocation(tx, orders):
             return _wallet_browser_result(
                 'Payment Session Unavailable',
                 'Return to Chaad Baad to check your payment status before trying to pay again.',
@@ -1469,7 +1408,7 @@ class PaymentVerifyView(APIView):
         try:
             if PaymentReconciliationReceipt.objects.filter(payment=tx).exists():
                 raise PaymentReconciliationRequired(RECONCILIATION_MESSAGE)
-            if _recorded_completion(tx) is None:
+            if recorded_completion(tx) is None:
                 tx, _ = verify_wallet_payment(tx)
         except PaymentReconciliationRequired:
             return _payment_reconciliation_response()
@@ -1489,7 +1428,7 @@ class PaymentVerifyView(APIView):
                 'amount': format_esewa_amount(tx.amount),
                 'status': tx.status,
                 'gateway_ref_id': tx.gateway_ref_id,
-                'orders': OrderListSerializer(orders, many=True).data,
+                'orders': OrderListSerializer(orders, many=True, context={'request': request}).data,
             },
             status=status.HTTP_200_OK,
         )
@@ -1513,7 +1452,7 @@ def _resume_closed_state(tx):
     if PaymentReconciliationReceipt.objects.filter(payment=tx).exists():
         return _payment_reconciliation_response()
     if tx.status == PaymentTransaction.Status.COMPLETED:
-        if _recorded_completion(tx):
+        if recorded_completion(tx):
             return Response({'status': PaymentTransaction.Status.COMPLETED})
         return _verification_required_response()
     return None
@@ -1541,7 +1480,7 @@ class PaymentResumeView(APIView):
             orders = list(_payment_orders(attempt).select_for_update(of=('self',)))
             session = _operational_field(attempt, KHALTI_SESSION_KEY)
             checkout_binding = _order_bindings(orders)
-            if not _unpaid_wallet_allocation(attempt, orders) or not khalti_session_url(session, attempt.pidx):
+            if not khalti_session_url(session, attempt.pidx) or not _payable_wallet_allocation(attempt, orders):
                 return _resume_unavailable_response()
 
         upstream_error = None
@@ -1571,8 +1510,9 @@ class PaymentResumeView(APIView):
             current_session = _operational_field(current, KHALTI_SESSION_KEY)
             payment_url = khalti_session_url(current_session, current.pidx)
             if (
-                not _unpaid_wallet_allocation(current, orders) or current_session != session
-                or not payment_url or not khalti_lookup_allows_resume(data, current.amount)
+                current_session != session or not payment_url
+                or not khalti_lookup_allows_resume(data, current.amount)
+                or not _payable_wallet_allocation(current, orders)
             ):
                 return _resume_unavailable_response()
             return Response({'status': 'resumable', 'payment_url': payment_url})
@@ -1602,7 +1542,7 @@ class PaymentCancelView(APIView):
             )
 
         try:
-            tx, orders = cancel_payment_transaction(tx.id)
+            tx, orders = cancel_payment_transaction(tx.id, request.user)
         except PaymentReconciliationRequired:
             return _payment_reconciliation_response()
         except ValueError as exc:
@@ -1613,7 +1553,7 @@ class PaymentCancelView(APIView):
                 'transaction_uuid': tx.transaction_uuid,
                 'gateway': tx.gateway,
                 'status': tx.status,
-                'orders': OrderListSerializer(orders, many=True).data,
+                'orders': OrderListSerializer(orders, many=True, context={'request': request}).data,
             },
             status=status.HTTP_200_OK,
         )
@@ -1687,41 +1627,13 @@ class AssignRiderView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, pk):
-        try:
-            order_ref = Order.objects.select_related('shop').get(pk=pk)
-        except Order.DoesNotExist:
-            return Response(
-                {'detail': 'Order not found.'},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        if order_ref.shop.owner_id != request.user.id and not _is_admin_user(request.user):
-            return Response(
-                {'detail': 'Only the shop owner or an admin can assign a delivery partner.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
         rider_id = request.data.get('rider_id')
         auto_assign = bool(request.data.get('auto_assign'))
 
         with transaction.atomic():
-            order = (
-                Order.objects.select_for_update()
-                .select_related('shop', 'customer')
-                .get(pk=order_ref.pk)
-            )
-
-            if order.status != Order.Status.PACKED:
-                return Response(
-                    {'detail': 'Delivery partner can only be assigned when order status is packed.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            if order.fulfillment_type != Order.FulfillmentType.DELIVERY:
-                return Response(
-                    {'detail': 'Shop pickup orders cannot be assigned to a delivery rider.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+            checkout = lock_checkout(pk)
+            order = checkout.order
+            checkout.require(ASSIGN_RIDER, request.user)
 
             base_riders = (
                 DeliveryPartnerProfile.objects.select_related('user')
@@ -1730,6 +1642,7 @@ class AssignRiderView(APIView):
                     user__is_active=True,
                     is_available=True,
                 )
+                .exclude(user_id=order.customer_id)
                 .annotate(
                     active_deliveries_count=Count(
                         'user__assigned_deliveries',
@@ -1754,7 +1667,12 @@ class AssignRiderView(APIView):
                         {'detail': 'Invalid rider_id.'},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-                if previous_rider_id is not None and parsed_rider_id == previous_rider_id:
+                same_rider = (
+                    parsed_rider_id == previous_rider_id and previous_rider_id != order.customer_id
+                    and order.delivery_partner.is_active and order.delivery_partner.role == 'delivery'
+                    and order.assigned_at and valid_pin(order.delivery_otp)
+                )
+                if same_rider:
                     should_assign = False
                 else:
                     rider_profile = base_riders.filter(user_id=parsed_rider_id).first()
@@ -1778,7 +1696,7 @@ class AssignRiderView(APIView):
                         {'detail': 'No available delivery partners found right now.'},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-                if previous_rider_id is not None and rider_profile.user_id == previous_rider_id:
+                if rider_profile.user_id == previous_rider_id and order.assigned_at and valid_pin(order.delivery_otp):
                     should_assign = False
             else:
                 return Response(
@@ -1789,7 +1707,7 @@ class AssignRiderView(APIView):
             if should_assign and rider_profile is not None:
                 is_reassignment = previous_rider_id is not None
                 now = timezone.now()
-                otp = (order.delivery_otp or '').strip() or f'{secrets.randbelow(10000):04d}'
+                otp = order.delivery_otp if valid_pin(order.delivery_otp) else f'{secrets.randbelow(10000):04d}'
                 order.delivery_partner = rider_profile.user
                 order.assigned_at = now
                 order.estimated_delivery_at = now + timedelta(minutes=45)
@@ -1829,9 +1747,9 @@ class AssignRiderView(APIView):
                 'delivery_partner__delivery_profile',
             )
             .prefetch_related('items')
-            .get(pk=order_ref.pk)
+            .get(pk=pk)
         )
-        payload = OrderDetailSerializer(order).data
+        payload = OrderDetailSerializer(order, context={'request': request}).data
         payload['delivery_partner'] = build_delivery_partner_summary(order)
         return Response(payload, status=status.HTTP_200_OK)
 
@@ -1899,7 +1817,7 @@ class RiderDeliveriesView(APIView):
             )
             .order_by('active_priority', '-assigned_at', '-id')
         )
-        return Response(RiderOrderSerializer(orders, many=True).data)
+        return Response(RiderOrderSerializer(orders, many=True, context={'request': request}).data)
 
 
 class RiderPickupView(APIView):
@@ -1909,30 +1827,9 @@ class RiderPickupView(APIView):
 
     def post(self, request, pk):
         with transaction.atomic():
-            try:
-                order = (
-                    Order.objects.select_for_update()
-                    .select_related('shop', 'customer')
-                    .get(pk=pk)
-                )
-            except Order.DoesNotExist:
-                return Response(
-                    {'detail': 'Order not found.'},
-                    status=status.HTTP_404_NOT_FOUND,
-                )
-
-            if order.delivery_partner_id != request.user.id:
-                return Response(
-                    {'detail': 'You are not assigned to this order.'},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-
-            if order.status != Order.Status.PACKED:
-                return Response(
-                    {'detail': 'Only packed orders can be picked up for delivery.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
+            checkout = lock_checkout(pk)
+            checkout.require(PICKUP, request.user)
+            order = checkout.order
             profile = getattr(request.user, 'delivery_profile', None)
             now = timezone.now()
             order.status = Order.Status.OUT_FOR_DELIVERY
@@ -1955,7 +1852,7 @@ class RiderPickupView(APIView):
             .prefetch_related('items', 'tracking_events', 'tracking_events__actor')
             .get(pk=pk)
         )
-        return Response(RiderOrderSerializer(order).data)
+        return Response(RiderOrderSerializer(order, context={'request': request}).data)
 
 
 class RiderGPSView(APIView):
@@ -2050,77 +1947,22 @@ class RiderDeliverView(APIView):
 
     permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
 
+    throttle_scope = 'delivery_pin'
+
     def post(self, request, pk):
         serializer = RiderDeliverSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        submitted_otp = serializer.validated_data['otp'].strip()
-        cod_collected = bool(serializer.validated_data.get('cod_collected'))
 
         with transaction.atomic():
-            try:
-                order = (
-                    Order.objects.select_for_update()
-                    .select_related('shop', 'customer')
-                    .get(pk=pk)
-                )
-            except Order.DoesNotExist:
-                return Response(
-                    {'detail': 'Order not found.'},
-                    status=status.HTTP_404_NOT_FOUND,
-                )
-
-            if order.delivery_partner_id != request.user.id:
-                return Response(
-                    {'detail': 'You are not assigned to this order.'},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
-
-            if order.status != Order.Status.OUT_FOR_DELIVERY:
-                return Response(
-                    {'detail': 'Order must be out for delivery before completing handoff.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            expected_otp = (order.delivery_otp or '').strip()
-            if not expected_otp or not hmac.compare_digest(submitted_otp, expected_otp):
-                return Response(
-                    {'detail': 'Invalid delivery OTP. Please ask the customer for their 4-digit code.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            if (
-                order.payment_method == Order.PaymentMethod.COD
-                and not order.is_paid
-                and not cod_collected
-            ):
-                return Response(
-                    {'detail': 'Confirm Cash on Delivery collection before completing this order.'},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            profile = DeliveryPartnerProfile.objects.filter(user_id=request.user.id).first()
-            now = timezone.now()
-            order.status = Order.Status.DELIVERED
-            order.delivered_at = now
-            order.payment_status = Order.PaymentStatus.PAID
-            order.is_paid = True
-            order.save(
-                update_fields=[
-                    'status',
-                    'delivered_at',
-                    'payment_status',
-                    'is_paid',
-                    'updated_at',
-                ]
-            )
-
-            rider_name = (request.user.get_full_name() or request.user.username).strip()
-            create_tracking_event(
-                order,
-                OrderTrackingEvent.EventType.DELIVERED,
-                'Delivered',
-                f'Verified with 4-digit OTP and handed over by {rider_name}.',
-                actor=request.user,
+            checkout = lock_checkout(pk)
+            items = checkout.require(DELIVER, request.user)
+            order = checkout.order
+            if not hmac.compare_digest(serializer.validated_data['otp'], order.delivery_otp):
+                raise ValidationError({'detail': 'Invalid delivery PIN.'})
+            profile = DeliveryPartnerProfile.objects.filter(user_id=request.user.pk).first()
+            complete_handoff(
+                order, items, request.user, serializer.validated_data['cod_collected'],
+                'Customer PIN verified at delivery.',
                 latitude=profile.current_lat if profile else None,
                 longitude=profile.current_lng if profile else None,
             )
@@ -2130,13 +1972,14 @@ class RiderDeliverView(APIView):
             .prefetch_related('items', 'tracking_events', 'tracking_events__actor')
             .get(pk=pk)
         )
-        return Response(RiderOrderSerializer(order).data)
+        return Response(RiderOrderSerializer(order, context={'request': request}).data)
 
 
+@method_decorator(never_cache, name='dispatch')
 class OrderTrackingView(APIView):
     """
     GET /api/orders/<id>/tracking/
-    Full tracking timeline, ETA, assigned rider info, and OTP (for customer/admin only).
+    Full tracking timeline, ETA, assigned rider info, and PIN for the buyer during active assigned delivery.
     """
 
     permission_classes = [permissions.IsAuthenticated]
@@ -2170,10 +2013,20 @@ class OrderTrackingView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        can_view_otp = (order.customer_id == user.id) or _is_admin_user(user)
+        actions, action_hold = read_actions(order, user)
+        can_view_otp = (
+            action_hold is None and order.customer_id == user.pk and order.customer_id != order.delivery_partner_id
+            and order.fulfillment_type == Order.FulfillmentType.DELIVERY
+            and order.status in {Order.Status.PACKED, Order.Status.OUT_FOR_DELIVERY}
+            and order.delivery_partner is not None and order.delivery_partner.is_active
+            and order.delivery_partner.role == 'delivery' and order.assigned_at is not None
+            and not order.delivered_at and valid_pin(order.delivery_otp)
+        )
         return Response(
             {
                 'order_id': order.id,
+                'allowed_actions': actions,
+                'action_hold': action_hold,
                 'status': order.status,
                 'fulfillment_type': order.fulfillment_type,
                 'fulfillment_method': order.fulfillment_type,

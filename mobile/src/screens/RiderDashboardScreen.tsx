@@ -52,6 +52,7 @@ import { useTheme } from '../context/ThemeContext';
 import {
   fetchRiderDeliveries,
   fetchRiderProfile,
+  requiresCodCollection,
   riderDeliverOrder,
   riderPickupOrder,
   riderSendLocation,
@@ -124,6 +125,7 @@ export default function RiderDashboardScreen({ navigation }: any) {
       ]);
       setProfile(riderProfile);
       setDeliveries(list);
+      return list;
     } catch (error) {
       setLoadError(
         extractReadableError(error, t.common.loadFailed, t.common.networkError),
@@ -183,6 +185,7 @@ export default function RiderDashboardScreen({ navigation }: any) {
   };
 
   const handleConfirmPickup = async (order: RiderDeliveryOrder) => {
+    if (!order.allowed_actions?.includes('pickup') || busyOrderId !== null) return;
     setBusyOrderId(order.id);
     setActionError('');
     setActionFeedback('');
@@ -199,6 +202,7 @@ export default function RiderDashboardScreen({ navigation }: any) {
       setActionError(
         extractReadableError(error, t.common.error, t.common.networkError),
       );
+      await loadData();
     } finally {
       setBusyOrderId(null);
     }
@@ -234,6 +238,7 @@ export default function RiderDashboardScreen({ navigation }: any) {
   };
 
   const openDeliverModal = (order: RiderDeliveryOrder) => {
+    if (!order.allowed_actions?.includes('deliver')) return;
     setDeliverOrder(order);
     setPinInput('');
     setCodCollected(false);
@@ -241,15 +246,14 @@ export default function RiderDashboardScreen({ navigation }: any) {
   };
 
   const handleCompleteDelivery = async () => {
-    if (!deliverOrder || completingDelivery) return;
+    if (!deliverOrder?.allowed_actions?.includes('deliver') || completingDelivery) return;
     const cleanPin = pinInput.replace(/\D/g, '').slice(0, 4);
     if (cleanPin.length !== 4) {
       setDeliverModalError(t.delivery.invalidPinError);
       return;
     }
 
-    const needsCodCollection =
-      (deliverOrder.payment_method ?? 'cod') === 'cod' && !deliverOrder.is_paid;
+    const needsCodCollection = requiresCodCollection(deliverOrder);
     if (needsCodCollection && !codCollected) {
       setDeliverModalError(t.delivery.cashCollectedRequired);
       return;
@@ -262,7 +266,7 @@ export default function RiderDashboardScreen({ navigation }: any) {
       const completedId = deliverOrder.id;
       await riderDeliverOrder(completedId, {
         otp: cleanPin,
-        cod_collected: needsCodCollection ? codCollected : true,
+        ...(needsCodCollection ? { cod_collected: true } : {}),
       });
       riderGps.stop(completedId);
       setDeliverOrder(null);
@@ -274,9 +278,18 @@ export default function RiderDashboardScreen({ navigation }: any) {
       );
       await loadData();
     } catch (error) {
-      setDeliverModalError(
-        extractReadableError(error, t.common.error, t.common.networkError),
-      );
+      const message = extractReadableError(error, t.common.error, t.common.networkError);
+      const updatedDeliveries = await loadData();
+      const updatedOrder = updatedDeliveries?.find((order) => order.id === deliverOrder.id);
+      if (updatedDeliveries && !updatedOrder?.allowed_actions?.includes('deliver')) {
+        setDeliverOrder(null);
+        setPinInput('');
+        setCodCollected(false);
+        setActionError(message);
+      } else {
+        if (updatedOrder) setDeliverOrder(updatedOrder);
+        setDeliverModalError(message);
+      }
     } finally {
       setCompletingDelivery(false);
     }
@@ -426,11 +439,7 @@ export default function RiderDashboardScreen({ navigation }: any) {
     </View>
   );
 
-  const deliverNeedsCod = Boolean(
-    deliverOrder &&
-      (deliverOrder.payment_method ?? 'cod') === 'cod' &&
-      !deliverOrder.is_paid,
-  );
+  const deliverNeedsCod = Boolean(deliverOrder && requiresCodCollection(deliverOrder));
   const deliverAmountText = deliverOrder
     ? formatCurrencyNPR(
         deliverOrder.total,
@@ -469,8 +478,9 @@ export default function RiderDashboardScreen({ navigation }: any) {
             ? t.delivery.gpsErrors[riderGps.error.reason]
             : '';
           const isBusy = busyOrderId === item.id;
-          const isUnpaidCod =
-            (item.payment_method ?? 'cod') === 'cod' && !item.is_paid;
+          const canPickup = item.allowed_actions?.includes('pickup');
+          const canDeliver = item.allowed_actions?.includes('deliver');
+          const isUnpaidCod = (canPickup || canDeliver) && requiresCodCollection(item);
           const totalDisplay = formatCurrencyNPR(
             item.total,
             t.marketplace.currencyPrefix,
@@ -607,7 +617,11 @@ export default function RiderDashboardScreen({ navigation }: any) {
                 <Text style={styles.totalText}>{totalDisplay}</Text>
               </View>
 
-              {item.status === 'packed' ? (
+              {item.action_hold ? (
+                <FeedbackBanner message={t.orders.actionHolds[item.action_hold]} variant="error" />
+              ) : null}
+
+              {canPickup ? (
                 <View style={styles.actionsStack}>
                   <Button
                     title={t.delivery.confirmPickup}
@@ -649,20 +663,22 @@ export default function RiderDashboardScreen({ navigation }: any) {
                   {gpsError ? (
                     <Text accessibilityLiveRegion="polite" style={styles.gpsError}>{gpsError}</Text>
                   ) : null}
-                  <Button
-                    title={t.delivery.completeDeliveryPin}
-                    onPress={() => openDeliverModal(item)}
-                    variant="primary"
-                    fullWidth
-                    disabled={busyOrderId !== null}
-                    icon={
-                      <AppIcon
-                        name="key-variant"
-                        size={ICON_SIZES.sm}
-                        color={colors.textOnPrimary}
-                      />
-                    }
-                  />
+                  {canDeliver ? (
+                    <Button
+                      title={t.delivery.completeDeliveryPin}
+                      onPress={() => openDeliverModal(item)}
+                      variant="primary"
+                      fullWidth
+                      disabled={busyOrderId !== null}
+                      icon={
+                        <AppIcon
+                          name="key-variant"
+                          size={ICON_SIZES.sm}
+                          color={colors.textOnPrimary}
+                        />
+                      }
+                    />
+                  ) : null}
                   <Button
                     title={t.delivery.sendUpdate}
                     onPress={() => openUpdateModal(item)}

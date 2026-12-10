@@ -108,6 +108,7 @@ REST_FRAMEWORK = {
         'ai_chat': '30/hour',
         'ai_vision': '15/hour',
         'payment_init': '20/hour',
+        'delivery_pin': '10/minute',
     },
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,

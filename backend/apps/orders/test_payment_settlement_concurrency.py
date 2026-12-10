@@ -23,6 +23,7 @@ from apps.orders.models import Order, OrderItem, OrderTrackingEvent, PaymentReco
 TIMEOUT = 8
 ORDERS_PREVIOUS = ('orders', '0004_order_assigned_at_order_delivery_otp_and_more')
 ORDERS_WALLET = ('orders', '0005_wallet_verification_integrity')
+ORDERS_FULFILLMENT = ('orders', '0006_fulfillment_reservation_integrity')
 
 
 def _new_db_session(callback):
@@ -62,7 +63,7 @@ class WalletSettlementPostgresTests(TransactionTestCase):
             )
             OrderItem.objects.create(
                 order=order, product=self.product, product_name='Synthetic item', unit_price='50.00',
-                quantity=1, line_total='50.00',
+                quantity=1, line_total='50.00', reservation_state=OrderItem.ReservationState.RESERVED,
             )
             payment.orders.add(order)
         payment.refresh_from_db()
@@ -433,7 +434,7 @@ class WalletMigrationPostgresTests(TransactionTestCase):
             executor.loader.project_state([ORDERS_PREVIOUS]).apps.get_model(
                 'orders', 'PaymentTransaction',
             ).objects.all().delete()
-            self._migrate(ORDERS_WALLET)
+        self._migrate(ORDERS_FULFILLMENT)
         super().tearDown()
 
     def test_forward_and_empty_reverse_preserve_legacy_payments_and_allocations(self):

@@ -153,6 +153,7 @@ export default function OrdersScreen({ navigation, route }: any) {
   };
 
   const handleCancelOrder = (order: OrderDetail) => {
+    if (!order.allowed_actions?.includes('cancel') || cancellingId !== null) return;
     Alert.alert(
       t.orders.cancelConfirmTitle,
       t.orders.cancelConfirmMessage.replace('{id}', String(order.id)),
@@ -175,6 +176,7 @@ export default function OrdersScreen({ navigation, route }: any) {
               setActionError(
                 extractReadableError(error, t.common.error, t.common.networkError),
               );
+              await loadOrders();
             } finally {
               setCancellingId(null);
             }
@@ -341,6 +343,10 @@ export default function OrdersScreen({ navigation, route }: any) {
                 statusLabels={t.orders.statuses}
               />
 
+              {item.action_hold ? (
+                <FeedbackBanner message={t.orders.actionHolds[item.action_hold]} variant="error" />
+              ) : null}
+
               {item.delivery_partner_summary ? (
                 <View style={styles.riderStrip}>
                   <AppIcon
@@ -385,7 +391,7 @@ export default function OrdersScreen({ navigation, route }: any) {
                 </View>
               ) : null}
 
-              {item.status === 'placed' ? (
+              {item.allowed_actions?.includes('cancel') ? (
                 <View style={styles.cancelWrap}>
                   <Button
                     title={t.orders.cancelOrder}
