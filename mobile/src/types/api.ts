@@ -252,6 +252,8 @@ export interface CartResponse {
   items: CartItem[];
   item_count: number;
   cart_total: string;
+  checkout_key: string;
+  cart_revision: string;
 }
 
 export interface CartAddPayload {
@@ -506,12 +508,18 @@ export interface CheckoutPayload {
 }
 
 export interface CheckoutResponse {
+  checkout_key: string;
   message: string;
   orders: OrderSummary[];
-  payment_method?: PaymentMethod;
-  payment_status?: PaymentStatus;
+  payment_method: PaymentMethod;
+  payment_status: PaymentStatus;
+  payment_state: CheckoutPaymentState;
   payment?: PaymentSessionInfo;
 }
+
+export type CheckoutPaymentState =
+  | 'not_applicable' | 'not_started' | 'dispatching' | 'uncertain' | 'ready'
+  | 'verification_required' | 'reconciliation_required' | 'settled' | 'cancelled' | 'unavailable';
 
 export interface OrderQueryParams {
   status?: OrderStatus;

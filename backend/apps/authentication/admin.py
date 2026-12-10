@@ -1,10 +1,13 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
+
+from apps.marketplace.catalog_deletion import OrderedCatalogDeletionAdmin
+
 from .models import DeliveryPartnerProfile, User
 
 
 @admin.register(User)
-class UserAdmin(BaseUserAdmin):
+class UserAdmin(OrderedCatalogDeletionAdmin, BaseUserAdmin):
     """Custom admin for the User model."""
 
     list_display = ('username', 'email', 'role', 'phone_number', 'city', 'is_active')

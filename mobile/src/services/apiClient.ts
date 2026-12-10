@@ -1,116 +1,169 @@
-import axios from 'axios';
+import axios, { type InternalAxiosRequestConfig } from 'axios';
 import { API_BASE_URL, API_ENDPOINTS } from '../constants/config';
-import {
-  clearTokens,
-  getAccessToken,
-  getRefreshToken,
-  setTokens,
-} from '../utils/secureTokenStorage';
+import { clearTokens, getAccessToken, getRefreshToken, setTokens } from '../utils/secureTokenStorage';
 
-/**
- * Axios instance configured for the Chaad Baad backend API.
- * Automatically attaches JWT access tokens and handles token refresh.
- */
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    authSession?: number;
+    authRetried?: boolean;
+  }
+}
+
+let session = 0;
+let tokenSession: number | undefined = session;
+let tokenWrites = Promise.resolve();
+let onUnauthorizedCallback: ((current: number) => void) | null = null;
+
+export function currentAuthSession() {
+  return session;
+}
+
+export function isAuthSessionCurrent(expected: number) {
+  return expected === session;
+}
+
+export function startAuthSession() {
+  session += 1;
+  return session;
+}
+
+function requireSession(expected: number) {
+  if (!isAuthSessionCurrent(expected)) throw new axios.CanceledError('The account session changed.');
+}
+
+export function writeSessionTokens(expected: number, credentials?: { access: string; refresh?: string }) {
+  const write = tokenWrites.then(async () => {
+    requireSession(expected);
+    if (credentials) {
+      await setTokens(credentials.access, credentials.refresh);
+    } else {
+      await clearTokens();
+    }
+    requireSession(expected);
+    tokenSession = credentials ? expected : undefined;
+  });
+  tokenWrites = write.catch(() => {});
+  return write;
+}
+
+export function setOnUnauthorizedCallback(callback: ((current: number) => void) | null) {
+  onUnauthorizedCallback = callback;
+}
+
+async function readSessionToken(expected: number, load: () => Promise<string | null>) {
+  requireSession(expected);
+  await tokenWrites;
+  requireSession(expected);
+  if (tokenSession !== expected) return null;
+  const token = await load();
+  requireSession(expected);
+  return token;
+}
+
+function isPublicAuthRequest(config: InternalAxiosRequestConfig) {
+  const url = config.url;
+  return url === API_ENDPOINTS.TOKEN || url === API_ENDPOINTS.TOKEN_REFRESH ||
+    url === API_ENDPOINTS.REGISTER || url === API_ENDPOINTS.PASSWORD_RESET ||
+    url === API_ENDPOINTS.PASSWORD_RESET_CONFIRM;
+}
+
+const transport = axios.getAdapter(axios.defaults.adapter);
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 15000,
-  headers: {
-    'Content-Type': 'application/json',
+  headers: { 'Content-Type': 'application/json' },
+  adapter: async (config) => {
+    const expected = config.authSession!;
+    requireSession(expected);
+    if (!isPublicAuthRequest(config)) {
+      const token = await readSessionToken(expected, getAccessToken);
+      requireSession(expected);
+      if (token) config.headers.set('Authorization', `Bearer ${token}`);
+      else config.headers.delete('Authorization');
+    }
+    return transport(config);
   },
 });
 
-// Request interceptor — attach access token
-apiClient.interceptors.request.use(
-  async (config) => {
-    const token = await getAccessToken();
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => Promise.reject(error),
-);
+// Capture the caller's logical session before any asynchronous interceptor or token read.
+apiClient.interceptors.request.use((config) => {
+  config.authSession ??= currentAuthSession();
+  return config;
+}, undefined, { synchronous: true });
 
-type UnauthorizedCallback = () => void;
-let onUnauthorizedCallback: UnauthorizedCallback | null = null;
+let refresh: { session: number; operation: Promise<void> } | undefined;
 
-export const setOnUnauthorizedCallback = (callback: UnauthorizedCallback | null) => {
-  onUnauthorizedCallback = callback;
-};
-
-let refreshPromise: Promise<string> | null = null;
-
-// Response interceptor — handle 401 and refresh tokens
-apiClient.interceptors.response.use(
-  (response) => response,
-  async (error) => {
-    const originalRequest = error.config;
-
-    if (!originalRequest) {
-      return Promise.reject(error);
-    }
-
-    // Do not attempt refresh on auth endpoints to prevent loops
-    const url = originalRequest?.url || '';
-    const isAuthEndpoint =
-      url.includes(API_ENDPOINTS.TOKEN) ||
-      url.includes(API_ENDPOINTS.TOKEN_REFRESH) ||
-      url.includes('register') ||
-      url.includes('password-reset');
-
-    if (error.response?.status === 401 && !originalRequest._retry && !isAuthEndpoint) {
-      originalRequest._retry = true;
-
-      // Check if another concurrent request already refreshed the token
-      const currentToken = await getAccessToken();
-      const authHeader = (originalRequest.headers?.Authorization as string) || '';
-      const requestToken = authHeader.replace(/^Bearer\s+/i, '').trim();
-
-      if (currentToken && requestToken && currentToken !== requestToken) {
-        originalRequest.headers = originalRequest.headers || {};
-        originalRequest.headers.Authorization = `Bearer ${currentToken}`;
-        return apiClient(originalRequest);
-      }
-
-      // Share a single in-flight refresh promise across all concurrent 401s
-      if (!refreshPromise) {
-        refreshPromise = (async () => {
-          try {
-            const refreshToken = await getRefreshToken();
-            if (!refreshToken) {
-              onUnauthorizedCallback?.();
-              throw new Error('No refresh token available');
-            }
-
-            const { data } = await axios.post(`${API_BASE_URL}${API_ENDPOINTS.TOKEN_REFRESH}`, {
-              refresh: refreshToken,
-            });
-
-            const newAccess = data.access as string;
-            await setTokens(newAccess, data.refresh);
-            return newAccess;
-          } catch (refreshError) {
-            await clearTokens();
-            onUnauthorizedCallback?.();
-            throw refreshError;
-          } finally {
-            refreshPromise = null;
-          }
-        })();
-      }
-
+async function refreshSession(expected: number) {
+  try {
+    const refreshToken = await readSessionToken(expected, getRefreshToken);
+    requireSession(expected);
+    if (!refreshToken) throw new Error('No refresh token available');
+    const { data } = await axios.post(`${API_BASE_URL}${API_ENDPOINTS.TOKEN_REFRESH}`, {
+      refresh: refreshToken,
+    }, { timeout: 15000 });
+    requireSession(expected);
+    await writeSessionTokens(expected, data);
+  } catch (error) {
+    if (isAuthSessionCurrent(expected)) {
+      const next = startAuthSession();
       try {
-        const newAccessToken = await refreshPromise;
-        originalRequest.headers = originalRequest.headers || {};
-        originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
-        return apiClient(originalRequest);
-      } catch (refreshError) {
-        return Promise.reject(refreshError);
+        await writeSessionTokens(next);
+      } finally {
+        if (isAuthSessionCurrent(next)) onUnauthorizedCallback?.(next);
       }
     }
+    throw error;
+  }
+}
 
-    return Promise.reject(error);
+apiClient.interceptors.response.use(
+  (response) => {
+    requireSession(response.config.authSession!);
+    return response;
+  },
+  async (error) => {
+    const request = error.config as InternalAxiosRequestConfig | undefined;
+    if (!request || request.authSession === undefined) throw error;
+    const expected = request.authSession;
+    requireSession(expected);
+    if (error.response?.status !== 401 || request.authRetried || isPublicAuthRequest(request)) throw error;
+    request.authRetried = true;
+
+    const latestToken = await readSessionToken(expected, getAccessToken);
+    requireSession(expected);
+    if (latestToken && request.headers.get('Authorization') !== `Bearer ${latestToken}`) {
+      return apiClient(request);
+    }
+    if (refresh?.session !== expected) {
+      const operation = refreshSession(expected).finally(() => {
+        if (refresh?.session === expected) refresh = undefined;
+      });
+      refresh = { session: expected, operation };
+    }
+    await refresh.operation;
+    requireSession(expected);
+    return apiClient(request);
   },
 );
+
+export async function endAuthSession(expected: number) {
+  let oldAccess: string | null = null;
+  let oldRefresh: string | null = null;
+  const clear = tokenWrites.then(async () => {
+    requireSession(expected);
+    try {
+      [oldAccess, oldRefresh] = await Promise.all([getAccessToken(), getRefreshToken()]);
+    } finally {
+      await clearTokens();
+    }
+  });
+  tokenWrites = clear.catch(() => {});
+  await clear;
+  if (oldAccess && oldRefresh) {
+    await axios.post(`${API_BASE_URL}${API_ENDPOINTS.LOGOUT}`, { refresh: oldRefresh }, {
+      headers: { Authorization: `Bearer ${oldAccess}` }, timeout: 15000,
+    });
+  }
+}
 
 export default apiClient;

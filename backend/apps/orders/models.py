@@ -1,11 +1,55 @@
+from datetime import timedelta
+from uuid import uuid4
+
 from django.db import models
 from django.conf import settings
+from django.utils import timezone
 
 
 # Match any non-whitespace character, with the same explicit set on SQLite and PostgreSQL.
 PROVIDER_IDENTIFIER_ASSIGNED = '[^\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]'
 KHALTI_PIDX_CONSTRAINT = 'orders_khalti_pidx_assigned_uniq'
 KHALTI_REFERENCE_CONSTRAINT = 'orders_khalti_ref_assigned_uniq'
+
+
+class CartState(models.Model):
+    customer = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    public_id = models.UUIDField(default=uuid4, unique=True, editable=False)
+    generation = models.UUIDField(default=uuid4, editable=False)
+
+
+class Checkout(models.Model):
+    class Disposition(models.TextChoices):
+        COMMITTED = 'committed', 'Committed'
+        ABANDONED = 'abandoned', 'Abandoned'
+
+    cart = models.ForeignKey(CartState, on_delete=models.PROTECT, related_name='checkouts')
+    key = models.UUIDField(editable=False)
+    source_generation = models.UUIDField(editable=False)
+    source_revision = models.CharField(max_length=141, editable=False)
+    disposition = models.CharField(max_length=10, choices=Disposition.choices, editable=False)
+    fingerprint_version = models.PositiveSmallIntegerField(null=True, editable=False)
+    fingerprint = models.CharField(max_length=64, blank=True, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['cart', 'key'], name='orders_checkout_cart_key_uniq'),
+            models.UniqueConstraint(
+                fields=['cart', 'source_generation'], condition=models.Q(disposition='committed'),
+                name='orders_checkout_consumed_generation_uniq',
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(disposition='committed', fingerprint_version__isnull=False)
+                           & ~models.Q(fingerprint='')) | models.Q(
+                    disposition='abandoned', fingerprint_version__isnull=True, fingerprint='',
+                ),
+                name='orders_checkout_fingerprint_shape',
+            ),
+        ]
+
+    def __str__(self):
+        return str(self.key)
 
 
 class Order(models.Model):
@@ -50,6 +94,9 @@ class Order(models.Model):
         'marketplace.Shop',
         on_delete=models.PROTECT,
         related_name='orders',
+    )
+    checkout = models.ForeignKey(
+        Checkout, on_delete=models.PROTECT, related_name='orders', null=True, editable=False,
     )
 
     status = models.CharField(
@@ -121,6 +168,9 @@ class Order(models.Model):
 
     class Meta:
         ordering = ['-placed_at']
+        constraints = [
+            models.UniqueConstraint(fields=['checkout', 'shop'], name='orders_checkout_shop_uniq'),
+        ]
 
     def __str__(self):
         return f"Order #{self.pk} — {self.customer.get_full_name()} ({self.status})"
@@ -168,6 +218,8 @@ class OrderTrackingEvent(models.Model):
 class PaymentTransaction(models.Model):
     """Tracks a digital payment attempt covering 1 or more orders from a checkout."""
 
+    INITIATION_REVIEW_AFTER = timedelta(seconds=60)
+
     class Gateway(models.TextChoices):
         ESEWA = 'esewa', 'eSewa'
         KHALTI = 'khalti', 'Khalti'
@@ -178,6 +230,17 @@ class PaymentTransaction(models.Model):
         FAILED = 'failed', 'Failed'
         CANCELED = 'canceled', 'Canceled'
 
+    class InitiationState(models.TextChoices):
+        NOT_STARTED = 'not_started', 'Not started'
+        DISPATCHING = 'dispatching', 'Dispatching'
+        UNCERTAIN = 'uncertain', 'Uncertain'
+        READY = 'ready', 'Ready'
+
+    class InitiationOutcome(models.TextChoices):
+        AMBIGUOUS = 'ambiguous', 'Unconfirmed provider acknowledgement'
+        BINDING_CONFLICT = 'binding_conflict', 'Provider or checkout identity conflict'
+        PERSISTENCE_FAILURE = 'persistence_failure', 'Acknowledgement could not be persisted'
+
     transaction_uuid = models.CharField(max_length=64, unique=True, db_index=True)
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -185,6 +248,9 @@ class PaymentTransaction(models.Model):
         related_name='payment_transactions',
     )
     orders = models.ManyToManyField(Order, related_name='payment_transactions')
+    checkout = models.OneToOneField(
+        Checkout, on_delete=models.PROTECT, related_name='wallet_attempt', null=True, editable=False,
+    )
     gateway = models.CharField(max_length=20, choices=Gateway.choices)
     amount = models.DecimalField(max_digits=10, decimal_places=2)
     status = models.CharField(
@@ -195,12 +261,37 @@ class PaymentTransaction(models.Model):
     gateway_ref_id = models.CharField(max_length=120, blank=True, default='')
     pidx = models.CharField(max_length=120, blank=True, default='', db_index=True)
     raw_response = models.JSONField(default=dict, blank=True)
+    initiation_state = models.CharField(max_length=11, choices=InitiationState.choices, null=True, editable=False)
+    initiation_claim = models.UUIDField(null=True, editable=False)
+    initiation_claimed_at = models.DateTimeField(null=True, editable=False)
+    initiation_outcome_at = models.DateTimeField(null=True, editable=False)
+    initiation_outcome = models.CharField(max_length=24, choices=InitiationOutcome.choices, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ['-created_at']
         constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(initiation_state__isnull=True, initiation_claim__isnull=True,
+                                    initiation_claimed_at__isnull=True, initiation_outcome_at__isnull=True,
+                                    initiation_outcome='') & (models.Q(checkout__isnull=True) | models.Q(gateway='esewa')))
+                | (models.Q(initiation_state__isnull=False, gateway='khalti', checkout__isnull=False) & (
+                    models.Q(initiation_state='not_started', initiation_claim__isnull=True,
+                             initiation_claimed_at__isnull=True, initiation_outcome_at__isnull=True,
+                             initiation_outcome='', pidx='')
+                    | models.Q(initiation_state='dispatching', initiation_claim__isnull=False,
+                               initiation_claimed_at__isnull=False, initiation_outcome_at__isnull=True,
+                               initiation_outcome='', pidx='')
+                    | models.Q(initiation_state='uncertain', initiation_claim__isnull=False,
+                               initiation_claimed_at__isnull=False, initiation_outcome_at__isnull=False, pidx='',
+                               initiation_outcome__in=('ambiguous', 'binding_conflict', 'persistence_failure'))
+                    | (models.Q(initiation_state='ready', initiation_claim__isnull=False,
+                                initiation_claimed_at__isnull=False, initiation_outcome_at__isnull=False,
+                                initiation_outcome='') & ~models.Q(pidx=''))
+                )),
+                name='orders_khalti_initiation_shape',
+            ),
             models.UniqueConstraint(
                 fields=['pidx'],
                 condition=models.Q(gateway='khalti', pidx__regex=PROVIDER_IDENTIFIER_ASSIGNED),
@@ -215,6 +306,13 @@ class PaymentTransaction(models.Model):
 
     def __str__(self):
         return f"{self.gateway}:{self.transaction_uuid} ({self.status})"
+
+    @property
+    def current_initiation_state(self):
+        if (self.initiation_state == self.InitiationState.DISPATCHING
+                and timezone.now() >= self.initiation_claimed_at + self.INITIATION_REVIEW_AFTER):
+            return self.InitiationState.UNCERTAIN
+        return self.initiation_state
 
 
 class PaymentReconciliationReceipt(models.Model):
@@ -302,7 +400,7 @@ class OrderItem(models.Model):
 
 class CartItem(models.Model):
     """
-    Shopping cart item. Cart exists per user, not persisted as a separate model.
+    Shopping cart item guarded by the user's CartState when written.
     Each CartItem links a user to a product with a quantity.
     """
 

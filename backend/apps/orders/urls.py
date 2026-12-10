@@ -3,6 +3,9 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     AssignRiderView,
     CartViewSet,
+    CheckoutAbandonView,
+    CheckoutInitializeView,
+    CheckoutIntentView,
     DeliveryPartnerListView,
     EsewaCallbackView,
     EsewaFailureView,
@@ -34,6 +37,9 @@ urlpatterns = [
         CartViewSet.as_view({'post': 'checkout'}),
         name='checkout-alias',
     ),
+    path('checkout-intents/<str:key>/', CheckoutIntentView.as_view(), name='checkout-intent'),
+    path('checkout-intents/<str:key>/abandon/', CheckoutAbandonView.as_view(), name='checkout-abandon'),
+    path('checkout-intents/<str:key>/initialize/', CheckoutInitializeView.as_view(), name='checkout-initialize'),
     path(
         'delivery-partners/',
         DeliveryPartnerListView.as_view(),

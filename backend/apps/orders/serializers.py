@@ -1,9 +1,13 @@
 import re
+from decimal import Decimal
+from uuid import uuid4
+
 from rest_framework import serializers
 from apps.authentication.models import DeliveryPartnerProfile
 from apps.marketplace.serializers import ProductSerializer
 from .models import Order, OrderItem, OrderTrackingEvent, CartItem
 from .lifecycle import read_actions
+from .cart import advance_cart, cart_revision, lock_cart_products
 
 NEPAL_MOBILE_REGEX = re.compile(r'^(96|97|98)\d{8}$')
 
@@ -293,6 +297,16 @@ class CartItemSerializer(serializers.ModelSerializer):
         fields = ['id', 'product', 'quantity', 'line_total', 'product_detail', 'added_at']
 
 
+def serialize_cart(cart, items, request):
+    return {
+        'items': CartItemSerializer(items, many=True, context={'request': request}).data,
+        'item_count': len(items),
+        'cart_total': str(sum((item.line_total for item in items), Decimal('0.00'))),
+        'cart_revision': cart_revision(cart, items),
+        'checkout_key': str(uuid4()),
+    }
+
+
 class CartItemCreateSerializer(serializers.ModelSerializer):
     quantity = serializers.IntegerField(min_value=1, default=1)
 
@@ -306,22 +320,30 @@ class CartItemCreateSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
-        product = attrs.get('product') or getattr(self.instance, 'product', None)
-        quantity = attrs.get('quantity', getattr(self.instance, 'quantity', 1))
-        if product is not None:
-            _validate_cart_product_and_stock(product, quantity)
+        product_id = attrs['product'].pk
+        product = lock_cart_products([product_id]).get(product_id)
+        if product is None:
+            raise serializers.ValidationError({'product': 'This product is no longer available.'})
+        _validate_cart_product_and_stock(product, attrs['quantity'])
+        attrs['product'] = product
         return attrs
 
     def create(self, validated_data):
-        user = self.context['request'].user
+        cart = self.context['cart']
         product = validated_data['product']
         quantity = validated_data['quantity']
 
-        cart_item, _ = CartItem.objects.update_or_create(
-            user=user,
+        cart_item, created = CartItem.objects.get_or_create(
+            user_id=cart.customer_id,
             product=product,
             defaults={'quantity': quantity},
         )
+        changed = cart_item.quantity != quantity
+        if changed:
+            cart_item.quantity = quantity
+            cart_item.save(update_fields=['quantity'])
+        if created or changed:
+            advance_cart(cart)
         return cart_item
 
 
@@ -339,7 +361,11 @@ class CartItemUpdateSerializer(serializers.Serializer):
         return attrs
 
 
-class CheckoutSerializer(serializers.Serializer):
+class CheckoutRevisionSerializer(serializers.Serializer):
+    cart_revision = serializers.CharField(max_length=141, trim_whitespace=False)
+
+
+class CheckoutSerializer(CheckoutRevisionSerializer):
     """Serializer for placing order(s) from the current cart via COD, eSewa, or Khalti."""
 
     recipient_name = serializers.CharField(

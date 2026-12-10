@@ -24,6 +24,7 @@ TIMEOUT = 8
 ORDERS_PREVIOUS = ('orders', '0004_order_assigned_at_order_delivery_otp_and_more')
 ORDERS_WALLET = ('orders', '0005_wallet_verification_integrity')
 ORDERS_FULFILLMENT = ('orders', '0006_fulfillment_reservation_integrity')
+ORDERS_CHECKOUT = ('orders', '0007_checkout_identity')
 
 
 def _new_db_session(callback):
@@ -434,7 +435,7 @@ class WalletMigrationPostgresTests(TransactionTestCase):
             executor.loader.project_state([ORDERS_PREVIOUS]).apps.get_model(
                 'orders', 'PaymentTransaction',
             ).objects.all().delete()
-        self._migrate(ORDERS_FULFILLMENT)
+        self._migrate(ORDERS_CHECKOUT)
         super().tearDown()
 
     def test_forward_and_empty_reverse_preserve_legacy_payments_and_allocations(self):
@@ -482,10 +483,10 @@ class WalletMigrationPostgresTests(TransactionTestCase):
                 self.assertEqual(tuple(actual_orders.values_list('pk', 'total', 'status', 'is_paid')), expected_order_info)
                 product.refresh_from_db()
                 self.assertEqual(product.stock, 5)
-        self.assertFalse(PaymentReconciliationReceipt.objects.exists())
+        self.assertFalse(models.get_model('orders', 'PaymentReconciliationReceipt').objects.exists())
         for values in ({'pidx': None}, {'gateway_ref_id': None}):
             with self.subTest(values=values), self.assertRaises(IntegrityError), transaction.atomic():
-                PaymentTransaction.objects.create(
+                actual.objects.create(
                     user_id=user.pk, transaction_uuid='null-not-allowed', amount='1.00', gateway='khalti', **values,
                 )
 

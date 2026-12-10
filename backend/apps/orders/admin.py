@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.db.models import Exists, OuterRef, Q
+from django.utils import timezone
 from .models import (
     CartItem,
     Order,
@@ -8,7 +9,6 @@ from .models import (
     PaymentReconciliationReceipt,
     PaymentTransaction,
 )
-from .payments import KHALTI_SESSION_KEY
 
 
 class ReadOnlyOrderAdmin(admin.ModelAdmin):
@@ -80,20 +80,62 @@ class OrderTrackingEventAdmin(ReadOnlyOrderAdmin):
     search_fields = ('order__id', 'title', 'description', 'actor__username')
 
 
+class InitiationReviewFilter(admin.SimpleListFilter):
+    title = 'payment setup review'
+    parameter_name = 'initiation_review'
+
+    def lookups(self, request, model_admin):
+        return (('required', 'Uncertain initiation'),)
+
+    def queryset(self, request, queryset):
+        if self.value() == 'required':
+            cutoff = timezone.now() - PaymentTransaction.INITIATION_REVIEW_AFTER
+            return queryset.filter(
+                Q(initiation_state=PaymentTransaction.InitiationState.UNCERTAIN)
+                | Q(initiation_state=PaymentTransaction.InitiationState.DISPATCHING, initiation_claimed_at__lte=cutoff),
+            )
+        return queryset
+
+
 @admin.register(PaymentTransaction)
 class PaymentTransactionAdmin(ReadOnlyOrderAdmin):
     list_display = (
-        'id', 'transaction_uuid', 'user', 'gateway',
-        'amount', 'status', 'gateway_ref_id', 'pidx', 'created_at',
+        'id', 'transaction_uuid', 'purchase_key', 'user', 'gateway',
+        'amount', 'status', 'initiation_review_state', 'initiation_claimed_at', 'created_at',
     )
-    list_filter = ('gateway', 'status', 'created_at')
-    search_fields = ('transaction_uuid', 'gateway_ref_id', 'pidx', 'user__username')
+    list_filter = ('gateway', 'status', InitiationReviewFilter, 'created_at')
+    search_fields = ('transaction_uuid', 'checkout__key', 'user__username')
+    list_select_related = ('checkout', 'user')
+    fields = (
+        'id', 'purchase_key', 'transaction_uuid', 'gateway', 'amount', 'status', 'created_at',
+        'initiation_state', 'initiation_review_state', 'initiation_claimed_at', 'initiation_outcome_at',
+        'initiation_review_reason',
+        'reservation_summary',
+    )
+    readonly_fields = fields
 
-    def get_exclude(self, request, obj=None):
-        excluded = super().get_exclude(request, obj)
-        if obj and isinstance(obj.raw_response, dict) and KHALTI_SESSION_KEY in obj.raw_response:
-            return (*(excluded or ()), 'raw_response')
-        return excluded
+    @admin.display(description='Checkout key')
+    def purchase_key(self, obj):
+        return obj.checkout.key if obj.checkout_id else None
+
+    @admin.display(description='Current payment setup state')
+    def initiation_review_state(self, obj):
+        state = obj.current_initiation_state
+        return PaymentTransaction.InitiationState(state).label if state is not None else None
+
+    @admin.display(description='Payment setup review reason')
+    def initiation_review_reason(self, obj):
+        if obj.initiation_outcome:
+            return obj.get_initiation_outcome_display()
+        if obj.current_initiation_state == PaymentTransaction.InitiationState.UNCERTAIN:
+            return 'No acknowledgement was recorded before the review threshold.'
+        return None
+
+    @admin.display(description='Reservations')
+    def reservation_summary(self, obj):
+        lines = OrderItem.objects.filter(order__payment_transactions=obj).order_by('order_id', 'pk')
+        return '; '.join(f'Order {line.order_id}, product {line.product_id}: {line.quantity} {line.reservation_state or "unproven"}'
+                         for line in lines)
 
 
 @admin.register(PaymentReconciliationReceipt)
@@ -108,7 +150,7 @@ class PaymentReconciliationReceiptAdmin(ReadOnlyOrderAdmin):
 
 
 @admin.register(CartItem)
-class CartItemAdmin(admin.ModelAdmin):
+class CartItemAdmin(ReadOnlyOrderAdmin):
     list_display = ('user', 'product', 'quantity', 'added_at')
     list_filter = ('added_at',)
     search_fields = ('user__username', 'product__name_en')

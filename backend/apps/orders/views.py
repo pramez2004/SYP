@@ -3,21 +3,23 @@ import logging
 import secrets
 from datetime import timedelta
 from decimal import Decimal
+from uuid import uuid4
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Case, Count, IntegerField, Q, Sum, When
 from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
 from django.utils.decorators import method_decorator
 from django.utils.html import escape
 from django.views.decorators.cache import never_cache
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
@@ -29,10 +31,13 @@ from apps.authentication.permissions import IsAdminUser, IsDeliveryPartner, IsSe
 from apps.festivals.models import Festival
 from apps.marketplace.models import Product, Shop
 from apps.pandits.models import PanditBooking, PanditProfile
+from .cart import advance_cart, cart_items, checkout_key, lock_cart, lock_cart_products
+from .checkout import ESEWA_BRIDGE_KEY, abandon_checkout, checkout_abandoned, submit_checkout
 from .models import (
     KHALTI_PIDX_CONSTRAINT,
     KHALTI_REFERENCE_CONSTRAINT,
     CartItem,
+    Checkout,
     Order,
     OrderItem,
     OrderTrackingEvent,
@@ -47,7 +52,6 @@ from .payments import (
     check_esewa_status,
     decode_esewa_callback_data,
     format_esewa_amount,
-    generate_transaction_uuid,
     get_public_base_url,
     initiate_khalti_payment,
     interpret_esewa_status,
@@ -56,6 +60,7 @@ from .payments import (
     khalti_session_url,
     lookup_khalti_payment,
     valid_provider_identifier,
+    validate_khalti_initiation,
     verify_esewa_callback_signature,
 )
 from .lifecycle import (
@@ -67,6 +72,7 @@ from .lifecycle import (
     PACK,
     PICKUP,
     OrderConflict,
+    initiation_on_hold,
     is_cod,
     lock_checkout,
     lock_reservations,
@@ -77,6 +83,7 @@ from .lifecycle import (
     recorded_completion,
     release_stock,
     valid_pin,
+    wallet_matches_checkout,
 )
 from .serializers import (
     OrderListSerializer,
@@ -85,7 +92,9 @@ from .serializers import (
     CartItemSerializer,
     CartItemCreateSerializer,
     CartItemUpdateSerializer,
+    CheckoutRevisionSerializer,
     CheckoutSerializer,
+    serialize_cart,
     DeliveryPartnerListSerializer,
     RiderProfileSerializer,
     RiderAvailabilityUpdateSerializer,
@@ -161,9 +170,6 @@ RECONCILIATION_MESSAGE = (
     'Your payment was received and requires reconciliation. '
     'Please do not pay again. Contact Chaad Baad support for assistance.'
 )
-ESEWA_BRIDGE_KEY = 'esewa_bridge'
-
-
 def _payment_reconciliation_response():
     return Response(
         {'code': 'payment_reconciliation_required', 'detail': RECONCILIATION_MESSAGE},
@@ -196,6 +202,7 @@ def _payable_wallet_allocation(tx, orders):
     eligible = (
         tx.status == PaymentTransaction.Status.INITIATED and not tx.gateway_ref_id
         and bool(orders) and tx.amount > 0 and sum(order.total for order in orders) == tx.amount
+        and wallet_matches_checkout(tx, orders)
         and all(
             order.customer_id == tx.user_id and order.payment_method == tx.gateway
             and order.status in {Order.Status.PLACED, Order.Status.CONFIRMED, Order.Status.PACKED, Order.Status.OUT_FOR_DELIVERY}
@@ -257,6 +264,7 @@ def _apply_wallet_observation(attempt, allocations, observation, verified_at):
                 not orders or tx.amount <= 0 or current != allocations
                 or sum(o.total for o in orders) != tx.amount
                 or not all(o.customer_id == tx.user_id and o.payment_method == tx.gateway for o in orders)
+                or not wallet_matches_checkout(tx, orders)
             ):
                 raise PaymentConflict('The checkout allocation could not be verified. Please contact support.')
 
@@ -323,7 +331,10 @@ def _apply_wallet_observation(attempt, allocations, observation, verified_at):
 
 
 def verify_wallet_payment(tx, *, callback_amount_mismatch=False):
-    allocations = list(_payment_orders(tx).values_list('id', 'customer_id', 'payment_method', 'total'))
+    orders = list(_payment_orders(tx))
+    if not wallet_matches_checkout(tx, orders):
+        raise PaymentConflict('The checkout allocation could not be verified. Please contact support.')
+    allocations = _order_bindings(orders)
     if tx.gateway == PaymentTransaction.Gateway.KHALTI:
         observation = interpret_khalti_lookup(tx.pidx, lookup_khalti_payment(tx.pidx))
     elif tx.gateway == PaymentTransaction.Gateway.ESEWA:
@@ -498,340 +509,311 @@ def _render_payment_html(title, heading, message, tone='info', detail_line='', a
     return html
 
 
-class CartChanged(APIException):
-    status_code = 409
-    default_detail = 'Your cart changed during checkout. Review it before trying again.'
+class PrivateCheckoutResponse:
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        add_never_cache_headers(response)
+        return response
 
 
-def _checkout_quote(cart_items, products, delivery_city, fulfillment_type):
-    if not cart_items:
-        raise ValidationError({'detail': 'Your cart is empty.'})
-
-    binding = []
-    shops = {}
-    for item in cart_items:
-        product = products.get(item.product_id)
-        if product is None:
-            raise ValidationError({'detail': 'A product in your cart is no longer available.'})
-        shop = product.shop
-        if not shop.is_active or not shop.is_verified:
-            raise ValidationError({'detail': f'Shop "{shop.name}" is currently inactive or not verified.'})
-        if (
-            fulfillment_type == Order.FulfillmentType.DELIVERY
-            and delivery_city.lower() != shop.city.strip().lower()
-        ):
-            raise ValidationError({'detail': (
-                f'Delivery city "{delivery_city}" does not match '
-                f'shop city "{shop.city}" for shop "{shop.name}" '
-                f'(product "{product.name_en}").'
-            )})
-        if not product.is_available:
-            raise ValidationError({'detail': f'Product "{product.name_en}" is currently unavailable.'})
-        if item.quantity <= 0 or item.quantity > product.stock:
-            raise ValidationError({'detail': (
-                f'Insufficient stock for "{product.name_en}". '
-                f'Requested: {item.quantity}, available: {product.stock}.'
-            )})
-
-        binding.append((item.pk, item.product_id, item.quantity, shop.pk, shop.owner_id, product.effective_price))
-        shops.setdefault(shop.pk, []).append((item, product))
-    return binding, shops
-
-
-class CartViewSet(viewsets.GenericViewSet):
-    """
-    GET    /api/orders/cart/           — View cart items & computed totals
-    POST   /api/orders/cart/           — Add / update cart item quantity
-    PATCH  /api/orders/cart/{id}/      — Update cart item quantity
-    DELETE /api/orders/cart/{id}/      — Remove item from cart
-    DELETE /api/orders/cart/clear/     — Clear entire cart
-    POST   /api/orders/cart/checkout/  — Atomic Cash-on-Delivery checkout
-    """
-
+@method_decorator(transaction.non_atomic_requests, name='dispatch')
+class CartViewSet(PrivateCheckoutResponse, viewsets.GenericViewSet):
     permission_classes = [permissions.IsAuthenticated]
-    throttle_scope = None
+    lookup_value_regex = r'[0-9]+'
 
-    def get_queryset(self):
-        return (
-            CartItem.objects.filter(user=self.request.user)
-            .select_related('product', 'product__shop', 'product__category')
-            .order_by('-added_at', 'id')
-        )
+    def get_throttles(self):
+        if getattr(self, 'action', None) == 'checkout':
+            self.throttle_scope = 'checkout_submit'
+            return [ScopedRateThrottle()]
+        return super().get_throttles()
 
+    @transaction.atomic
     def list(self, request):
-        """GET — list all cart items with computed line totals and cart total."""
-        items = list(self.get_queryset())
-        serializer = CartItemSerializer(items, many=True, context={'request': request})
-        cart_total = sum((item.line_total for item in items), Decimal('0.00'))
+        cart = lock_cart(request.user.pk)
+        items = list(cart_items(request.user.pk).order_by('-added_at', 'pk'))
+        return Response(serialize_cart(cart, items, request))
 
-        return Response({
-            'items': serializer.data,
-            'item_count': len(items),
-            'cart_total': str(cart_total),
-        })
-
+    @transaction.atomic
     def create(self, request):
-        """POST — add or update a cart item after stock and availability validation."""
-        serializer = CartItemCreateSerializer(data=request.data, context={'request': request})
+        cart = lock_cart(request.user.pk)
+        serializer = CartItemCreateSerializer(data=request.data, context={'request': request, 'cart': cart})
         serializer.is_valid(raise_exception=True)
-        cart_item = serializer.save()
-        return Response(
-            CartItemSerializer(cart_item, context={'request': request}).data,
-            status=status.HTTP_201_CREATED,
-        )
+        item = serializer.save()
+        return Response(CartItemSerializer(item, context={'request': request}).data, status=status.HTTP_201_CREATED)
 
+    def _locked_item(self, user, pk):
+        items = CartItem.objects.filter(user=user)
+        item = get_object_or_404(items, pk=pk)
+        products = lock_cart_products([item.product_id])
+        current = get_object_or_404(items, pk=pk)
+        if current.product_id not in products:
+            raise NotFound('Cart item not found.')
+        current.product = products[current.product_id]
+        return current
+
+    @transaction.atomic
     def partial_update(self, request, pk=None):
-        """PATCH — update quantity of an existing cart item owned by request.user."""
-        try:
-            cart_item = CartItem.objects.select_related('product', 'product__shop').get(
-                pk=pk,
-                user=request.user,
-            )
-        except CartItem.DoesNotExist:
-            return Response(
-                {'detail': 'Cart item not found.'},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
+        cart = lock_cart(request.user.pk)
+        item = self._locked_item(request.user, pk)
         serializer = CartItemUpdateSerializer(
-            data=request.data,
-            context={'request': request, 'cart_item': cart_item},
+            data=request.data, context={'request': request, 'cart_item': item},
         )
         serializer.is_valid(raise_exception=True)
-        cart_item.quantity = serializer.validated_data['quantity']
-        cart_item.save(update_fields=['quantity'])
-        return Response(CartItemSerializer(cart_item, context={'request': request}).data)
+        quantity = serializer.validated_data['quantity']
+        if item.quantity != quantity:
+            item.quantity = quantity
+            item.save(update_fields=['quantity'])
+            advance_cart(cart)
+        return Response(CartItemSerializer(item, context={'request': request}).data)
 
     def update(self, request, pk=None):
-        """PUT — update quantity of an existing cart item owned by request.user."""
         return self.partial_update(request, pk=pk)
 
+    @transaction.atomic
     def destroy(self, request, pk=None):
-        """DELETE — remove a specific cart item owned by request.user."""
-        try:
-            item = CartItem.objects.get(pk=pk, user=request.user)
-            item.delete()
-            return Response(status=status.HTTP_204_NO_CONTENT)
-        except CartItem.DoesNotExist:
-            return Response(
-                {'detail': 'Cart item not found.'},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-    @action(detail=False, methods=['delete'])
-    def clear(self, request):
-        """DELETE /api/orders/cart/clear/ — Empty the current user's cart."""
-        CartItem.objects.filter(user=request.user).delete()
+        cart = lock_cart(request.user.pk)
+        item = self._locked_item(request.user, pk)
+        item.delete()
+        advance_cart(cart)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
-    @action(
-        detail=False,
-        methods=['post'],
-        throttle_classes=[ScopedRateThrottle],
-        throttle_scope='payment_init',
-    )
+    @action(detail=False, methods=['delete'])
+    @transaction.atomic
+    def clear(self, request):
+        cart = lock_cart(request.user.pk)
+        items = CartItem.objects.filter(user=request.user)
+        lock_cart_products(list(items.values_list('product_id', flat=True)))
+        deleted, _ = items.delete()
+        if deleted:
+            advance_cart(cart)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=False, methods=['post'])
     def checkout(self, request):
-        """
-        POST /api/orders/cart/checkout/
-        Convert cart items into per-shop order(s) inside an atomic transaction.
-        Locks products ordered by ID, re-validates stock/availability/shop status/city,
-        deducts stock, snapshots line items, and handles COD / eSewa / Khalti initiation.
-        """
+        key = checkout_key(request.headers.get('Idempotency-Key'))
         serializer = CheckoutSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        delivery_city = serializer.validated_data['delivery_city']
-        fulfillment_type = serializer.validated_data.get(
-            'fulfillment_type', Order.FulfillmentType.DELIVERY
-        )
-        payment_method = serializer.validated_data.get(
-            'payment_method', Order.PaymentMethod.COD
-        )
+        fields = dict(serializer.validated_data)
+        revision = fields.pop('cart_revision')
+        purchase, created = submit_checkout(request.user, key, revision, fields)
+        return _checkout_result(request, purchase, status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
-        cart = CartItem.objects.filter(user=request.user).order_by('product_id', 'pk')
-        tx = None
-        initial_binding = None
-        if payment_method == Order.PaymentMethod.KHALTI:
-            cart_items = list(cart.select_related('product__shop'))
-            initial_binding, _ = _checkout_quote(
-                cart_items, {item.product_id: item.product for item in cart_items},
-                delivery_city, fulfillment_type,
-            )
-            amount = sum((row[2] * row[5] for row in initial_binding), Decimal('0.00'))
-            tx = PaymentTransaction(
-                transaction_uuid=generate_transaction_uuid(), user=request.user,
-                gateway=payment_method, amount=amount,
-            )
-            base_url = get_public_base_url(request)
-            customer_info = {
-                'name': (request.user.get_full_name() or request.user.username or 'Customer').strip(),
-                'email': request.user.email or '',
-                'phone': serializer.validated_data['delivery_phone'],
-            }
-            try:
-                session = initiate_khalti_payment(
-                    tx, return_url=f"{base_url}{reverse('orders:khalti-callback')}",
-                    website_url=base_url, customer_info=customer_info,
-                )
-            except PaymentConfigurationError as exc:
-                return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
-            except PaymentGatewayError as exc:
-                return Response({'detail': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
-            tx.pidx = session['pidx']
-            tx.raw_response = {KHALTI_SESSION_KEY: session[KHALTI_SESSION_KEY]}
 
-        with transaction.atomic():
-            if tx is not None:
-                try:
-                    with transaction.atomic():
-                        tx.save(force_insert=True)
-                except IntegrityError as exc:
-                    if not _is_khalti_identity_collision(exc):
-                        raise
-                    return Response(
-                        {'detail': 'Khalti returned an identity already associated with another payment.'},
-                        status=status.HTTP_502_BAD_GATEWAY,
-                    )
+def _checkout_payment_state(tx, orders):
+    if receipt_exists(tx.pk):
+        return 'reconciliation_required'
+    if not wallet_matches_checkout(tx, orders):
+        return 'unavailable'
+    if tx.status == PaymentTransaction.Status.CANCELED:
+        return 'cancelled'
+    if tx.status == PaymentTransaction.Status.COMPLETED:
+        if recorded_completion(tx) and all(order.is_paid and order.payment_status == Order.PaymentStatus.PAID
+                                           and order.status != Order.Status.CANCELLED for order in orders):
+            return 'settled'
+        return 'verification_required'
+    if initiation_on_hold(tx):
+        return tx.current_initiation_state
+    if not _payable_wallet_allocation(tx, orders):
+        return 'verification_required'
+    if tx.gateway == PaymentTransaction.Gateway.ESEWA:
+        return 'ready' if _operational_field(tx, ESEWA_BRIDGE_KEY) == 'ready' else 'verification_required'
+    if tx.initiation_state == PaymentTransaction.InitiationState.NOT_STARTED:
+        return 'not_started'
+    if khalti_session_url(_operational_field(tx, KHALTI_SESSION_KEY), tx.pidx):
+        return 'ready'
+    return 'verification_required'
 
-            cart_items = list(cart)
-            product_ids = {item.product_id for item in cart_items}
-            locked_products = {
-                product.pk: product
-                for product in Product.objects.select_for_update(of=('self',))
-                .filter(pk__in=product_ids).order_by('pk')
-            }
-            # Product locks precede shop locks, including when two checkouts share a shop.
-            shop_ids = {product.shop_id for product in locked_products.values()}
-            locked_shops = {
-                shop.pk: shop
-                for shop in Shop.objects.select_for_update(no_key=True)
-                .filter(pk__in=shop_ids).order_by('pk')
-            }
-            for product in locked_products.values():
-                product.shop = locked_shops[product.shop_id]
 
-            # A transaction that preceded these locks may have changed or consumed the cart.
-            cart_items = list(cart.all())
-            try:
-                binding, shops = _checkout_quote(cart_items, locked_products, delivery_city, fulfillment_type)
-            except ValidationError:
-                if initial_binding is not None:
-                    raise CartChanged() from None
-                raise
-            if initial_binding is not None and binding != initial_binding:
-                raise CartChanged()
-
-            created_orders = []
-            for items_with_products in shops.values():
-                shop = items_with_products[0][1].shop
-
-                subtotal = sum(
-                    (product.effective_price * item.quantity for item, product in items_with_products),
-                    Decimal('0.00'),
-                )
-                delivery_fee = Decimal('0.00')
-                total = subtotal + delivery_fee
-
-                order = Order.objects.create(
-                    customer=request.user,
-                    shop=shop,
-                    status=Order.Status.PLACED,
-                    recipient_name=serializer.validated_data.get('recipient_name', ''),
-                    delivery_province=serializer.validated_data.get(
-                        'delivery_province', 'Koshi Province'
-                    ),
-                    delivery_city=delivery_city,
-                    delivery_area=serializer.validated_data.get('delivery_area', ''),
-                    delivery_landmark=serializer.validated_data.get('delivery_landmark', ''),
-                    delivery_address=serializer.validated_data['delivery_address'],
-                    delivery_phone=serializer.validated_data['delivery_phone'],
-                    address_label=serializer.validated_data.get(
-                        'address_label', Order.AddressLabel.HOME
-                    ),
-                    fulfillment_type=fulfillment_type,
-                    customer_note=serializer.validated_data.get('customer_note', ''),
-                    subtotal=subtotal,
-                    delivery_fee=delivery_fee,
-                    total=total,
-                    payment_method=payment_method,
-                    payment_status=Order.PaymentStatus.PENDING,
-                    is_paid=False,
-                )
-
-                for item, product in items_with_products:
-                    OrderItem.objects.create(
-                        order=order,
-                        product=product,
-                        product_name=product.name_en,
-                        unit_price=product.effective_price,
-                        quantity=item.quantity,
-                        line_total=product.effective_price * item.quantity,
-                        reservation_state=OrderItem.ReservationState.RESERVED,
-                    )
-                    product.stock -= item.quantity
-                    product.save(update_fields=['stock'])
-
-                create_tracking_event(
-                    order,
-                    OrderTrackingEvent.EventType.PLACED,
-                    'Order Placed',
-                    f'Order placed at {shop.name} ({payment_method.upper()}).',
-                    actor=request.user,
-                )
-                created_orders.append(order)
-
-            # Consume only the rows and quantities included in this purchase.
-            cart_binding = Q()
-            for cart_id, product_id, quantity, *_ in binding:
-                cart_binding |= Q(pk=cart_id, product_id=product_id, quantity=quantity)
-            deleted, _ = cart.filter(cart_binding).delete()
-            if deleted != len(binding):
-                raise CartChanged()
-
-            if payment_method == Order.PaymentMethod.ESEWA:
-                tx = PaymentTransaction.objects.create(
-                    transaction_uuid=generate_transaction_uuid(),
-                    user=request.user,
-                    gateway=payment_method,
-                    amount=sum((order.total for order in created_orders), Decimal('0.00')),
-                    raw_response={ESEWA_BRIDGE_KEY: 'ready'},
-                )
-            if tx is not None:
-                tx.orders.set(created_orders)
-
-        response_payload = {
-            'message': f'{len(created_orders)} order(s) placed successfully.',
-            'orders': OrderListSerializer(created_orders, many=True, context={'request': request}).data,
-            'payment_method': payment_method,
-            'payment_status': Order.PaymentStatus.PENDING,
+@transaction.atomic
+def _checkout_result(request, purchase, response_status=status.HTTP_200_OK):
+    tx = PaymentTransaction.objects.select_for_update().filter(checkout=purchase).first()
+    orders = list(
+        purchase.orders.select_for_update(of=('self',)).select_related('shop', 'customer').prefetch_related('items')
+        .order_by('pk')
+    )
+    if not orders:
+        return Response({'detail': 'Checkout allocation is unavailable.'}, status=status.HTTP_409_CONFLICT)
+    order_statuses = {order.payment_status for order in orders}
+    method = orders[0].payment_method
+    payload = {
+        'checkout_key': str(purchase.key),
+        'message': f'{len(orders)} order(s) placed successfully.',
+        'orders': OrderListSerializer(orders, many=True, context={'request': request}).data,
+        'payment_method': method,
+        'payment_status': order_statuses.pop() if len(order_statuses) == 1 else Order.PaymentStatus.PENDING,
+        'payment_state': 'not_applicable' if method == Order.PaymentMethod.COD else 'unavailable',
+    }
+    if tx is not None and tx.user_id == request.user.pk:
+        allocation = list(_payment_orders(tx))
+        if receipt_exists(tx.pk):
+            state = 'reconciliation_required'
+        else:
+            state = (_checkout_payment_state(tx, orders) if [order.pk for order in allocation] == [order.pk for order in orders]
+                     else 'unavailable')
+        payload['payment_state'] = state
+        payment_url = None
+        if tx.gateway == PaymentTransaction.Gateway.ESEWA and state == 'ready':
+            bridge = reverse('orders:esewa-pay-bridge', kwargs={'transaction_uuid': tx.transaction_uuid})
+            payment_url = f'{get_public_base_url(request)}{bridge}'
+        payload['payment'] = {
+            'transaction_uuid': tx.transaction_uuid, 'gateway': tx.gateway, 'amount': format_esewa_amount(tx.amount),
+            'status': tx.status, 'payment_url': payment_url,
         }
+    return Response(payload, status=response_status)
 
-        if tx is not None:
-            base_url = get_public_base_url(request)
-            if payment_method == Order.PaymentMethod.ESEWA:
-                bridge_path = reverse(
-                    'orders:esewa-pay-bridge',
-                    kwargs={'transaction_uuid': tx.transaction_uuid},
-                )
-                response_payload['payment'] = {
-                    'transaction_uuid': tx.transaction_uuid,
-                    'gateway': PaymentTransaction.Gateway.ESEWA,
-                    'amount': format_esewa_amount(tx.amount),
-                    'status': tx.status,
-                    'payment_url': f'{base_url}{bridge_path}',
-                }
-            elif payment_method == Order.PaymentMethod.KHALTI:
-                response_payload['payment'] = {
-                    'transaction_uuid': tx.transaction_uuid,
-                    'gateway': PaymentTransaction.Gateway.KHALTI,
-                    'amount': format_esewa_amount(tx.amount),
-                    'status': tx.status,
-                    'payment_url': None,
-                }
 
+def _owned_checkout(request, key):
+    purchase = Checkout.objects.filter(cart__customer=request.user, key=checkout_key(key)).first()
+    if purchase is None:
+        raise NotFound('Checkout not found.')
+    if purchase.disposition == Checkout.Disposition.ABANDONED:
+        raise checkout_abandoned()
+    return purchase
+
+
+class CheckoutIntentView(PrivateCheckoutResponse, APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, key):
+        return _checkout_result(request, _owned_checkout(request, key))
+
+
+@method_decorator(transaction.non_atomic_requests, name='dispatch')
+class CheckoutAbandonView(PrivateCheckoutResponse, APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'checkout_submit'
+
+    def post(self, request, key):
+        serializer = CheckoutRevisionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        purchase = abandon_checkout(request.user, checkout_key(key), serializer.validated_data['cart_revision'])
+        if purchase.disposition == Checkout.Disposition.ABANDONED:
+            return Response({'code': 'checkout_abandoned'})
+        return _checkout_result(request, purchase)
+
+
+def _initialization_status(state):
+    if state == 'ready':
+        return Response({'payment_state': 'ready'})
+    if state == 'dispatching':
         return Response(
-            response_payload,
-            status=status.HTTP_201_CREATED,
+            {'code': 'payment_initialization_in_progress', 'payment_state': state,
+             'detail': 'Payment setup is in progress.'}, status=status.HTTP_202_ACCEPTED,
         )
+    codes = {
+        'uncertain': 'payment_initialization_uncertain',
+        'reconciliation_required': 'payment_reconciliation_required',
+        'verification_required': 'payment_verification_required',
+    }
+    return Response(
+        {'code': codes.get(state, 'payment_initialization_unavailable'), 'payment_state': state,
+         'detail': RECONCILIATION_MESSAGE if state == 'reconciliation_required'
+         else 'Payment setup cannot proceed. Check your purchase status.'},
+        status=status.HTTP_409_CONFLICT,
+    )
+
+
+def _current_claim(tx, original):
+    return (
+        tx.initiation_state == PaymentTransaction.InitiationState.DISPATCHING
+        and tx.initiation_claim == original.initiation_claim and _payment_binding(tx) == _payment_binding(original)
+        and tx.checkout_id == original.checkout_id
+    )
+
+
+def _set_initiation_uncertain(tx, outcome):
+    tx.initiation_state = PaymentTransaction.InitiationState.UNCERTAIN
+    tx.initiation_outcome_at = timezone.now()
+    tx.initiation_outcome = outcome
+    tx.save(update_fields=['initiation_state', 'initiation_outcome_at', 'initiation_outcome', 'updated_at'])
+
+
+@transaction.atomic
+def _finish_initialization(original, bindings, *, session=None, outcome=None):
+    tx = PaymentTransaction.objects.select_for_update().get(pk=original.pk)
+    orders = list(_payment_orders(tx).select_for_update(of=('self',)))
+    if not _current_claim(tx, original):
+        return _initialization_status(_checkout_payment_state(tx, orders))
+    receipt = receipt_exists(tx.pk)
+    if receipt or _order_bindings(orders) != bindings or not _payable_wallet_allocation(tx, orders):
+        outcome = PaymentTransaction.InitiationOutcome.BINDING_CONFLICT
+    if outcome is not None:
+        _set_initiation_uncertain(tx, outcome)
+        return _initialization_status('reconciliation_required' if receipt else 'uncertain')
+
+    tx.pidx = session['pidx']
+    tx.raw_response = {**tx.raw_response, KHALTI_SESSION_KEY: session[KHALTI_SESSION_KEY]}
+    tx.initiation_state = PaymentTransaction.InitiationState.READY
+    tx.initiation_outcome_at = timezone.now()
+    tx.save(update_fields=['pidx', 'raw_response', 'initiation_state', 'initiation_outcome_at', 'updated_at'])
+    return _initialization_status('ready')
+
+
+@method_decorator(transaction.non_atomic_requests, name='dispatch')
+class CheckoutInitializeView(PrivateCheckoutResponse, APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'payment_init'
+
+    def post(self, request, key):
+        # A durable block alone cannot guarantee a commit inside test or manual transactions.
+        if not transaction.get_autocommit() or transaction.get_connection().in_atomic_block:
+            return Response({'detail': 'Payment setup is temporarily unavailable.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        purchase = _owned_checkout(request, key)
+        base_url = get_public_base_url(request)
+        return_url = f"{base_url}{reverse('orders:khalti-callback')}"
+
+        with transaction.atomic(durable=True):
+            tx = PaymentTransaction.objects.select_for_update().filter(
+                checkout=purchase, user=request.user, gateway=PaymentTransaction.Gateway.KHALTI,
+            ).first()
+            if tx is None:
+                return _initialization_status('unavailable')
+            orders = list(_payment_orders(tx).select_for_update(of=('self',)))
+            state = _checkout_payment_state(tx, orders)
+            if state != 'not_started':
+                return _initialization_status(state)
+            try:
+                validate_khalti_initiation(tx.amount)
+            except PaymentConfigurationError:
+                return Response({'detail': 'Payment gateway is unavailable.'}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+            except PaymentGatewayError:
+                return _initialization_status('unavailable')
+
+            bindings = _order_bindings(orders)
+            tx.initiation_state = PaymentTransaction.InitiationState.DISPATCHING
+            tx.initiation_claim = uuid4()
+            tx.initiation_claimed_at = timezone.now()
+            tx.save(update_fields=['initiation_state', 'initiation_claim', 'initiation_claimed_at', 'updated_at'])
+
+        if not transaction.get_autocommit() or transaction.get_connection().in_atomic_block:
+            return _initialization_status('uncertain')
+
+        customer_info = {
+            'name': (request.user.get_full_name() or request.user.username or 'Customer').strip(),
+            'email': request.user.email or '',
+            'phone': orders[0].delivery_phone,
+        }
+        outcome = None
+        session = None
+        try:
+            session = initiate_khalti_payment(
+                tx, return_url=return_url, website_url=base_url, customer_info=customer_info,
+            )
+        except (PaymentConfigurationError, PaymentGatewayError):
+            outcome = PaymentTransaction.InitiationOutcome.AMBIGUOUS
+
+        try:
+            return _finish_initialization(tx, bindings, session=session, outcome=outcome)
+        except DatabaseError as exc:
+            outcome = (PaymentTransaction.InitiationOutcome.BINDING_CONFLICT if _is_khalti_identity_collision(exc)
+                       else PaymentTransaction.InitiationOutcome.PERSISTENCE_FAILURE)
+            try:
+                return _finish_initialization(tx, bindings, outcome=outcome)
+            except DatabaseError:
+                security_logger.warning('Khalti acknowledgement could not be recorded. The prior claim remains held.')
+                return _initialization_status('uncertain')
 
 
 class OrderViewSet(viewsets.ReadOnlyModelViewSet):
@@ -1382,7 +1364,7 @@ class KhaltiCallbackView(APIView):
         return _verify_wallet_in_browser(tx)
 
 
-class PaymentVerifyView(APIView):
+class PaymentVerifyView(PrivateCheckoutResponse, APIView):
     """
     POST /api/orders/payments/<transaction_uuid>/verify/
     Authenticated owner endpoint performing server-to-server payment confirmation.
@@ -1408,6 +1390,12 @@ class PaymentVerifyView(APIView):
         try:
             if PaymentReconciliationReceipt.objects.filter(payment=tx).exists():
                 raise PaymentReconciliationRequired(RECONCILIATION_MESSAGE)
+            if initiation_on_hold(tx):
+                return _initialization_status(tx.current_initiation_state)
+            if tx.initiation_state == PaymentTransaction.InitiationState.NOT_STARTED:
+                return _verification_required_response()
+            if tx.checkout_id is not None and not wallet_matches_checkout(tx, list(_payment_orders(tx))):
+                raise PaymentConflict('The checkout allocation could not be verified. Please contact support.')
             if recorded_completion(tx) is None:
                 tx, _ = verify_wallet_payment(tx)
         except PaymentReconciliationRequired:
@@ -1451,6 +1439,10 @@ def _resume_unavailable_response():
 def _resume_closed_state(tx):
     if PaymentReconciliationReceipt.objects.filter(payment=tx).exists():
         return _payment_reconciliation_response()
+    if initiation_on_hold(tx):
+        return _initialization_status(tx.current_initiation_state)
+    if tx.checkout_id is not None and not wallet_matches_checkout(tx, list(_payment_orders(tx))):
+        return _resume_unavailable_response()
     if tx.status == PaymentTransaction.Status.COMPLETED:
         if recorded_completion(tx):
             return Response({'status': PaymentTransaction.Status.COMPLETED})

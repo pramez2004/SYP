@@ -8,6 +8,7 @@ from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.db.models import Count, Q
 
+from .catalog_deletion import CatalogChanged, delete_catalog_rows
 from .models import Category, Shop, Product
 from .serializers import (
     CategorySerializer,
@@ -32,10 +33,16 @@ class LinkedHistoryConflict(APIException):
     default_detail = 'This record has linked order history. Deactivate it instead.'
 
 
-def delete_catalog_record(instance):
+class CatalogDeletionConflict(APIException):
+    status_code = 409
+    default_detail = 'The catalog changed during deletion. Review the current catalog before trying again.'
+
+
+def delete_catalog_record(instance, owner_id):
     try:
-        with transaction.atomic():
-            instance.delete()
+        delete_catalog_rows(type(instance), [instance.pk], owner_id=owner_id)
+    except CatalogChanged as exc:
+        raise CatalogDeletionConflict() from exc
     except ProtectedError as exc:
         raise LinkedHistoryConflict() from exc
     except IntegrityError as exc:
@@ -179,7 +186,7 @@ class ShopViewSet(viewsets.ModelViewSet):
         serializer.save(is_verified=current.is_verified)
 
     def perform_destroy(self, instance):
-        delete_catalog_record(instance)
+        delete_catalog_record(instance, self.request.user.pk)
 
     @action(
         detail=False,
@@ -373,7 +380,7 @@ class ProductViewSet(viewsets.ModelViewSet):
         serializer.save()
 
     def perform_destroy(self, instance):
-        delete_catalog_record(instance)
+        delete_catalog_record(instance, self.request.user.pk)
 
     @action(
         detail=False,

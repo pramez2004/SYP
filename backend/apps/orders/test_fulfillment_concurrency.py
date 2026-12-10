@@ -21,10 +21,10 @@ from rest_framework.test import APIClient
 
 from apps.authentication.models import DeliveryPartnerProfile
 from apps.marketplace.models import Category, Product, Shop
-from .models import CartItem, Order, OrderItem, PaymentReconciliationReceipt, PaymentTransaction
+from .models import CartItem, CartState, Checkout, Order, OrderItem, OrderTrackingEvent, PaymentReconciliationReceipt, PaymentTransaction
 from .payments import generate_esewa_signature
 from .test_payment_settlement_concurrency import (
-    ORDERS_FULFILLMENT, ORDERS_WALLET, TIMEOUT, _new_db_session,
+    ORDERS_CHECKOUT, ORDERS_FULFILLMENT, ORDERS_WALLET, TIMEOUT, _new_db_session,
 )
 
 
@@ -43,7 +43,13 @@ class FulfillmentPostgresTests(TransactionTestCase):
     def post(self, actor, route, key=None, data=None):
         client = APIClient(raise_request_exception=False)
         client.force_authenticate(actor)
-        return client.post(reverse(f'orders:{route}', args=[] if key is None else [key]), data or {}, format='json')
+        payload = data or {}
+        headers = {}
+        if route == 'cart-checkout':
+            review = client.get(reverse('orders:cart-list')).data
+            payload = {**payload, 'cart_revision': review['cart_revision']}
+            headers['HTTP_IDEMPOTENCY_KEY'] = review['checkout_key']
+        return client.post(reverse(f'orders:{route}', args=[] if key is None else [key]), payload, format='json', **headers)
 
     def checkout(self, method='cod'):
         CartItem.objects.create(user=self.buyer, product=self.product, quantity=2)
@@ -229,7 +235,7 @@ class FulfillmentPostgresTests(TransactionTestCase):
 
     def test_checkout_rolls_back_after_stock_and_reservation_writes(self):
         CartItem.objects.create(user=self.buyer, product=self.product, quantity=2)
-        with patch('apps.orders.views.create_tracking_event', side_effect=RuntimeError('Synthetic write failure')):
+        with patch.object(OrderTrackingEvent.objects, 'create', side_effect=RuntimeError('Synthetic write failure')):
             code = _new_db_session(lambda pid: self.post(
                 self.buyer, 'cart-checkout', data=self.checkout_data('esewa'),
             ).status_code)
@@ -237,16 +243,20 @@ class FulfillmentPostgresTests(TransactionTestCase):
         self.assertFalse(Order.objects.exists())
         self.assertFalse(OrderItem.objects.exists())
         self.assertFalse(PaymentTransaction.objects.exists())
+        self.assertFalse(Checkout.objects.exists())
         self.assertEqual(CartItem.objects.get().quantity, 2)
         self.product.refresh_from_db()
         self.assertEqual(self.product.stock, 10)
 
-    def test_khalti_init_runs_outside_locks_and_stale_quote_rolls_back(self):
-        cart = CartItem.objects.create(user=self.buyer, product=self.product, quantity=2)
+    def test_khalti_init_runs_after_commit_outside_locks_and_preserves_later_cart(self):
+        CartItem.objects.create(user=self.buyer, product=self.product, quantity=2)
+        purchase = self.post(self.buyer, 'cart-checkout', data=self.checkout_data('khalti'))
+        self.assertEqual(purchase.status_code, 201, purchase.data)
         waiting, release = Event(), Event()
 
         def provider(url, **kwargs):
             self.assertFalse(connection.in_atomic_block)
+            self.assertTrue(connection.get_autocommit())
             self.assertEqual(kwargs['payload']['amount'], 10000)
             waiting.set()
             self.assertTrue(release.wait(TIMEOUT))
@@ -255,27 +265,32 @@ class FulfillmentPostgresTests(TransactionTestCase):
 
         with patch('apps.orders.payments._http_json_request', side_effect=provider), ThreadPoolExecutor(max_workers=1) as pool:
             request = pool.submit(_new_db_session, lambda pid: self.post(
-                self.buyer, 'cart-checkout', data=self.checkout_data('khalti'),
+                self.buyer, 'checkout-initialize', purchase.data['checkout_key'],
             ))
             try:
                 self.assertTrue(waiting.wait(TIMEOUT))
                 with transaction.atomic():
+                    attempt = PaymentTransaction.objects.select_for_update(nowait=True).get()
+                    self.assertEqual(attempt.initiation_state, 'dispatching')
+                    self.assertEqual(Order.objects.select_for_update(nowait=True).get().status, 'placed')
+                    self.assertEqual(OrderItem.objects.select_for_update(nowait=True).get().reservation_state, 'reserved')
                     Product.objects.select_for_update(nowait=True).get(pk=self.product.pk)
                     Shop.objects.select_for_update(nowait=True).get(pk=self.shop.pk)
-                    self.assertFalse(Order.objects.exists())
-                    self.assertFalse(OrderItem.objects.exists())
-                    self.assertFalse(PaymentTransaction.objects.exists())
-                    CartItem.objects.filter(pk=cart.pk).update(quantity=3)
+                    CartState.objects.select_for_update(nowait=True).get(customer=self.buyer)
+                client = APIClient()
+                client.force_authenticate(self.buyer)
+                response = client.post(reverse('orders:cart-list'), {'product': self.product.pk, 'quantity': 3})
+                self.assertEqual(response.status_code, 201, response.data)
             finally:
                 release.set()
-            rejected = request.result(TIMEOUT)
-        self.assertEqual(rejected.status_code, 409)
-        self.assertNotIn('payment_url', rejected.data)
-        self.assertFalse(Order.objects.exists())
-        self.assertFalse(PaymentTransaction.objects.exists())
-        self.assertEqual(CartItem.objects.get(pk=cart.pk).quantity, 3)
+            initialized = request.result(TIMEOUT)
+        self.assertEqual(initialized.status_code, 200, initialized.data)
+        self.assertEqual(initialized.data, {'payment_state': 'ready'})
+        self.assertEqual(Order.objects.count(), 1)
+        self.assertEqual(PaymentTransaction.objects.count(), 1)
+        self.assertEqual(CartItem.objects.get(user=self.buyer, product=self.product).quantity, 3)
         self.product.refresh_from_db()
-        self.assertEqual(self.product.stock, 10)
+        self.assertEqual(self.product.stock, 8)
 
     def test_cosmetic_catalog_update_keeps_concurrently_restored_stock(self):
         order = self.checkout()
@@ -299,7 +314,7 @@ class ReservationMigrationPostgresTests(TransactionTestCase):
         return executor.loader.project_state([target]).apps
 
     def tearDown(self):
-        self.migrate(ORDERS_FULFILLMENT)
+        self.migrate(ORDERS_CHECKOUT)
         super().tearDown()
 
     def test_forward_preserves_unknown_history_and_reverse_refuses_evidence(self):
@@ -335,6 +350,7 @@ class ReservationMigrationPostgresTests(TransactionTestCase):
                 self.assertEqual(OrderItem.objects.get(pk=line.pk).reservation_state, state)
         with self.assertRaises(IntegrityError), transaction.atomic():
             OrderItem.objects.filter(pk=legacy.pk).update(reservation_state='reserved')
+        self.migrate(ORDERS_CHECKOUT)
         with self.assertRaises(ProtectedError):
             product.delete()
         with self.assertRaises(ProtectedError):

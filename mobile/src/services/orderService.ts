@@ -4,6 +4,7 @@ import {
   CartAddPayload,
   CartItem,
   CartResponse,
+  CheckoutPaymentState,
   CheckoutPayload,
   CheckoutResponse,
   DeliveryPartnerOption,
@@ -21,6 +22,7 @@ import {
   RiderProfile,
   SellerOrderStatus,
 } from '../types/api';
+import type { CheckoutIntent } from '../utils/checkoutRecovery';
 
 interface PaginatedResponse<T> {
   count: number;
@@ -33,39 +35,63 @@ function unwrapResults<T>(data: PaginatedResponse<T> | T[]): T[] {
   return Array.isArray(data) ? data : data.results;
 }
 
-export async function getCart(): Promise<CartResponse> {
-  const { data } = await apiClient.get<CartResponse>(API_ENDPOINTS.ORDERS_CART);
+export async function getCart(authSession?: number): Promise<CartResponse> {
+  const { data } = await apiClient.get<CartResponse>(API_ENDPOINTS.ORDERS_CART, { authSession });
   return data;
 }
 
-export async function addToCart(payload: CartAddPayload): Promise<CartItem> {
-  const { data } = await apiClient.post<CartItem>(API_ENDPOINTS.ORDERS_CART, payload);
+export async function addToCart(payload: CartAddPayload, authSession?: number): Promise<CartItem> {
+  const { data } = await apiClient.post<CartItem>(API_ENDPOINTS.ORDERS_CART, payload, { authSession });
   return data;
 }
 
 export async function updateCartItemQuantity(
   cartItemId: number,
   quantity: number,
+  authSession?: number,
 ): Promise<CartItem> {
   const { data } = await apiClient.patch<CartItem>(
     API_ENDPOINTS.orderCartItem(cartItemId),
     { quantity },
+    { authSession },
   );
   return data;
 }
 
-export async function removeCartItem(cartItemId: number): Promise<void> {
-  await apiClient.delete(API_ENDPOINTS.orderCartItem(cartItemId));
+export async function removeCartItem(cartItemId: number, authSession?: number): Promise<void> {
+  await apiClient.delete(API_ENDPOINTS.orderCartItem(cartItemId), { authSession });
 }
 
-export async function clearCart(): Promise<void> {
-  await apiClient.delete(API_ENDPOINTS.ORDERS_CART_CLEAR);
+export async function clearCart(authSession?: number): Promise<void> {
+  await apiClient.delete(API_ENDPOINTS.ORDERS_CART_CLEAR, { authSession });
 }
 
-export async function checkoutCart(payload: CheckoutPayload): Promise<CheckoutResponse> {
+export async function checkoutCart(
+  intent: CheckoutIntent, payload: CheckoutPayload, authSession: number,
+): Promise<CheckoutResponse> {
   const { data } = await apiClient.post<CheckoutResponse>(
     API_ENDPOINTS.ORDERS_CART_CHECKOUT,
-    payload,
+    { ...payload, cart_revision: intent.revision },
+    { authSession, headers: { 'Idempotency-Key': intent.key } },
+  );
+  return data;
+}
+
+export async function getCheckout(key: string, authSession: number): Promise<CheckoutResponse> {
+  const { data } = await apiClient.get<CheckoutResponse>(API_ENDPOINTS.checkoutIntent(key), { authSession });
+  return data;
+}
+
+export async function discardCheckout(intent: CheckoutIntent, authSession: number) {
+  const { data } = await apiClient.post<CheckoutResponse | { code: 'checkout_abandoned' }>(
+    `${API_ENDPOINTS.checkoutIntent(intent.key)}abandon/`, { cart_revision: intent.revision }, { authSession },
+  );
+  return data;
+}
+
+export async function initializeCheckoutPayment(key: string, authSession: number) {
+  const { data } = await apiClient.post<{ payment_state: CheckoutPaymentState }>(
+    `${API_ENDPOINTS.checkoutIntent(key)}initialize/`, undefined, { authSession },
   );
   return data;
 }

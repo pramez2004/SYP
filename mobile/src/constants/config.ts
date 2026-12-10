@@ -54,6 +54,7 @@ export const API_ENDPOINTS = {
   orderCartItem: (id: number) => `/api/orders/cart/${id}/`,
   ORDERS_CART_CLEAR: '/api/orders/cart/clear/',
   ORDERS_CART_CHECKOUT: '/api/orders/cart/checkout/',
+  checkoutIntent: (key: string) => `/api/orders/checkout-intents/${encodeURIComponent(key)}/`,
   ORDERS: '/api/orders/',
   ORDERS_SELLER: '/api/orders/seller-orders/',
   orderDetail: (id: number) => `/api/orders/${id}/`,

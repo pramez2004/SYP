@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from .catalog_deletion import OrderedCatalogDeletionAdmin
 from .models import Category, Shop, Product
 
 
@@ -12,7 +13,7 @@ class CategoryAdmin(admin.ModelAdmin):
 
 
 @admin.register(Shop)
-class ShopAdmin(admin.ModelAdmin):
+class ShopAdmin(OrderedCatalogDeletionAdmin, admin.ModelAdmin):
     list_display = ('name', 'owner', 'city', 'is_verified', 'is_active', 'rating')
     list_filter = ('city', 'is_verified', 'is_active')
     list_editable = ('is_verified', 'is_active')
@@ -28,6 +29,16 @@ class ShopAdmin(admin.ModelAdmin):
         return ()
 
     @transaction.atomic
+    def changelist_view(self, request, extra_context=None):
+        return super().changelist_view(request, extra_context)
+
+    def _get_list_editable_queryset(self, request, prefix):
+        rows = super()._get_list_editable_queryset(request, prefix)
+        # A posted formset can save rows in request order. Lock the batch before any writes.
+        list(rows.order_by('pk').select_for_update(of=('self',), no_key=True))
+        return rows
+
+    @transaction.atomic
     def save_model(self, request, obj, form, change):
         if change:
             current = Shop.objects.select_for_update(no_key=True).get(pk=obj.pk)
@@ -39,7 +50,7 @@ class ShopAdmin(admin.ModelAdmin):
 
 
 @admin.register(Product)
-class ProductAdmin(admin.ModelAdmin):
+class ProductAdmin(OrderedCatalogDeletionAdmin, admin.ModelAdmin):
     list_display = ('name_en', 'shop', 'category', 'price', 'discount_price', 'stock', 'is_available')
     list_filter = ('category', 'shop__city', 'is_available')
     search_fields = ('name_en', 'name_ne', 'shop__name')

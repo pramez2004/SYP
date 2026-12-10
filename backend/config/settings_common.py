@@ -2,9 +2,12 @@
 
 from pathlib import Path
 
+from corsheaders.defaults import default_headers
+
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+CORS_ALLOW_HEADERS = (*default_headers, 'idempotency-key')
 
 
 # =============================================================================
@@ -108,6 +111,7 @@ REST_FRAMEWORK = {
         'ai_chat': '30/hour',
         'ai_vision': '15/hour',
         'payment_init': '20/hour',
+        'checkout_submit': '20/hour',
         'delivery_pin': '10/minute',
     },
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',

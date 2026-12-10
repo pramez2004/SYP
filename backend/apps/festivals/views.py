@@ -1,4 +1,3 @@
-from decimal import Decimal
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
@@ -10,9 +9,9 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.authentication.permissions import IsAdminUser
-from apps.marketplace.models import Product
+from apps.orders.cart import advance_cart, cart_items, lock_cart, lock_cart_products
 from apps.orders.models import CartItem
-from apps.orders.serializers import CartItemSerializer
+from apps.orders.serializers import serialize_cart
 
 from .models import (
     LIFE_RITUAL_CATEGORY_LABELS,
@@ -608,13 +607,8 @@ class TrackedCelebrationAddPackageToCartView(APIView):
         skipped_items = []
 
         with transaction.atomic():
-            locked_products = {
-                p.id: p
-                for p in Product.objects.select_for_update()
-                .select_related('shop')
-                .filter(id__in=product_ids)
-                .order_by('id')
-            }
+            cart = lock_cart(request.user.pk)
+            locked_products = lock_cart_products(product_ids)
 
             for entry in parsed_entries:
                 pid = entry['product_id']
@@ -677,17 +671,12 @@ class TrackedCelebrationAddPackageToCartView(APIView):
                     added_count += 1
                     total_units_added += capped_qty
 
-            if added_count > 0 and not celebration.is_package_ordered:
-                celebration.is_package_ordered = True
-                celebration.save(update_fields=['is_package_ordered', 'updated_at'])
-
-        cart_qs = (
-            CartItem.objects.filter(user=request.user)
-            .select_related('product', 'product__shop', 'product__category')
-            .order_by('-added_at', 'id')
-        )
-        cart_items = list(cart_qs)
-        cart_total = sum((item.line_total for item in cart_items), Decimal('0.00'))
+            if added_count:
+                advance_cart(cart)
+                TrackedCelebration.objects.filter(pk=celebration.pk, is_package_ordered=False).update(
+                    is_package_ordered=True, updated_at=timezone.now(),
+                )
+            cart_payload = serialize_cart(cart, list(cart_items(request.user.pk).order_by('-added_at', 'pk')), request)
 
         return Response(
             {
@@ -695,13 +684,7 @@ class TrackedCelebrationAddPackageToCartView(APIView):
                 'added_count': added_count,
                 'total_units_added': total_units_added,
                 'skipped_items': skipped_items,
-                'cart': {
-                    'items': CartItemSerializer(
-                        cart_items, many=True, context={'request': request}
-                    ).data,
-                    'item_count': len(cart_items),
-                    'cart_total': str(cart_total),
-                },
+                'cart': cart_payload,
             },
             status=status.HTTP_200_OK,
         )

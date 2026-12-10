@@ -10,7 +10,7 @@ from django.db.models import Q
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
 
 from apps.marketplace.models import Product
-from .models import Order, OrderItem, PaymentReconciliationReceipt, PaymentTransaction
+from .models import Checkout, Order, OrderItem, PaymentReconciliationReceipt, PaymentTransaction
 from .payments import PaymentGatewayError, interpret_esewa_status, interpret_khalti_lookup
 
 
@@ -26,12 +26,14 @@ RECONCILIATION_REQUIRED = 'reconciliation_required'
 PAYMENT_PENDING = 'payment_pending'
 REVIEW_REQUIRED = 'review_required'
 PAYMENT_LOCKED = 'payment_locked'
+PAYMENT_INITIALIZATION_HOLD = 'payment_initialization_uncertain'
 
 HOLD_MESSAGES = {
     RECONCILIATION_REQUIRED: 'This order is on hold for payment reconciliation.',
     PAYMENT_PENDING: 'Verified payment is required before this order can proceed.',
     REVIEW_REQUIRED: 'This order requires review. Please contact support.',
     PAYMENT_LOCKED: 'An order with recorded payment cannot be cancelled here.',
+    PAYMENT_INITIALIZATION_HOLD: 'Payment setup is unresolved. Please check its status or contact support.',
 }
 
 
@@ -88,6 +90,25 @@ def _attempt_ids(order_id):
     )
 
 
+def wallet_matches_checkout(attempt, orders):
+    """Preserve historical allocation while requiring new attempts to match their purchase parent."""
+    if attempt.checkout_id is None:
+        return all(order.checkout_id is None for order in orders)
+    if not Checkout.objects.filter(
+        pk=attempt.checkout_id, cart__customer_id=attempt.user_id, disposition=Checkout.Disposition.COMMITTED,
+    ).exists():
+        return False
+    ids = {order.pk for order in orders}
+    parent_ids = set(Order.objects.filter(checkout_id=attempt.checkout_id).values_list('pk', flat=True))
+    return ids == parent_ids and PaymentTransaction.orders.through.objects.filter(order_id__in=ids).count() == len(ids)
+
+
+def initiation_on_hold(attempt):
+    return attempt.initiation_state in {
+        PaymentTransaction.InitiationState.DISPATCHING, PaymentTransaction.InitiationState.UNCERTAIN,
+    }
+
+
 def _is_whole_checkout(attempt, orders):
     if not orders or attempt.amount <= 0 or sum(order.total for order in orders) != attempt.amount:
         return False
@@ -96,7 +117,10 @@ def _is_whole_checkout(attempt, orders):
         for order in orders
     ):
         return False
-    # No linked order can be allocated by a second payment attempt.
+    if attempt.checkout_id is not None or any(order.checkout_id is not None for order in orders):
+        return wallet_matches_checkout(attempt, orders)
+
+    # Historical allocation still rejects any linked order allocated by a second attempt.
     membership = PaymentTransaction.orders.through.objects.filter(
         order_id__in=[order.pk for order in orders]
     ).count()
@@ -106,6 +130,8 @@ def _is_whole_checkout(attempt, orders):
 def _wallet_holds(attempts, orders):
     if any(receipt_exists(attempt.pk) for attempt in attempts):
         return RECONCILIATION_REQUIRED, RECONCILIATION_REQUIRED
+    if any(initiation_on_hold(attempt) for attempt in attempts):
+        return PAYMENT_INITIALIZATION_HOLD, PAYMENT_INITIALIZATION_HOLD
     if len(attempts) != 1 or not _is_whole_checkout(attempts[0], orders):
         return REVIEW_REQUIRED, REVIEW_REQUIRED
     attempt = attempts[0]

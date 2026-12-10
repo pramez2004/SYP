@@ -16,7 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import status
-from rest_framework.test import APITestCase
+from rest_framework.test import APITestCase, APITransactionTestCase
 from rest_framework.throttling import ScopedRateThrottle
 
 from apps.authentication.models import DeliveryPartnerProfile
@@ -36,7 +36,20 @@ from apps.orders.payments import (
 User = get_user_model()
 
 
-class OrdersAPITests(APITestCase):
+class ReviewedCheckoutRequests:
+    def _post_checkout(self, url, payload, **kwargs):
+        review = self.client.get(reverse('orders:cart-list'))
+        self.assertEqual(review.status_code, 200)
+        return self.client.post(
+            url, {**payload, 'cart_revision': review.data['cart_revision']},
+            HTTP_IDEMPOTENCY_KEY=review.data['checkout_key'], **kwargs,
+        )
+
+    def _initialize_checkout(self, purchase):
+        return self.client.post(reverse('orders:checkout-initialize', args=[purchase.data['checkout_key']]))
+
+
+class OrdersAPITests(ReviewedCheckoutRequests, APITestCase):
     def setUp(self):
         self.customer1 = User.objects.create_user(
             username='cust1',
@@ -286,7 +299,7 @@ class OrdersAPITests(APITestCase):
         self.client.post(self.cart_url, {'product': self.prod1.id, 'quantity': 2})
         self.client.post(self.cart_url, {'product': prod1b.id, 'quantity': 3})
 
-        res = self.client.post(
+        res = self._post_checkout(
             self.checkout_url,
             {
                 'delivery_city': 'damak',  # case-insensitive match
@@ -333,7 +346,7 @@ class OrdersAPITests(APITestCase):
         self.client.force_authenticate(user=self.customer1)
 
         # 1. Empty cart checkout -> 400
-        res_empty = self.client.post(
+        res_empty = self._post_checkout(
             self.checkout_url,
             {
                 'delivery_city': 'Damak',
@@ -346,7 +359,7 @@ class OrdersAPITests(APITestCase):
 
         # 2. Missing / blank delivery fields -> 400
         self.client.post(self.cart_url, {'product': self.prod1.id, 'quantity': 2})
-        res_blank = self.client.post(
+        res_blank = self._post_checkout(
             self.checkout_url,
             {'delivery_city': '   ', 'delivery_address': 'Damak-5', 'delivery_phone': '9801234567'},
         )
@@ -357,7 +370,7 @@ class OrdersAPITests(APITestCase):
         self.prod1.stock = 2
         self.prod1.save()
 
-        res_stock = self.client.post(
+        res_stock = self._post_checkout(
             self.checkout_url,
             {
                 'delivery_city': 'Damak',
@@ -377,7 +390,7 @@ class OrdersAPITests(APITestCase):
         self.client.post(self.cart_url, {'product': self.prod1.id, 'quantity': 2})  # Damak
         self.client.post(self.cart_url, {'product': self.prod2.id, 'quantity': 1})  # Birtamod
 
-        res_city = self.client.post(
+        res_city = self._post_checkout(
             self.checkout_url,
             {
                 'delivery_city': 'Damak',
@@ -405,7 +418,7 @@ class OrdersAPITests(APITestCase):
 
         # 1. Invalid phone formats (8 digits, wrong prefix, letters) -> 400
         for bad_phone in ('98111125', '1234567890', '98412abc67', '+97798111125'):
-            res_bad = self.client.post(
+            res_bad = self._post_checkout(
                 self.checkout_url,
                 {
                     'recipient_name': 'Sita Rai',
@@ -422,7 +435,7 @@ class OrdersAPITests(APITestCase):
             )
 
         # 2. Address shorter than 5 non-whitespace chars -> 400
-        res_short_addr = self.client.post(
+        res_short_addr = self._post_checkout(
             self.checkout_url,
             {
                 'recipient_name': 'Sita Rai',
@@ -435,7 +448,7 @@ class OrdersAPITests(APITestCase):
         self.assertIn('delivery_address', res_short_addr.data)
 
         # 3. Prefixed +977 with spaces/hyphens normalizes to 9841234567 & persists structured fields -> 201
-        res_norm = self.client.post(
+        res_norm = self._post_checkout(
             self.checkout_url,
             {
                 'recipient_name': 'Sita Rai',
@@ -461,7 +474,7 @@ class OrdersAPITests(APITestCase):
 
         # 4. Pickup requires recipient_name & skips city-mismatch rejection -> 201
         self.client.post(self.cart_url, {'product': self.prod1.id, 'quantity': 1})
-        res_pickup_no_name = self.client.post(
+        res_pickup_no_name = self._post_checkout(
             self.checkout_url,
             {
                 'recipient_name': '  ',
@@ -473,7 +486,7 @@ class OrdersAPITests(APITestCase):
         self.assertEqual(res_pickup_no_name.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('recipient_name', res_pickup_no_name.data)
 
-        res_pickup_ok = self.client.post(
+        res_pickup_ok = self._post_checkout(
             self.checkout_url,
             {
                 'recipient_name': 'Sita Rai',
@@ -920,7 +933,7 @@ class OrdersAPITests(APITestCase):
         )
 
 
-class PaymentGatewayAPITests(APITestCase):
+class PaymentGatewayAPITests(ReviewedCheckoutRequests, APITransactionTestCase):
     def setUp(self):
         self.customer1 = User.objects.create_user(
             username='paycust1',
@@ -1010,7 +1023,7 @@ class PaymentGatewayAPITests(APITestCase):
         self.client.force_authenticate(self.customer1)
         CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=1)
 
-        res1 = self.client.post(self.checkout_url, self._checkout_payload(), format='json')
+        res1 = self._post_checkout(self.checkout_url, self._checkout_payload(), format='json')
         self.assertEqual(res1.status_code, status.HTTP_201_CREATED)
         self.assertEqual(res1.data['payment_method'], 'cod')
         self.assertEqual(res1.data['payment_status'], 'pending')
@@ -1018,7 +1031,7 @@ class PaymentGatewayAPITests(APITestCase):
         self.assertEqual(PaymentTransaction.objects.count(), 0)
 
         CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=1)
-        res2 = self.client.post(
+        res2 = self._post_checkout(
             self.checkout_alias_url,
             self._checkout_payload(payment_method='cod'),
             format='json',
@@ -1095,7 +1108,7 @@ class PaymentGatewayAPITests(APITestCase):
         self.client.force_authenticate(self.customer1)
         self._add_two_shop_items()
 
-        res = self.client.post(
+        res = self._post_checkout(
             self.checkout_url,
             self._checkout_payload(payment_method='esewa'),
             format='json',
@@ -1203,7 +1216,7 @@ class PaymentGatewayAPITests(APITestCase):
         """Callback rejects tampered signature, wrong product_code, or mismatched amount."""
         self.client.force_authenticate(self.customer1)
         self._add_two_shop_items()
-        res = self.client.post(
+        res = self._post_checkout(
             self.checkout_url,
             self._checkout_payload(payment_method='esewa'),
             format='json',
@@ -1274,7 +1287,7 @@ class PaymentGatewayAPITests(APITestCase):
         self.client.force_authenticate(self.customer1)
         CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=3)
 
-        res = self.client.post(
+        res = self._post_checkout(
             self.checkout_url,
             self._checkout_payload(payment_method='esewa'),
             format='json',
@@ -1315,7 +1328,7 @@ class PaymentGatewayAPITests(APITestCase):
         self.client.force_authenticate(self.customer1)
         CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=2)
 
-        res = self.client.post(
+        res = self._post_checkout(
             self.checkout_url,
             self._checkout_payload(payment_method='khalti'),
             format='json',
@@ -1328,26 +1341,28 @@ class PaymentGatewayAPITests(APITestCase):
         self.assertEqual(self.prod1.stock, 10)
 
     @override_settings(KHALTI_SECRET_KEY='test-khalti-secret')
-    def test_khalti_gateway_error_returns_502_and_rolls_back_checkout(self):
-        """Upstream Khalti initiation error returns 502 and leaves orders/cart/stock untouched."""
+    def test_khalti_gateway_error_holds_the_committed_checkout(self):
         self.client.force_authenticate(self.customer1)
         CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=2)
-
+        res = self._post_checkout(self.checkout_url, self._checkout_payload(payment_method='khalti'), format='json')
+        self.assertEqual(res.status_code, 201)
         with patch(
             'apps.orders.payments._http_json_request',
-            side_effect=PaymentGatewayError('Khalti sandbox unreachable'),
-        ):
-            res = self.client.post(
-                self.checkout_url,
-                self._checkout_payload(payment_method='khalti'),
-                format='json',
-            )
-        self.assertEqual(res.status_code, status.HTTP_502_BAD_GATEWAY)
-        self.assertEqual(Order.objects.count(), 0)
-        self.assertEqual(PaymentTransaction.objects.count(), 0)
-        self.assertEqual(CartItem.objects.filter(user=self.customer1).count(), 1)
+            side_effect=PaymentGatewayError('Synthetic timeout'),
+        ) as provider:
+            for _ in range(2):
+                uncertain = self._initialize_checkout(res)
+                self.assertEqual(uncertain.status_code, 409)
+                self.assertEqual(uncertain.data['code'], 'payment_initialization_uncertain')
+            provider.assert_called_once()
+        tx = PaymentTransaction.objects.get()
+        self.assertEqual(tx.initiation_state, PaymentTransaction.InitiationState.UNCERTAIN)
+        self.assertEqual(tx.pidx, '')
+        self.assertEqual(Order.objects.count(), 1)
+        self.assertEqual(OrderItem.objects.get().reservation_state, OrderItem.ReservationState.RESERVED)
+        self.assertFalse(CartItem.objects.exists())
         self.prod1.refresh_from_db()
-        self.assertEqual(self.prod1.stock, 10)
+        self.assertEqual(self.prod1.stock, 8)
 
     @override_settings(
         KHALTI_SECRET_KEY='test-khalti-secret',
@@ -1360,11 +1375,12 @@ class PaymentGatewayAPITests(APITestCase):
 
         with patch('apps.orders.payments._http_json_request') as mock_http:
             mock_http.return_value = self._khalti_session('pidx-cb-001')
-            res = self.client.post(
+            res = self._post_checkout(
                 self.checkout_url,
                 self._checkout_payload(payment_method='khalti'),
                 format='json',
             )
+            self.assertEqual(self._initialize_checkout(res).status_code, 200)
 
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         self.assertEqual(res.data['payment_method'], 'khalti')
@@ -1419,11 +1435,12 @@ class PaymentGatewayAPITests(APITestCase):
         CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=1)
         with patch('apps.orders.payments._http_json_request') as mock_http:
             mock_http.return_value = self._khalti_session('pidx-cb-002')
-            res2 = self.client.post(
+            res2 = self._post_checkout(
                 self.checkout_url,
                 self._checkout_payload(payment_method='khalti'),
                 format='json',
             )
+            self.assertEqual(self._initialize_checkout(res2).status_code, 200)
         tx2_uuid = res2.data['payment']['transaction_uuid']
 
         with patch(
@@ -1453,11 +1470,12 @@ class PaymentGatewayAPITests(APITestCase):
         CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=2)
         with patch('apps.orders.payments._http_json_request') as mock_http:
             mock_http.return_value = self._khalti_session('pidx-cb-003')
-            res3 = self.client.post(
+            res3 = self._post_checkout(
                 self.checkout_url,
                 self._checkout_payload(payment_method='khalti'),
                 format='json',
             )
+            self.assertEqual(self._initialize_checkout(res3).status_code, 200)
         tx3_uuid = res3.data['payment']['transaction_uuid']
         self.prod1.refresh_from_db()
         self.assertEqual(self.prod1.stock, stock_before - 2)
@@ -1489,7 +1507,9 @@ class PaymentGatewayAPITests(APITestCase):
             'apps.orders.payments._http_json_request',
             return_value=self._khalti_session(pidx),
         ):
-            res = self.client.post(self.checkout_url, self._checkout_payload(method), format='json')
+            res = self._post_checkout(self.checkout_url, self._checkout_payload(method), format='json')
+            if method == 'khalti':
+                self.assertEqual(self._initialize_checkout(res).status_code, 200)
         self.assertEqual(res.status_code, 201)
         return PaymentTransaction.objects.get(transaction_uuid=res.data['payment']['transaction_uuid'])
 
@@ -1662,22 +1682,29 @@ class PaymentGatewayAPITests(APITestCase):
             self.assertEqual(self._resume(tx).status_code, 409)
             provider.assert_not_called()
 
-    def test_invalid_khalti_initiation_metadata_rolls_back_checkout(self):
+    def test_invalid_khalti_initiation_metadata_holds_each_original_checkout(self):
         self.client.force_authenticate(self.customer1)
-        CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=1)
         session = self._khalti_session('init-validation')
-        for invalid in (
+        for count, invalid in enumerate((
             {'expires_at': None}, {'expires_at': '2030-01-01T00:00:00'},
             {'payment_url': 'https://test-pay.khalti.com@invalid.example/?pidx=init-validation'},
             {'payment_url': 'https://test-pay.khalti.com/?pidx=init-validation&pidx=wrong'},
-        ):
-            with self.subTest(invalid=invalid), patch('apps.orders.payments._http_json_request', return_value={**session, **invalid}):
-                self.assertEqual(self.client.post(self.checkout_url, self._checkout_payload('khalti'), format='json').status_code, 502)
-                self.assertFalse(PaymentTransaction.objects.exists())
-                self.assertFalse(Order.objects.exists())
-                self.assertEqual(CartItem.objects.count(), 1)
+        ), start=1):
+            CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=1)
+            with self.subTest(invalid=invalid), patch(
+                'apps.orders.payments._http_json_request', return_value={**session, **invalid},
+            ) as provider:
+                purchase = self._post_checkout(self.checkout_url, self._checkout_payload('khalti'), format='json')
+                self.assertEqual(purchase.status_code, 201)
+                self.assertEqual(self._initialize_checkout(purchase).status_code, 409)
+                self.assertEqual(self._initialize_checkout(purchase).status_code, 409)
+                provider.assert_called_once()
+                self.assertEqual(PaymentTransaction.objects.filter(initiation_state='uncertain', pidx='').count(), count)
+                self.assertEqual(Order.objects.count(), count)
+                self.assertEqual(OrderItem.objects.filter(reservation_state='reserved').count(), count)
+                self.assertFalse(CartItem.objects.exists())
                 self.prod1.refresh_from_db()
-                self.assertEqual(self.prod1.stock, 10)
+                self.assertEqual(self.prod1.stock, 10 - count)
 
     def test_esewa_initial_bridge_can_issue_one_form_and_resume_never_returns_url(self):
         tx = self._wallet_checkout(method='esewa')
@@ -1982,16 +2009,21 @@ class PaymentGatewayAPITests(APITestCase):
         self.prod1.refresh_from_db()
         self.assertEqual(self.prod1.stock, 9)
 
-    def test_khalti_identifier_collision_rolls_back_checkout_and_conflicting_settlement(self):
+    def test_khalti_identifier_collision_holds_checkout_and_blocks_conflicting_settlement(self):
         tx = self._wallet_checkout(two_shops=False)
         CartItem.objects.create(user=self.customer1, product=self.prod1, quantity=1)
-        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_session(tx.pidx)):
-            self.assertEqual(self.client.post(self.checkout_url, self._checkout_payload('khalti'), format='json').status_code, 502)
-        self.assertEqual(Order.objects.count(), 1)
-        self.assertEqual(CartItem.objects.count(), 1)
+        with patch('apps.orders.payments._http_json_request', return_value=self._khalti_session(tx.pidx)) as provider:
+            purchase = self._post_checkout(self.checkout_url, self._checkout_payload('khalti'), format='json')
+            self.assertEqual(purchase.status_code, 201)
+            self.assertEqual(self._initialize_checkout(purchase).status_code, 409)
+            self.assertEqual(self._initialize_checkout(purchase).status_code, 409)
+            provider.assert_called_once()
+        held = PaymentTransaction.objects.exclude(pk=tx.pk).get()
+        self.assertEqual((held.initiation_state, held.initiation_outcome, held.pidx), ('uncertain', 'binding_conflict', ''))
+        self.assertEqual(Order.objects.count(), 2)
+        self.assertFalse(CartItem.objects.exists())
         self.prod1.refresh_from_db()
-        self.assertEqual(self.prod1.stock, 9)
-        CartItem.objects.all().delete()
+        self.assertEqual(self.prod1.stock, 8)
         other = self._wallet_checkout(pidx='other-pidx', two_shops=False)
         with patch('apps.orders.payments._http_json_request', return_value=self._khalti_proof(tx, total_amount=9999)):
             self.assertEqual(self._verify(tx).status_code, 409)
@@ -2159,7 +2191,7 @@ class PaymentGatewayAPITests(APITestCase):
         self.assertFalse(tx.orders.filter(is_paid=True).exists())
 
 
-class DeliveryTrackingAPITests(APITestCase):
+class DeliveryTrackingAPITests(ReviewedCheckoutRequests, APITestCase):
     def setUp(self):
         self.customer = User.objects.create_user(
             username='trackcust',
@@ -2222,7 +2254,7 @@ class DeliveryTrackingAPITests(APITestCase):
     def _create_packed_order(self, payment_method='cod', fulfillment_type='delivery'):
         self.client.force_authenticate(self.customer)
         CartItem.objects.create(user=self.customer, product=self.product, quantity=2)
-        checkout_res = self.client.post(
+        checkout_res = self._post_checkout(
             self.checkout_url,
             {
                 'recipient_name': 'Sita Rai',
@@ -2328,7 +2360,7 @@ class DeliveryTrackingAPITests(APITestCase):
         # Reject non-packed (placed) order
         self.client.force_authenticate(self.customer)
         CartItem.objects.create(user=self.customer, product=self.product, quantity=1)
-        placed_res = self.client.post(
+        placed_res = self._post_checkout(
             self.checkout_url,
             {
                 'recipient_name': 'Sita Rai',

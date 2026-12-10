@@ -335,7 +335,14 @@ def verify_esewa_callback_signature(
     return expected_amount is None or callback_amount == Decimal(str(expected_amount))
 
 
-def _http_json_request(url, method='GET', payload=None, headers=None, timeout=PAYMENT_HTTP_TIMEOUT_SECONDS):
+class _NoPaymentRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _http_json_request(
+    url, method='GET', payload=None, headers=None, timeout=PAYMENT_HTTP_TIMEOUT_SECONDS, *, allow_redirects=True,
+):
     """Perform an HTTPS JSON request using urllib.request and the macOS-safe SSL context."""
     req_headers = {
         'Accept': 'application/json',
@@ -357,11 +364,13 @@ def _http_json_request(url, method='GET', payload=None, headers=None, timeout=PA
     )
 
     try:
-        with urllib.request.urlopen(
-            request,
-            timeout=timeout,
-            context=_get_ssl_context(),
-        ) as response:
+        context = _get_ssl_context()
+        if allow_redirects:
+            opened = urllib.request.urlopen(request, timeout=timeout, context=context)
+        else:
+            opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), _NoPaymentRedirect())
+            opened = opener.open(request, timeout=timeout)
+        with opened as response:
             raw_body = response.read().decode('utf-8')
     except urllib.error.HTTPError as exc:
         logger.warning('Payment gateway returned HTTP %s.', exc.code)
@@ -405,6 +414,14 @@ def _require_khalti_secret_key():
     return secret_key
 
 
+def validate_khalti_initiation(amount):
+    """Reject known local failures before acquiring a dispatch claim."""
+    _require_khalti_secret_key()
+    paisa = amount * 100
+    if paisa <= 0 or paisa != paisa.to_integral_value():
+        raise PaymentGatewayError('Invalid amount for Khalti payment.')
+
+
 def initiate_khalti_payment(
     tx,
     return_url,
@@ -414,15 +431,13 @@ def initiate_khalti_payment(
     timeout=PAYMENT_HTTP_TIMEOUT_SECONDS,
 ):
     """Initiate a Khalti KPG-2 payment session and return {pidx, payment_url, raw}."""
+    validate_khalti_initiation(tx.amount)
     secret_key = _require_khalti_secret_key()
-    paisa = tx.amount * 100
-    if paisa <= 0 or paisa != paisa.to_integral_value():
-        raise PaymentGatewayError('Invalid amount for Khalti payment.')
 
     payload = {
         'return_url': return_url,
         'website_url': website_url,
-        'amount': int(paisa),
+        'amount': int(tx.amount * 100),
         'purchase_order_id': tx.transaction_uuid,
         'purchase_order_name': purchase_order_name or f'Chaad Baad Order {tx.transaction_uuid}',
     }
@@ -436,6 +451,7 @@ def initiate_khalti_payment(
         payload=payload,
         headers={'Authorization': f'Key {secret_key}'},
         timeout=timeout,
+        allow_redirects=False,
     )
 
     pidx = data.get('pidx')
