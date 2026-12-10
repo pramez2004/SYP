@@ -1,5 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { isAxiosError } from 'axios';
 import {
+  AppState,
   Linking,
   RefreshControl,
   ScrollView,
@@ -11,6 +13,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import { LiveRiderMap } from '../components/orders/LiveRiderMap';
+import { useTrackingForeground } from '../components/orders/useRiderGps';
 import {
   ORDER_PROGRESS_STEPS,
   OrderPaymentBadge,
@@ -39,33 +42,88 @@ import {
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
+import { useAuth } from '../context/AuthContext';
+import { isAuthSessionCurrent } from '../services/apiClient';
 import { fetchOrderTracking } from '../services/orderService';
-import { OrderStatus, OrderTrackingResponse } from '../types/api';
+import { GpsCoordinates, OrderStatus, OrderTrackingResponse, RiderLocationSource } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 
-const ACTIVE_TRACKING_STATUSES: OrderStatus[] = [
-  'placed',
-  'confirmed',
-  'packed',
-  'out_for_delivery',
-];
+const PRE_PICKUP_STATUSES: OrderStatus[] = ['placed', 'confirmed', 'packed'];
 const ACTIVE_POLL_INTERVAL_MS = 15000;
 const GPS_POLL_INTERVAL_MS = 5000;
+const MAX_LOCATION_AGE_MS = 30000;
 
-export default function OrderTrackingScreen({ route }: any) {
-  const orderId: number = route?.params?.orderId;
-  const insets = useSafeAreaInsets();
+type TrackingMetadata = Omit<OrderTrackingResponse, 'location'>;
+type RiderMarker = GpsCoordinates & { source: RiderLocationSource; deadline: number; identity: string };
+
+function readMarker(data: OrderTrackingResponse, requestStartedAt: number): RiderMarker | null {
+  const { location } = data;
+  if (!location || data.tracking_state !== 'live' || data.status !== 'out_for_delivery'
+    || data.fulfillment_type !== 'delivery' || !data.assigned_at || !data.picked_up_at
+    || data.delivered_at || data.action_hold
+    || (location.source !== 'device' && location.source !== 'demo')) return null;
+
+  if (typeof location.latitude !== 'string' || !location.latitude.trim()
+    || typeof location.longitude !== 'string' || !location.longitude.trim()) return null;
+  const latitude = Number(location.latitude);
+  const longitude = Number(location.longitude);
+  if (!(Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180)) return null;
+
+  const serverTime = Date.parse(data.server_time);
+  const sampledAt = Date.parse(location.sampled_at);
+  const receivedAt = Date.parse(location.received_at);
+  const expiresAt = Date.parse(location.expires_at);
+  // Use the request start to count transport delay, and round down server sub-millisecond precision.
+  const remaining = Math.min(expiresAt, Math.min(sampledAt, receivedAt) + MAX_LOCATION_AGE_MS)
+    - serverTime - 1;
+  if (!Number.isFinite(remaining) || remaining <= 0) return null;
+
+  return {
+    latitude,
+    longitude,
+    source: location.source,
+    deadline: requestStartedAt + Math.min(remaining, MAX_LOCATION_AGE_MS),
+    identity: JSON.stringify([data.assigned_at, location.sampled_at, location.received_at, location.expires_at]),
+  };
+}
+
+export default function OrderTrackingScreen({ route }: { route: { params: { orderId: number } } }) {
+  const orderId = route.params?.orderId;
   const isFocused = useIsFocused();
+  const isForeground = useTrackingForeground();
+  const { user, authSession } = useAuth();
+  if (!user || !isFocused || !isForeground || !isAuthSessionCurrent(authSession)
+    || !orderId || !Number.isSafeInteger(orderId) || orderId < 1) return null;
+
+  return (
+    <OrderTrackingContent
+      key={JSON.stringify([authSession, user.id, user.role, orderId])}
+      authSession={authSession}
+      orderId={orderId}
+      isCustomer={user.role === 'customer'}
+    />
+  );
+}
+
+function OrderTrackingContent({ orderId, authSession, isCustomer }: {
+  orderId: number;
+  authSession: number;
+  isCustomer: boolean;
+}) {
+  const insets = useSafeAreaInsets();
   const { t, language } = useLanguage();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
-  const [tracking, setTracking] = useState<OrderTrackingResponse | null>(null);
+  const [tracking, setTracking] = useState<TrackingMetadata | null>(null);
+  const [marker, setMarker] = useState<RiderMarker | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const trackingRequest = useRef<AbortController | null>(null);
+  const mounted = useRef(false);
+  const lastDeadline = useRef<Pick<RiderMarker, 'identity' | 'deadline'> | null>(null);
 
   const paymentBadgeLabels: OrderPaymentBadgeLabels = {
     cod: t.orders.codBadge,
@@ -80,7 +138,7 @@ export default function OrderTrackingScreen({ route }: any) {
 
   const loadTracking = useCallback(
     async (silent = false) => {
-      if (!orderId) return;
+      if (!mounted.current || AppState.currentState !== 'active' || !isAuthSessionCurrent(authSession)) return;
       if (silent && trackingRequest.current) return;
       trackingRequest.current?.abort();
       const controller = new AbortController();
@@ -88,13 +146,40 @@ export default function OrderTrackingScreen({ route }: any) {
       if (!silent) {
         setErrorMessage('');
       }
+      const startedAt = performance.now();
+      const isCurrent = () => mounted.current && !controller.signal.aborted
+        && trackingRequest.current === controller && isAuthSessionCurrent(authSession)
+        && AppState.currentState === 'active';
       try {
-        const data = await fetchOrderTracking(orderId, controller.signal);
-        if (controller.signal.aborted) return;
-        setTracking(data);
+        const data = await fetchOrderTracking(orderId, { authSession, signal: controller.signal });
+        if (!isCurrent()) return;
+        if (data.order_id !== orderId) {
+          setTracking(null);
+          setMarker(null);
+          setErrorMessage(t.common.loadFailed);
+          return;
+        }
+
+        const { location: _location, ...metadata } = data;
+        const nextMarker = isCustomer ? readMarker(data, startedAt) : null;
+        if (nextMarker) {
+          if (lastDeadline.current?.identity === nextMarker.identity) {
+            nextMarker.deadline = Math.min(nextMarker.deadline, lastDeadline.current.deadline);
+          }
+          lastDeadline.current = { identity: nextMarker.identity, deadline: nextMarker.deadline };
+        }
+        setMarker(nextMarker && performance.now() < nextMarker.deadline ? nextMarker : null);
+        setTracking(metadata);
         setErrorMessage('');
       } catch (error) {
-        if (!silent && !controller.signal.aborted) {
+        if (!isCurrent()) return;
+        const status = isAxiosError(error) ? error.response?.status : undefined;
+        const denied = status === 401 || status === 403 || status === 404 || status === 409;
+        if (denied) {
+          setTracking(null);
+          setMarker(null);
+        }
+        if (denied || !silent) {
           setErrorMessage(
             extractReadableError(
               error,
@@ -104,44 +189,55 @@ export default function OrderTrackingScreen({ route }: any) {
           );
         }
       } finally {
-        if (trackingRequest.current === controller) {
+        if (isCurrent()) {
           trackingRequest.current = null;
           setLoading(false);
           setRefreshing(false);
         }
       }
     },
-    [orderId, t.common.loadFailed, t.common.networkError],
+    [authSession, isCustomer, orderId, t.common.loadFailed, t.common.networkError],
   );
 
-  useEffect(() => {
-    if (!isFocused) return;
-    loadTracking(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    void loadTracking(false);
     return () => {
+      mounted.current = false;
       trackingRequest.current?.abort();
       trackingRequest.current = null;
     };
-  }, [isFocused, loadTracking]);
-
-  const currentStatus = tracking?.order_id === orderId ? tracking.status : undefined;
-  const isOrderActive = Boolean(
-    currentStatus && ACTIVE_TRACKING_STATUSES.includes(currentStatus),
-  );
-  const pollInterval = currentStatus === 'out_for_delivery'
-    ? GPS_POLL_INTERVAL_MS
-    : ACTIVE_POLL_INTERVAL_MS;
+  }, [loadTracking]);
 
   useEffect(() => {
-    if (!isFocused || !isOrderActive) {
-      return;
-    }
+    if (!marker) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const expire = () => {
+      const remaining = marker.deadline - performance.now();
+      if (remaining <= 0) setMarker((current) => current === marker ? null : current);
+      else timer = setTimeout(expire, Math.ceil(remaining));
+    };
+    expire();
+    return () => clearTimeout(timer);
+  }, [marker]);
+
+  const currentStatus = tracking?.status;
+  const beforePickup = currentStatus !== undefined && PRE_PICKUP_STATUSES.includes(currentStatus);
+  const trackingState = tracking?.tracking_state;
+  const trackingEligible = isCustomer && tracking?.fulfillment_type === 'delivery'
+    && currentStatus === 'out_for_delivery' && !tracking.action_hold && !tracking.delivered_at
+    && (trackingState === 'live' || trackingState === 'stale' || trackingState === 'unavailable');
+  const pollInterval = trackingEligible ? GPS_POLL_INTERVAL_MS : beforePickup ? ACTIVE_POLL_INTERVAL_MS : null;
+
+  useEffect(() => {
+    if (!pollInterval) return;
     const timer = setInterval(() => {
       loadTracking(true);
     }, pollInterval);
     return () => {
       clearInterval(timer);
     };
-  }, [isFocused, isOrderActive, loadTracking, pollInterval]);
+  }, [loadTracking, pollInterval]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -191,19 +287,13 @@ export default function OrderTrackingScreen({ route }: any) {
   };
 
   const handleCallRider = (phone?: string) => {
+    if (!mounted.current || AppState.currentState !== 'active' || !isAuthSessionCurrent(authSession)) return;
     const clean = (phone || '').trim();
     if (!clean) return;
     Linking.openURL(`tel:${clean}`).catch(() => {});
   };
 
-  const handleViewOnMap = (lat: string, lng: string) => {
-    const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-      `${lat},${lng}`,
-    )}`;
-    Linking.openURL(url).catch(() => {});
-  };
-
-  if (loading || (tracking && tracking.order_id !== orderId && !errorMessage)) {
+  if (loading) {
     return (
       <View style={styles.container}>
         <View style={styles.skeletonWrap}>
@@ -239,11 +329,23 @@ export default function OrderTrackingScreen({ route }: any) {
     (tracking.status === 'packed' || tracking.status === 'out_for_delivery');
   const pinDigits = showPinCard ? deliveryPin.split('') : [];
   const etaDisplay = formatTimeOnly(tracking.estimated_delivery_at);
-  const latitude = Number(tracking.delivery_partner?.current_lat ?? NaN);
-  const longitude = Number(tracking.delivery_partner?.current_lng ?? NaN);
-  const hasCoords = Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
-  const showLiveMap = hasCoords
-    && (currentStatus === 'packed' || currentStatus === 'out_for_delivery');
+  const activeDeliveryStatus = currentStatus === 'packed' || currentStatus === 'out_for_delivery';
+  const riderPhone = activeDeliveryStatus ? tracking.delivery_partner?.phone : undefined;
+  const visibleMarker = marker && trackingEligible && performance.now() < marker.deadline ? marker : null;
+  let locationStatus = t.delivery.trackingLocationUnavailable;
+  if (trackingState === 'ended' || currentStatus === 'delivered' || currentStatus === 'cancelled') {
+    locationStatus = t.delivery.trackingLocationEnded;
+  } else if (trackingState === 'live' || trackingState === 'stale') {
+    locationStatus = t.delivery.trackingLocationStale;
+  } else if (beforePickup) {
+    locationStatus = t.delivery.trackingLocationBeforePickup;
+  }
+  const checkpointLabels = {
+    picked_up: t.delivery.checkpointPickedUp,
+    on_the_way: t.delivery.checkpointOnTheWay,
+    almost_there: t.delivery.checkpointAlmostThere,
+    arrived: t.delivery.checkpointArrived,
+  };
   const eventsDesc = [...(tracking.tracking_events || [])].reverse();
 
   return (
@@ -270,7 +372,7 @@ export default function OrderTrackingScreen({ route }: any) {
             <Text style={styles.orderTitle}>
               {t.orders.orderNumber.replace('{id}', orderIdDisplay)}
             </Text>
-            {isOrderActive ? (
+            {pollInterval ? (
               <View style={styles.liveRow}>
                 <AppIcon
                   name="refresh"
@@ -301,7 +403,7 @@ export default function OrderTrackingScreen({ route }: any) {
             isPaid={tracking.is_paid}
             labels={paymentBadgeLabels}
           />
-          {etaDisplay && isOrderActive ? (
+          {etaDisplay && (beforePickup || activeDeliveryStatus) ? (
             <View style={styles.etaPill}>
               <AppIcon name="clock" size={ICON_SIZES.xs} color={colors.secondary} />
               <Text style={styles.etaPillText}>
@@ -402,14 +504,17 @@ export default function OrderTrackingScreen({ route }: any) {
         </Card>
       ) : null}
 
-      {showLiveMap ? (
+      {visibleMarker ? (
         <LiveRiderMap
-          latitude={latitude}
-          longitude={longitude}
+          latitude={visibleMarker.latitude}
+          longitude={visibleMarker.longitude}
           shopLocation={tracking.shop_location}
-          lastUpdatedAt={tracking.delivery_partner?.last_location_updated_at}
-          isFocused={isFocused}
+          source={visibleMarker.source}
         />
+      ) : isCustomer && tracking.fulfillment_type === 'delivery' ? (
+        <Card variant="default" padding="md" style={styles.sectionCard}>
+          <Text accessibilityLiveRegion="polite" style={styles.infoNoteText}>{locationStatus}</Text>
+        </Card>
       ) : null}
 
       {/* Assigned Rider Card */}
@@ -436,22 +541,20 @@ export default function OrderTrackingScreen({ route }: any) {
                   ? ` · ${tracking.delivery_partner.vehicle_number}`
                   : ''}
               </Text>
-              {tracking.delivery_partner.phone ? (
+              {riderPhone ? (
                 <Text style={styles.riderPhone}>
-                  {language === 'ne'
-                    ? toNepaliDigits(tracking.delivery_partner.phone)
-                    : tracking.delivery_partner.phone}
+                  {language === 'ne' ? toNepaliDigits(riderPhone) : riderPhone}
                 </Text>
               ) : null}
             </View>
           </View>
 
           <View style={styles.riderActionsRow}>
-            {tracking.delivery_partner.phone ? (
+            {riderPhone ? (
               <View style={styles.riderActionBtnWrap}>
                 <Button
                   title={t.delivery.callRider}
-                  onPress={() => handleCallRider(tracking.delivery_partner?.phone)}
+                  onPress={() => handleCallRider(riderPhone)}
                   variant="primary"
                   fullWidth
                   icon={
@@ -459,28 +562,6 @@ export default function OrderTrackingScreen({ route }: any) {
                       name="phone"
                       size={ICON_SIZES.sm}
                       color={colors.textOnPrimary}
-                    />
-                  }
-                />
-              </View>
-            ) : null}
-            {hasCoords && !showLiveMap ? (
-              <View style={styles.riderActionBtnWrap}>
-                <Button
-                  title={t.delivery.viewOnMap}
-                  onPress={() =>
-                    handleViewOnMap(
-                      tracking.delivery_partner?.current_lat || '',
-                      tracking.delivery_partner?.current_lng || '',
-                    )
-                  }
-                  variant="secondary"
-                  fullWidth
-                  icon={
-                    <AppIcon
-                      name="navigation"
-                      size={ICON_SIZES.sm}
-                      color={colors.secondary}
                     />
                   }
                 />
@@ -523,6 +604,11 @@ export default function OrderTrackingScreen({ route }: any) {
             {eventsDesc.map((event, index) => {
               const isLatest = index === 0;
               const isLast = index === eventsDesc.length - 1;
+              const isCheckpoint = event.event_type === 'location_update';
+              const description = isCheckpoint
+                ? (event.checkpoint_code && Object.hasOwn(checkpointLabels, event.checkpoint_code)
+                  ? checkpointLabels[event.checkpoint_code] : '')
+                : event.description;
               return (
                 <View key={event.id} style={styles.timelineRow}>
                   <View style={styles.timelineRail}>
@@ -542,14 +628,14 @@ export default function OrderTrackingScreen({ route }: any) {
                           isLatest && styles.timelineEventTitleLatest,
                         ]}
                       >
-                        {event.title}
+                        {isCheckpoint ? t.delivery.trackingCheckpointUpdate : event.title}
                       </Text>
                       <Text style={styles.timelineTime}>
                         {formatTimestamp(event.created_at)}
                       </Text>
                     </View>
-                    {event.description ? (
-                      <Text style={styles.timelineDesc}>{event.description}</Text>
+                    {description ? (
+                      <Text style={styles.timelineDesc}>{description}</Text>
                     ) : null}
                   </View>
                 </View>

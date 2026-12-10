@@ -1,5 +1,5 @@
 from django.contrib.auth.models import AbstractUser
-from django.db import models
+from django.db import models, router, transaction
 
 
 class User(AbstractUser):
@@ -38,7 +38,27 @@ class User(AbstractUser):
         # `createsuperuser` must produce a real admin, not a default customer.
         if self.is_superuser:
             self.role = self.Role.ADMIN
-        super().save(*args, **kwargs)
+        if not args and not self._state.adding and self._password is not None and kwargs.get('update_fields') is None:
+            # The stock changepassword command saves a previously loaded User.
+            kwargs['update_fields'] = ['password', 'updated_at']
+        fields = kwargs.get('update_fields', args[3] if len(args) > 3 else None)
+        watched = {'role', 'is_active'}
+        if self._state.adding or (fields is not None and watched.isdisjoint(fields)):
+            return super().save(*args, **kwargs)
+
+        from .tracking_access import advance_location_access
+
+        using = kwargs.get('using', args[2] if len(args) > 2 else None)
+        using = using or router.db_for_write(type(self), instance=self)
+        with transaction.atomic(using=using):
+            previous = type(self).objects.using(using).select_for_update(no_key=True).filter(
+                pk=self.pk,
+            ).values('role', 'is_active').first()
+            written = watched - self.get_deferred_fields() if fields is None else watched.intersection(fields)
+            result = super().save(*args, **kwargs)
+            if previous and any(previous[field] != getattr(self, field) for field in written):
+                advance_location_access(self.pk, using=using)
+            return result
 
     def __str__(self):
         return f"{self.get_full_name()} ({self.role})"
@@ -61,7 +81,7 @@ class User(AbstractUser):
 
 
 class DeliveryPartnerProfile(models.Model):
-    """Operational profile and live coordinates for a Chaad Baad delivery partner."""
+    """Operational profile with legacy coordinate columns retained for historical data."""
 
     class VehicleType(models.TextChoices):
         MOTORBIKE = 'motorbike', 'Motorbike'
@@ -95,6 +115,14 @@ class DeliveryPartnerProfile(models.Model):
     def __str__(self):
         name = self.user.get_full_name() or self.user.username
         return f"{name} ({self.city} · {self.vehicle_type})"
+
+
+class LocationAccessRevision(models.Model):
+    """Generation of account eligibility used by assignment-scoped rider tracking."""
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, primary_key=True)
+    generation = models.PositiveBigIntegerField(default=1, editable=False)
+    changed_at = models.DateTimeField(editable=False)
 
 
 class PasswordResetOTP(models.Model):

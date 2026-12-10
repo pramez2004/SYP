@@ -12,6 +12,13 @@ from .models import (
 
 
 class ReadOnlyOrderAdmin(admin.ModelAdmin):
+    private_lookup_fields = ()
+
+    def lookup_allowed(self, lookup, value, request=None):
+        if lookup.partition('__')[0] in self.private_lookup_fields:
+            return False
+        return super().lookup_allowed(lookup, value, request)
+
     def has_view_permission(self, request, obj=None):
         return request.user.has_perm(f'{self.opts.app_label}.view_{self.opts.model_name}')
 
@@ -35,11 +42,22 @@ class OrderItemInline(admin.TabularInline):
         return False
 
 
-class OrderTrackingEventInline(admin.TabularInline):
+class OrderTrackingEventDisplay:
+    @admin.display(description='Title')
+    def safe_title(self, obj):
+        return obj.public_title
+
+    @admin.display(description='Description')
+    def safe_description(self, obj):
+        return obj.public_description
+
+
+class OrderTrackingEventInline(OrderTrackingEventDisplay, admin.TabularInline):
     model = OrderTrackingEvent
     extra = 0
     can_delete = False
-    readonly_fields = ('event_type', 'title', 'description', 'actor', 'latitude', 'longitude', 'created_at')
+    fields = ('event_type', 'safe_title', 'safe_description', 'actor', 'created_at')
+    readonly_fields = fields
 
     def has_add_permission(self, request, obj=None):
         return False
@@ -63,7 +81,8 @@ class ReservationReviewFilter(admin.SimpleListFilter):
 
 @admin.register(Order)
 class OrderAdmin(ReadOnlyOrderAdmin):
-    exclude = ('delivery_otp',)
+    exclude = ('delivery_otp', 'tracking_assignment')
+    private_lookup_fields = (*exclude, 'orderriderlocation')
     list_display = (
         'id', 'customer', 'shop', 'delivery_partner', 'status', 'total',
         'payment_method', 'payment_status', 'is_paid', 'placed_at',
@@ -74,10 +93,13 @@ class OrderAdmin(ReadOnlyOrderAdmin):
 
 
 @admin.register(OrderTrackingEvent)
-class OrderTrackingEventAdmin(ReadOnlyOrderAdmin):
-    list_display = ('id', 'order', 'event_type', 'title', 'actor', 'created_at')
+class OrderTrackingEventAdmin(OrderTrackingEventDisplay, ReadOnlyOrderAdmin):
+    private_lookup_fields = ('latitude', 'longitude', 'title', 'description')
+    list_display = ('id', 'order', 'event_type', 'safe_title', 'actor', 'created_at')
     list_filter = ('event_type', 'created_at')
-    search_fields = ('order__id', 'title', 'description', 'actor__username')
+    search_fields = ('order__id', 'actor__username')
+    fields = ('order', 'event_type', 'safe_title', 'safe_description', 'actor', 'created_at')
+    readonly_fields = fields
 
 
 class InitiationReviewFilter(admin.SimpleListFilter):

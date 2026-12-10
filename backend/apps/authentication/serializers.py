@@ -111,6 +111,14 @@ class UserProfileSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'username', 'role', 'created_at']
 
+    def update(self, instance, validated_data):
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        if validated_data:
+            instance.save(update_fields=[*validated_data, 'updated_at'])
+            instance.refresh_from_db()
+        return instance
+
 
 class ChangePasswordSerializer(serializers.Serializer):
     """Serializer for changing password while authenticated."""
@@ -133,7 +141,7 @@ class ChangePasswordSerializer(serializers.Serializer):
     def save(self):
         user = self.context['request'].user
         user.set_password(self.validated_data['new_password'])
-        user.save()
+        user.save(update_fields=['password', 'updated_at'])
         return user
 
 
@@ -198,3 +206,11 @@ class AdminUserSerializer(serializers.ModelSerializer):
                     'Admins cannot change their own role or active status.'
                 )
         return attrs
+
+    def update(self, instance, validated_data):
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        if validated_data:
+            instance.save(update_fields=[*validated_data, 'updated_at'])
+            instance.refresh_from_db()
+        return instance

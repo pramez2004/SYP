@@ -26,7 +26,7 @@ from rest_framework.views import APIView
 
 security_logger = logging.getLogger('security')
 
-from apps.authentication.models import DeliveryPartnerProfile
+from apps.authentication.models import DeliveryPartnerProfile, User
 from apps.authentication.permissions import IsAdminUser, IsDeliveryPartner, IsSeller
 from apps.festivals.models import Festival
 from apps.marketplace.models import Product, Shop
@@ -107,6 +107,13 @@ from .serializers import (
     build_delivery_partner_summary,
     build_shop_location,
 )
+from .tracking import (
+    authorize_rider_update,
+    clear_order_location,
+    metadata_tracking_state,
+    read_customer_location,
+    store_rider_sample,
+)
 
 
 SELLER_STATUS_ACTIONS = {
@@ -140,8 +147,7 @@ def create_tracking_event(
     title,
     description='',
     actor=None,
-    latitude=None,
-    longitude=None,
+    checkpoint_code='',
 ):
     """Append an OrderTrackingEvent to the order's chronological timeline."""
     return OrderTrackingEvent.objects.create(
@@ -150,8 +156,7 @@ def create_tracking_event(
         title=title,
         description=description,
         actor=actor,
-        latitude=latitude,
-        longitude=longitude,
+        checkpoint_code=checkpoint_code,
     )
 
 
@@ -230,6 +235,12 @@ def _record_wallet_receipt(tx, orders, observation, reason, verified_at, checkou
     if tx.status != PaymentTransaction.Status.COMPLETED:
         tx.gateway_ref_id = reference
         tx.save(update_fields=['gateway_ref_id', 'updated_at'])
+    for order in orders:
+        if order.status == Order.Status.OUT_FOR_DELIVERY:
+            if order.tracking_assignment is not None:
+                order.tracking_assignment = uuid4()
+                order.save(update_fields=['tracking_assignment'])
+            clear_order_location(order)
     return PaymentReconciliationReceipt.objects.create(
         payment=tx,
         gateway=tx.gateway,
@@ -385,6 +396,7 @@ def cancel_payment_transaction(tx_id, actor):
             order.status = Order.Status.CANCELLED
             order.payment_status = Order.PaymentStatus.FAILED
             order.save(update_fields=['status', 'payment_status', 'updated_at'])
+            clear_order_location(order)
             create_tracking_event(
                 order, OrderTrackingEvent.EventType.CANCELLED, 'Order Cancelled',
                 'Unpaid payment session cancelled.', actor=actor,
@@ -817,7 +829,7 @@ class CheckoutInitializeView(PrivateCheckoutResponse, APIView):
                 return _initialization_status('uncertain')
 
 
-class OrderViewSet(viewsets.ReadOnlyModelViewSet):
+class OrderViewSet(PrivateCheckoutResponse, viewsets.ReadOnlyModelViewSet):
     """
     GET  /api/orders/                     — List scoped orders (?status=, ?shop=)
     GET  /api/orders/seller-orders/       — Seller's shop orders (?status=, ?shop=)
@@ -1025,6 +1037,8 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
                 fields.append('confirmed_at')
             order.status = target
             order.save(update_fields=fields)
+            if next_action == CANCEL:
+                clear_order_location(order)
             create_tracking_event(order, *STATUS_EVENT_METADATA[target], actor=request.user)
         return Response(OrderDetailSerializer(order, context={'request': request}).data)
 
@@ -1042,6 +1056,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
             release_stock(items)
             order.status = Order.Status.CANCELLED
             order.save(update_fields=['status', 'updated_at'])
+            clear_order_location(order)
             create_tracking_event(
                 order, *STATUS_EVENT_METADATA[Order.Status.CANCELLED], actor=request.user,
             )
@@ -1064,7 +1079,7 @@ class OrderViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(OrderDetailSerializer(checkout.order, context={'request': request}).data)
 
 
-def complete_handoff(order, items, actor, cod_collected, description, *, latitude=None, longitude=None):
+def complete_handoff(order, items, actor, cod_collected, description):
     fields = ['status', 'delivered_at', 'updated_at']
     if is_cod(order):
         if not cod_collected:
@@ -1078,9 +1093,10 @@ def complete_handoff(order, items, actor, cod_collected, description, *, latitud
     order.status = Order.Status.DELIVERED
     order.delivered_at = timezone.now()
     order.save(update_fields=fields)
+    clear_order_location(order)
     create_tracking_event(
         order, OrderTrackingEvent.EventType.DELIVERED, 'Delivered', description,
-        actor=actor, latitude=latitude, longitude=longitude,
+        actor=actor,
     )
 
 
@@ -1528,10 +1544,6 @@ class PaymentCancelView(APIView):
         )
 
 
-def _is_admin_user(user):
-    return getattr(user, 'role', '') == 'admin' or bool(user.is_staff)
-
-
 def _get_or_create_rider_profile(user):
     profile, _ = DeliveryPartnerProfile.objects.get_or_create(
         user=user,
@@ -1541,6 +1553,15 @@ def _get_or_create_rider_profile(user):
         },
     )
     return profile
+
+
+def _lock_active_rider(rider_id):
+    rider = User.objects.select_for_update(no_key=True).filter(
+        pk=rider_id, role=User.Role.DELIVERY, is_active=True,
+    ).first()
+    if rider is None:
+        raise PermissionDenied('An active delivery partner account is required.')
+    return rider
 
 
 class DeliveryPartnerListView(APIView):
@@ -1587,7 +1608,7 @@ class DeliveryPartnerListView(APIView):
         return Response(DeliveryPartnerListSerializer(qs, many=True).data)
 
 
-class AssignRiderView(APIView):
+class AssignRiderView(PrivateCheckoutResponse, APIView):
     """
     POST /api/orders/<id>/assign-rider/
     Assign an available rider (manual rider_id or auto_assign=true) to a packed delivery order.
@@ -1674,22 +1695,30 @@ class AssignRiderView(APIView):
                 )
 
             if should_assign and rider_profile is not None:
+                rider = User.objects.select_for_update(no_key=True).filter(
+                    pk=rider_profile.user_id, role=User.Role.DELIVERY, is_active=True,
+                ).first()
+                if rider is None:
+                    raise ValidationError({'detail': 'Selected delivery partner is unavailable.'})
                 is_reassignment = previous_rider_id is not None
                 now = timezone.now()
                 otp = order.delivery_otp if valid_pin(order.delivery_otp) else f'{secrets.randbelow(10000):04d}'
-                order.delivery_partner = rider_profile.user
+                order.delivery_partner = rider
+                order.tracking_assignment = uuid4()
                 order.assigned_at = now
                 order.estimated_delivery_at = now + timedelta(minutes=45)
                 order.delivery_otp = otp
                 order.save(
                     update_fields=[
                         'delivery_partner',
+                        'tracking_assignment',
                         'assigned_at',
                         'estimated_delivery_at',
                         'delivery_otp',
                         'updated_at',
                     ]
                 )
+                clear_order_location(order)
 
                 rider_name = (
                     rider_profile.user.get_full_name() or rider_profile.user.username
@@ -1704,8 +1733,6 @@ class AssignRiderView(APIView):
                         else f'{rider_name} ({rider_profile.vehicle_type}) assigned to deliver this order.'
                     ),
                     actor=request.user,
-                    latitude=rider_profile.current_lat,
-                    longitude=rider_profile.current_lng,
                 )
 
         order = (
@@ -1719,11 +1746,11 @@ class AssignRiderView(APIView):
             .get(pk=pk)
         )
         payload = OrderDetailSerializer(order, context={'request': request}).data
-        payload['delivery_partner'] = build_delivery_partner_summary(order)
+        payload['delivery_partner'] = build_delivery_partner_summary(order, request.user)
         return Response(payload, status=status.HTTP_200_OK)
 
 
-class RiderProfileView(APIView):
+class RiderProfileView(PrivateCheckoutResponse, APIView):
     """GET /api/orders/rider/profile/ — Authenticated delivery partner profile."""
 
     permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
@@ -1733,8 +1760,8 @@ class RiderProfileView(APIView):
         return Response(RiderProfileSerializer(profile).data)
 
 
-class RiderAvailabilityView(APIView):
-    """PATCH /api/orders/rider/availability/ — Update availability and coordinates."""
+class RiderAvailabilityView(PrivateCheckoutResponse, APIView):
+    """PATCH /api/orders/rider/availability/ — Update dispatch availability."""
 
     permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
 
@@ -1743,36 +1770,22 @@ class RiderAvailabilityView(APIView):
         serializer.is_valid(raise_exception=True)
         profile = _get_or_create_rider_profile(request.user)
 
-        update_fields = ['updated_at']
-        if 'is_available' in serializer.validated_data:
-            profile.is_available = serializer.validated_data['is_available']
-            update_fields.append('is_available')
-        coords_updated = False
-        if 'current_lat' in serializer.validated_data:
-            profile.current_lat = serializer.validated_data['current_lat']
-            update_fields.append('current_lat')
-            coords_updated = True
-        if 'current_lng' in serializer.validated_data:
-            profile.current_lng = serializer.validated_data['current_lng']
-            update_fields.append('current_lng')
-            coords_updated = True
-        if coords_updated:
-            profile.last_location_updated_at = timezone.now()
-            update_fields.append('last_location_updated_at')
-
-        profile.save(update_fields=update_fields)
+        profile.is_available = serializer.validated_data['is_available']
+        profile.save(update_fields=['is_available', 'updated_at'])
         return Response(RiderProfileSerializer(profile).data)
 
 
-class RiderDeliveriesView(APIView):
+class RiderDeliveriesView(PrivateCheckoutResponse, APIView):
     """GET /api/orders/rider/deliveries/ — Assigned deliveries for authenticated rider."""
 
     permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
 
     def get(self, request):
         orders = (
-            Order.objects.filter(delivery_partner=request.user)
-            .select_related('shop', 'customer')
+            Order.objects.filter(
+                delivery_partner=request.user, delivery_partner__is_active=True, delivery_partner__role=User.Role.DELIVERY,
+            )
+            .select_related('shop', 'customer', 'delivery_partner')
             .prefetch_related('items', 'tracking_events', 'tracking_events__actor')
             .annotate(
                 active_priority=Case(
@@ -1789,7 +1802,7 @@ class RiderDeliveriesView(APIView):
         return Response(RiderOrderSerializer(orders, many=True, context={'request': request}).data)
 
 
-class RiderPickupView(APIView):
+class RiderPickupView(PrivateCheckoutResponse, APIView):
     """POST /api/orders/<id>/rider-pickup/ — Assigned rider picks up packed order."""
 
     permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
@@ -1798,12 +1811,13 @@ class RiderPickupView(APIView):
         with transaction.atomic():
             checkout = lock_checkout(pk)
             checkout.require(PICKUP, request.user)
+            _lock_active_rider(request.user.pk)
             order = checkout.order
-            profile = getattr(request.user, 'delivery_profile', None)
-            now = timezone.now()
             order.status = Order.Status.OUT_FOR_DELIVERY
-            order.picked_up_at = now
-            order.save(update_fields=['status', 'picked_up_at', 'updated_at'])
+            order.picked_up_at = timezone.now()
+            order.tracking_assignment = order.tracking_assignment or uuid4()
+            order.save(update_fields=['status', 'picked_up_at', 'tracking_assignment', 'updated_at'])
+            clear_order_location(order)
 
             rider_name = (request.user.get_full_name() or request.user.username).strip()
             create_tracking_event(
@@ -1812,8 +1826,6 @@ class RiderPickupView(APIView):
                 'Out for Delivery',
                 f'{rider_name} picked up the order from {order.shop.name}.',
                 actor=request.user,
-                latitude=profile.current_lat if profile else None,
-                longitude=profile.current_lng if profile else None,
             )
 
         order = (
@@ -1824,94 +1836,38 @@ class RiderPickupView(APIView):
         return Response(RiderOrderSerializer(order, context={'request': request}).data)
 
 
-class RiderGPSView(APIView):
+class RiderGPSView(PrivateCheckoutResponse, APIView):
     """POST /api/orders/<id>/rider-gps/ — Store the rider's latest GPS fix."""
+
+    permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
+
+    def post(self, request, pk):
+        serializer = RiderGPSUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        received_at = store_rider_sample(pk, request.user.pk, **serializer.validated_data)
+        return Response({'received_at': received_at.isoformat()})
+
+class RiderLocationView(PrivateCheckoutResponse, APIView):
+    """POST /api/orders/<id>/rider-location/ — Log a delivery checkpoint."""
 
     permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
 
     @transaction.atomic
     def post(self, request, pk):
-        order = get_object_or_404(
-            Order.objects.select_for_update(),
-            pk=pk,
-            delivery_partner=request.user,
-        )
-        if order.status != Order.Status.OUT_FOR_DELIVERY:
-            return Response(
-                {'detail': 'Location updates are only allowed while order is out for delivery.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        serializer = RiderGPSUpdateSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        profile = _get_or_create_rider_profile(request.user)
-        profile.current_lat = serializer.validated_data['latitude']
-        profile.current_lng = serializer.validated_data['longitude']
-        profile.last_location_updated_at = timezone.now()
-        profile.save(update_fields=[
-            'current_lat', 'current_lng', 'last_location_updated_at', 'updated_at',
-        ])
-
-        return Response(RiderGPSUpdateSerializer({
-            'latitude': profile.current_lat,
-            'longitude': profile.current_lng,
-            'last_location_updated_at': profile.last_location_updated_at,
-        }).data)
-
-
-class RiderLocationView(APIView):
-    """POST /api/orders/<id>/rider-location/ — Log a delivery checkpoint."""
-
-    permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
-
-    def post(self, request, pk):
-        try:
-            order = Order.objects.select_related('shop').get(pk=pk)
-        except Order.DoesNotExist:
-            return Response(
-                {'detail': 'Order not found.'},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        if order.delivery_partner_id != request.user.id:
-            return Response(
-                {'detail': 'You are not assigned to this order.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        if order.status != Order.Status.OUT_FOR_DELIVERY:
-            return Response(
-                {'detail': 'Location updates are only allowed while order is out for delivery.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         serializer = RiderLocationUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        note = serializer.validated_data.get('note', '').strip()
-        lat = serializer.validated_data.get('latitude')
-        lng = serializer.validated_data.get('longitude')
-
-        if lat is not None and lng is not None:
-            profile = _get_or_create_rider_profile(request.user)
-            profile.current_lat = lat
-            profile.current_lng = lng
-            profile.last_location_updated_at = timezone.now()
-            profile.save(update_fields=['current_lat', 'current_lng', 'last_location_updated_at', 'updated_at'])
-
+        order, _ = authorize_rider_update(pk, request.user.pk, serializer.validated_data['tracking_context'])
         event = create_tracking_event(
             order,
             OrderTrackingEvent.EventType.LOCATION_UPDATE,
-            'Location Update',
-            note or 'Rider shared a delivery checkpoint update.',
+            'Delivery update',
             actor=request.user,
-            latitude=lat,
-            longitude=lng,
+            checkpoint_code=serializer.validated_data['checkpoint_code'],
         )
-        return Response(OrderTrackingEventSerializer(event).data, status=status.HTTP_201_CREATED)
+        return Response(OrderTrackingEventSerializer(event, context={'request': request}).data, status=status.HTTP_201_CREATED)
 
 
-class RiderDeliverView(APIView):
+class RiderDeliverView(PrivateCheckoutResponse, APIView):
     """POST /api/orders/<id>/rider-deliver/ — Complete delivery with 4-digit customer OTP."""
 
     permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
@@ -1925,15 +1881,13 @@ class RiderDeliverView(APIView):
         with transaction.atomic():
             checkout = lock_checkout(pk)
             items = checkout.require(DELIVER, request.user)
+            _lock_active_rider(request.user.pk)
             order = checkout.order
             if not hmac.compare_digest(serializer.validated_data['otp'], order.delivery_otp):
                 raise ValidationError({'detail': 'Invalid delivery PIN.'})
-            profile = DeliveryPartnerProfile.objects.filter(user_id=request.user.pk).first()
             complete_handoff(
                 order, items, request.user, serializer.validated_data['cod_collected'],
                 'Customer PIN verified at delivery.',
-                latitude=profile.current_lat if profile else None,
-                longitude=profile.current_lng if profile else None,
             )
 
         order = (
@@ -1953,34 +1907,30 @@ class OrderTrackingView(APIView):
 
     permission_classes = [permissions.IsAuthenticated]
 
+    @transaction.atomic
     def get(self, request, pk):
-        try:
-            order = (
-                Order.objects.select_related(
-                    'shop',
-                    'customer',
-                    'delivery_partner',
-                    'delivery_partner__delivery_profile',
-                )
-                .prefetch_related('tracking_events', 'tracking_events__actor')
-                .get(pk=pk)
-            )
-        except Order.DoesNotExist:
-            return Response(
-                {'detail': 'Order not found.'},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+        user = User.objects.filter(pk=request.user.pk, is_active=True).first()
+        if user is None:
+            raise PermissionDenied('An active account is required.')
+        scope = Q(customer=user)
+        if user.role == User.Role.SELLER:
+            scope |= Q(shop__owner=user)
+        if user.role == User.Role.DELIVERY:
+            scope |= Q(delivery_partner=user)
+        qs = Order.objects.select_related('shop', 'delivery_partner', 'delivery_partner__delivery_profile')
+        if not ((user.is_staff or user.role == User.Role.ADMIN) and user.has_perm('orders.view_order')):
+            qs = qs.filter(scope)
+        order = qs.filter(pk=pk).first()
+        if order is None:
+            raise NotFound('Order not found.')
 
-        user = request.user
-        is_authorized = (
-            user.id in (order.customer_id, order.shop.owner_id, order.delivery_partner_id)
-            or _is_admin_user(user)
-        )
-        if not is_authorized:
-            return Response(
-                {'detail': 'You do not have permission to track this order.'},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+        location = None
+        tracking_state, server_time = metadata_tracking_state(order), timezone.now()
+        if order.customer_id == user.pk and user.role == User.Role.CUSTOMER:
+            order, tracking_state, location, server_time = read_customer_location(order.pk, user.pk)
+            user = User.objects.filter(pk=user.pk, is_active=True).first()
+            if user is None:
+                raise PermissionDenied('An active account is required.')
 
         actions, action_hold = read_actions(order, user)
         can_view_otp = (
@@ -2006,13 +1956,14 @@ class OrderTrackingView(APIView):
                 'assigned_at': order.assigned_at,
                 'picked_up_at': order.picked_up_at,
                 'delivered_at': order.delivered_at,
-                'delivery_partner': build_delivery_partner_summary(
-                    order, include_location=True
-                ),
+                'delivery_partner': build_delivery_partner_summary(order, user),
                 'shop_location': build_shop_location(order.shop),
                 'tracking_events': OrderTrackingEventSerializer(
-                    order.tracking_events.all(), many=True
+                    order.tracking_events.select_related('actor'), many=True, context={'request': request}
                 ).data,
                 'delivery_otp': (order.delivery_otp or None) if can_view_otp else None,
+                'tracking_state': tracking_state,
+                'server_time': server_time.isoformat(),
+                **({'location': location} if location is not None else {}),
             }
         )

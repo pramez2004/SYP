@@ -462,8 +462,13 @@ class CheckoutMigrationPostgresTests(CheckoutFixtures, TransactionTestCase):
         return executor.loader.project_state([target]).apps
 
     def tearDown(self):
-        self.migrate(ORDERS_CHECKOUT)
+        self.restore_latest_migrations()
         super().tearDown()
+
+    @staticmethod
+    def restore_latest_migrations():
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
 
     def test_forward_preserves_legacy_links_and_empty_schema_can_reverse(self):
         old = self.migrate(ORDERS_FULFILLMENT)
@@ -499,6 +504,7 @@ class CheckoutMigrationPostgresTests(CheckoutFixtures, TransactionTestCase):
                 self.assertIsNone(loaded.checkout_id)
                 self.assertIsNone(loaded.initiation_state)
                 self.assertFalse(CartState.objects.exists())
+        self.restore_latest_migrations()
         self.review()
         self.assertEqual(CartState.objects.filter(customer=self.buyer).count(), 1)
 
@@ -510,6 +516,7 @@ class CheckoutMigrationPostgresTests(CheckoutFixtures, TransactionTestCase):
             self.migrate(ORDERS_FULFILLMENT)
         self.assertIn(ORDERS_CHECKOUT, MigrationRecorder(connection).applied_migrations())
         self.assertEqual(Checkout.objects.get().disposition, 'abandoned')
+        self.restore_latest_migrations()
         self.assertEqual(self.submit(self.review(), method='khalti').status_code, 201)
         checkout = Checkout.objects.get(disposition='committed')
 

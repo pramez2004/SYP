@@ -7,6 +7,7 @@ import {
   CheckoutPaymentState,
   CheckoutPayload,
   CheckoutResponse,
+  DeliveryCheckpoint,
   DeliveryPartnerOption,
   GpsCoordinates,
   OrderDetail,
@@ -19,6 +20,7 @@ import {
   PaymentVerifyResponse,
   RiderDeliveryOrder,
   RiderGpsResponse,
+  RiderLocationSource,
   RiderProfile,
   SellerOrderStatus,
 } from '../types/api';
@@ -206,72 +208,79 @@ export async function assignRider(
   return data;
 }
 
-export async function fetchOrderTracking(
-  orderId: number,
-  signal?: AbortSignal,
-): Promise<OrderTrackingResponse> {
+interface OrderRequestScope {
+  authSession: number;
+  signal?: AbortSignal;
+}
+
+export async function fetchOrderTracking(orderId: number, scope: OrderRequestScope): Promise<OrderTrackingResponse> {
   const { data } = await apiClient.get<OrderTrackingResponse>(
     API_ENDPOINTS.orderTracking(orderId),
-    { signal },
+    scope,
   );
   return data;
 }
 
-export async function fetchRiderProfile(): Promise<RiderProfile> {
-  const { data } = await apiClient.get<RiderProfile>(API_ENDPOINTS.RIDER_PROFILE);
+export async function fetchRiderProfile(scope: OrderRequestScope): Promise<RiderProfile> {
+  const { data } = await apiClient.get<RiderProfile>(API_ENDPOINTS.RIDER_PROFILE, scope);
   return data;
 }
 
-export async function updateRiderAvailability(payload: {
-  is_available?: boolean;
-  current_lat?: number | string | null;
-  current_lng?: number | string | null;
-}): Promise<RiderProfile> {
+export async function updateRiderAvailability(isAvailable: boolean, scope: OrderRequestScope): Promise<RiderProfile> {
   const { data } = await apiClient.patch<RiderProfile>(
     API_ENDPOINTS.RIDER_AVAILABILITY,
-    payload,
+    { is_available: isAvailable },
+    scope,
   );
   return data;
 }
 
-export async function fetchRiderDeliveries(): Promise<RiderDeliveryOrder[]> {
+export async function fetchRiderDeliveries(scope: OrderRequestScope): Promise<RiderDeliveryOrder[]> {
   const { data } = await apiClient.get<RiderDeliveryOrder[]>(
     API_ENDPOINTS.RIDER_DELIVERIES,
+    scope,
   );
   return data;
 }
 
 export async function riderPickupOrder(
   orderId: number,
+  scope: OrderRequestScope,
 ): Promise<RiderDeliveryOrder> {
   const { data } = await apiClient.post<RiderDeliveryOrder>(
     API_ENDPOINTS.orderRiderPickup(orderId),
+    undefined,
+    scope,
   );
   return data;
 }
 
 export async function riderSendLocation(
   orderId: number,
-  payload: {
-    note?: string;
-    latitude?: number | string | null;
-    longitude?: number | string | null;
-  },
+  payload: { checkpoint_code: DeliveryCheckpoint; tracking_context: string },
+  scope: OrderRequestScope,
 ): Promise<OrderTrackingEvent> {
   const { data } = await apiClient.post<OrderTrackingEvent>(
     API_ENDPOINTS.orderRiderLocation(orderId),
     payload,
+    scope,
   );
   return data;
 }
 
 export async function riderSendGps(
   orderId: number,
-  { latitude, longitude }: GpsCoordinates,
+  { latitude, longitude, sampled_at, source, tracking_context }: GpsCoordinates & {
+    sampled_at: string;
+    source: RiderLocationSource;
+    tracking_context: string;
+  },
+  scope: OrderRequestScope,
 ): Promise<RiderGpsResponse> {
   const { data } = await apiClient.post<RiderGpsResponse>(
     API_ENDPOINTS.orderRiderGps(orderId),
-    { latitude: latitude.toFixed(6), longitude: longitude.toFixed(6) },
+    { latitude: latitude.toFixed(6), longitude: longitude.toFixed(6), sampled_at, source, tracking_context },
+    scope,
   );
   return data;
 }
@@ -279,10 +288,12 @@ export async function riderSendGps(
 export async function riderDeliverOrder(
   orderId: number,
   payload: { otp: string; cod_collected?: boolean },
+  scope: OrderRequestScope,
 ): Promise<RiderDeliveryOrder> {
   const { data } = await apiClient.post<RiderDeliveryOrder>(
     API_ENDPOINTS.orderRiderDeliver(orderId),
     payload,
+    scope,
   );
   return data;
 }

@@ -284,9 +284,6 @@ export interface DeliveryPartnerSummary {
   vehicle_type: VehicleType | string;
   vehicle_number: string;
   city?: string;
-  current_lat?: string | null;
-  current_lng?: string | null;
-  last_location_updated_at?: string | null;
 }
 
 export interface DeliveryPartnerOption {
@@ -310,9 +307,6 @@ export interface RiderProfile {
   vehicle_type: VehicleType | string;
   vehicle_number: string;
   is_available: boolean;
-  current_lat: string | null;
-  current_lng: string | null;
-  last_location_updated_at: string | null;
   active_deliveries_count: number;
 }
 
@@ -326,14 +320,15 @@ export type TrackingEventType =
   | 'delivered'
   | 'cancelled';
 
+export type DeliveryCheckpoint = 'picked_up' | 'on_the_way' | 'almost_there' | 'arrived';
+
 export interface OrderTrackingEvent {
   id: number;
   event_type: TrackingEventType;
   title: string;
   description: string;
   actor_name: string;
-  latitude: string | null;
-  longitude: string | null;
+  checkpoint_code: DeliveryCheckpoint | '';
   created_at: string;
 }
 
@@ -343,9 +338,19 @@ export interface GpsCoordinates {
 }
 
 export interface RiderGpsResponse {
+  received_at: string;
+}
+
+export type RiderLocationSource = 'device' | 'demo';
+export type OrderTrackingState = 'inactive' | 'unavailable' | 'stale' | 'ended' | 'live';
+
+export interface RiderLocationSample {
   latitude: string;
   longitude: string;
-  last_location_updated_at: string;
+  sampled_at: string;
+  received_at: string;
+  expires_at: string;
+  source: RiderLocationSource;
 }
 
 export interface ShopLocation {
@@ -366,12 +371,13 @@ export interface OrderTrackingResponse extends OrderActionAvailability {
   assigned_at: string | null;
   picked_up_at: string | null;
   delivered_at: string | null;
-  delivery_partner: (DeliveryPartnerSummary & Pick<
-    RiderProfile, 'current_lat' | 'current_lng' | 'last_location_updated_at'
-  >) | null;
+  delivery_partner: DeliveryPartnerSummary | null;
   shop_location: ShopLocation;
   tracking_events: OrderTrackingEvent[];
   delivery_otp: string | null;
+  tracking_state: OrderTrackingState;
+  server_time: string;
+  location?: RiderLocationSample;
 }
 
 export interface RiderDeliveryOrder extends OrderActionAvailability {
@@ -383,17 +389,17 @@ export interface RiderDeliveryOrder extends OrderActionAvailability {
   shop_location: ShopLocation;
   shop_address: string;
   shop_phone: string;
-  customer_name: string;
-  recipient_name: string;
-  delivery_province: string;
-  delivery_city: string;
-  delivery_area: string;
-  delivery_landmark: string;
-  delivery_address: string;
-  delivery_phone: string;
-  address_label: AddressLabel;
+  customer_name?: string;
+  recipient_name?: string;
+  delivery_province?: string;
+  delivery_city?: string;
+  delivery_area?: string;
+  delivery_landmark?: string;
+  delivery_address?: string;
+  delivery_phone?: string;
+  address_label?: AddressLabel;
   fulfillment_type: FulfillmentType;
-  customer_note: string;
+  customer_note?: string;
   items: OrderItem[];
   subtotal: string;
   delivery_fee: string;
@@ -407,6 +413,7 @@ export interface RiderDeliveryOrder extends OrderActionAvailability {
   picked_up_at: string | null;
   estimated_delivery_at: string | null;
   delivered_at: string | null;
+  tracking_context: string | null;
 }
 
 export interface PaymentSessionInfo {

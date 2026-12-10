@@ -314,7 +314,8 @@ class ReservationMigrationPostgresTests(TransactionTestCase):
         return executor.loader.project_state([target]).apps
 
     def tearDown(self):
-        self.migrate(ORDERS_CHECKOUT)
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
         super().tearDown()
 
     def test_forward_preserves_unknown_history_and_reverse_refuses_evidence(self):
@@ -350,7 +351,8 @@ class ReservationMigrationPostgresTests(TransactionTestCase):
                 self.assertEqual(OrderItem.objects.get(pk=line.pk).reservation_state, state)
         with self.assertRaises(IntegrityError), transaction.atomic():
             OrderItem.objects.filter(pk=legacy.pk).update(reservation_state='reserved')
-        self.migrate(ORDERS_CHECKOUT)
+        executor = MigrationExecutor(connection)
+        executor.migrate(executor.loader.graph.leaf_nodes())
         with self.assertRaises(ProtectedError):
             product.delete()
         with self.assertRaises(ProtectedError):

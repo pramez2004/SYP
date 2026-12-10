@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   FlatList,
   KeyboardAvoidingView,
   Linking,
@@ -13,6 +14,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import {
@@ -21,7 +23,7 @@ import {
   OrderPaymentBadgeLabels,
   OrderStatusBadge,
 } from '../components/orders/OrderCards';
-import { useRiderGps } from '../components/orders/useRiderGps';
+import { riderTrackingContext, useRiderGps, useTrackingForeground, type DeliveryRefreshResult } from '../components/orders/useRiderGps';
 import {
   AppIcon,
   AppIconName,
@@ -49,6 +51,8 @@ import {
 } from '../constants/theme';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
+import { useAuth } from '../context/AuthContext';
+import { isAuthSessionCurrent } from '../services/apiClient';
 import {
   fetchRiderDeliveries,
   fetchRiderProfile,
@@ -58,14 +62,23 @@ import {
   riderSendLocation,
   updateRiderAvailability,
 } from '../services/orderService';
-import { RiderDeliveryOrder, RiderProfile } from '../types/api';
+import { DeliveryCheckpoint, RiderDeliveryOrder, RiderProfile } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR, localizeCity } from '../utils/marketplaceUtils';
 
 type RiderFilterTab = 'active' | 'completed';
 
-export default function RiderDashboardScreen({ navigation }: any) {
+export default function RiderDashboardScreen() {
+  const isFocused = useIsFocused();
+  const isForeground = useTrackingForeground();
+  const { user, authSession } = useAuth();
+  if (user?.role !== 'delivery' || !isFocused || !isForeground || !isAuthSessionCurrent(authSession)) return null;
+
+  return <RiderDashboardContent key={`${authSession}:${user.id}`} authSession={authSession} />;
+}
+
+function RiderDashboardContent({ authSession }: { authSession: number }) {
   const insets = useSafeAreaInsets();
   const { t, language } = useLanguage();
   const { colors, isDark } = useTheme();
@@ -74,7 +87,10 @@ export default function RiderDashboardScreen({ navigation }: any) {
 
   const [profile, setProfile] = useState<RiderProfile | null>(null);
   const [deliveries, setDeliveries] = useState<RiderDeliveryOrder[]>([]);
-  const riderGps = useRiderGps(deliveries);
+  const lifetime = useRef<AbortController | null>(null);
+  const deliveryRequest = useRef<AbortController | null>(null);
+  const checkpointRequest = useRef<AbortController | null>(null);
+  const loadGeneration = useRef(0);
   const [activeTab, setActiveTab] = useState<RiderFilterTab>('active');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -85,14 +101,13 @@ export default function RiderDashboardScreen({ navigation }: any) {
   const [actionError, setActionError] = useState('');
 
   // Send Update modal states
-  const [updateOrder, setUpdateOrder] = useState<RiderDeliveryOrder | null>(null);
-  const [selectedCheckpoint, setSelectedCheckpoint] = useState('');
-  const [customUpdateNote, setCustomUpdateNote] = useState('');
+  const [updateOrder, setUpdateOrder] = useState<{ id: number; trackingContext: string } | null>(null);
+  const [selectedCheckpoint, setSelectedCheckpoint] = useState<DeliveryCheckpoint>('on_the_way');
   const [sendingUpdate, setSendingUpdate] = useState(false);
   const [updateModalError, setUpdateModalError] = useState('');
 
   // Complete Delivery (PIN) modal states
-  const [deliverOrder, setDeliverOrder] = useState<RiderDeliveryOrder | null>(null);
+  const [deliverOrderId, setDeliverOrderId] = useState<number | null>(null);
   const [pinInput, setPinInput] = useState('');
   const [codCollected, setCodCollected] = useState(false);
   const [completingDelivery, setCompletingDelivery] = useState(false);
@@ -109,42 +124,104 @@ export default function RiderDashboardScreen({ navigation }: any) {
     payOnDelivery: t.orders.payOnDeliveryBadge,
   };
 
-  const checkpointOptions = [
-    t.delivery.checkpointPickedUp,
-    t.delivery.checkpointOnTheWay,
-    t.delivery.checkpointAlmostThere,
-    t.delivery.checkpointArrived,
+  const checkpointOptions: { code: DeliveryCheckpoint; label: string }[] = [
+    { code: 'picked_up', label: t.delivery.checkpointPickedUp },
+    { code: 'on_the_way', label: t.delivery.checkpointOnTheWay },
+    { code: 'almost_there', label: t.delivery.checkpointAlmostThere },
+    { code: 'arrived', label: t.delivery.checkpointArrived },
   ];
 
-  const loadData = useCallback(async () => {
-    setLoadError('');
+  const activeScope = useCallback(() => {
+    const signal = lifetime.current?.signal;
+    if (!signal || signal.aborted || AppState.currentState !== 'active' || !isAuthSessionCurrent(authSession)) {
+      return undefined;
+    }
+    return { authSession, signal };
+  }, [authSession]);
+
+  const refreshDeliveries = useCallback(async (signal?: AbortSignal): Promise<DeliveryRefreshResult> => {
+    const scope = activeScope();
+    if (!scope || signal?.aborted) return;
+    if (signal && deliveryRequest.current && !deliveryRequest.current.signal.aborted) return 'superseded';
+    deliveryRequest.current?.abort();
+    const controller = new AbortController();
+    deliveryRequest.current = controller;
+    const cancel = () => controller.abort();
+    signal?.addEventListener('abort', cancel);
+    const isInScope = () => !signal?.aborted && activeScope()?.signal === scope.signal;
+    const wasSuperseded = () => deliveryRequest.current !== controller || controller.signal.aborted;
     try {
-      const [riderProfile, list] = await Promise.all([
-        fetchRiderProfile(),
-        fetchRiderDeliveries(),
-      ]);
-      setProfile(riderProfile);
+      const list = await fetchRiderDeliveries({ authSession, signal: controller.signal });
+      if (!isInScope()) return;
+      if (wasSuperseded()) return 'superseded';
       setDeliveries(list);
       return list;
     } catch (error) {
-      setLoadError(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
-      );
+      if (!isInScope()) return;
+      if (wasSuperseded()) return 'superseded';
+      setDeliveries([]);
+      throw error;
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      signal?.removeEventListener('abort', cancel);
+      if (deliveryRequest.current === controller) deliveryRequest.current = null;
     }
-  }, [t.common.loadFailed, t.common.networkError]);
+  }, [activeScope, authSession]);
 
-  useEffect(() => {
-    loadData();
-    const unsubscribe = navigation.addListener('focus', () => {
-      loadData();
-    });
-    return unsubscribe;
-  }, [loadData, navigation]);
+  const riderGps = useRiderGps(deliveries, authSession, refreshDeliveries);
+
+  const loadData = useCallback(async () => {
+    const scope = activeScope();
+    if (!scope) return;
+    const generation = ++loadGeneration.current;
+    const isCurrent = () => activeScope()?.signal === scope.signal && loadGeneration.current === generation;
+    setLoadError('');
+    try {
+      const [riderProfile, list] = await Promise.all([
+        fetchRiderProfile(scope),
+        refreshDeliveries(),
+      ]);
+      if (!isCurrent()) return;
+      setProfile(riderProfile);
+      return list === 'superseded' ? undefined : list;
+    } catch (error) {
+      if (isCurrent()) {
+        setLoadError(extractReadableError(error, t.common.loadFailed, t.common.networkError));
+      }
+    } finally {
+      if (isCurrent()) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, [activeScope, refreshDeliveries, t.common.loadFailed, t.common.networkError]);
+
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    return () => {
+      lifetime.current = null;
+      controller.abort();
+      deliveryRequest.current?.abort();
+      checkpointRequest.current?.abort();
+    };
+  }, []);
+
+  useLayoutEffect(() => { void loadData(); }, [loadData]);
+
+  const updateContext = updateOrder?.trackingContext;
+  const updateIsCurrent = !!updateContext
+    && riderTrackingContext(deliveries.find((item) => item.id === updateOrder?.id)) === updateContext;
+  useLayoutEffect(() => {
+    if (updateOrder && !updateIsCurrent) {
+      checkpointRequest.current?.abort();
+      checkpointRequest.current = null;
+      setSendingUpdate(false);
+      setUpdateOrder(null);
+    }
+  }, [updateOrder, updateIsCurrent]);
 
   const onRefresh = () => {
+    if (!activeScope()) return;
     setRefreshing(true);
     setActionError('');
     setActionFeedback('');
@@ -166,31 +243,35 @@ export default function RiderDashboardScreen({ navigation }: any) {
   };
 
   const handleToggleAvailability = async (nextValue: boolean) => {
-    if (!profile || togglingAvailability) return;
+    const scope = activeScope();
+    if (!scope || !profile || togglingAvailability) return;
     const prevValue = profile.is_available;
     setProfile({ ...profile, is_available: nextValue });
     setTogglingAvailability(true);
     setActionError('');
     try {
-      const updated = await updateRiderAvailability({ is_available: nextValue });
-      setProfile(updated);
+      const updated = await updateRiderAvailability(nextValue, scope);
+      if (activeScope()?.signal === scope.signal) setProfile(updated);
     } catch (error) {
+      if (activeScope()?.signal !== scope.signal) return;
       setProfile({ ...profile, is_available: prevValue });
       setActionError(
         extractReadableError(error, t.common.error, t.common.networkError),
       );
     } finally {
-      setTogglingAvailability(false);
+      if (activeScope()?.signal === scope.signal) setTogglingAvailability(false);
     }
   };
 
   const handleConfirmPickup = async (order: RiderDeliveryOrder) => {
-    if (!order.allowed_actions?.includes('pickup') || busyOrderId !== null) return;
+    const scope = activeScope();
+    if (!scope || !order.allowed_actions?.includes('pickup') || busyOrderId !== null) return;
     setBusyOrderId(order.id);
     setActionError('');
     setActionFeedback('');
     try {
-      await riderPickupOrder(order.id);
+      await riderPickupOrder(order.id, scope);
+      if (activeScope()?.signal !== scope.signal) return;
       setActionFeedback(
         t.delivery.pickupConfirmedSuccess.replace(
           '{id}',
@@ -199,54 +280,79 @@ export default function RiderDashboardScreen({ navigation }: any) {
       );
       await loadData();
     } catch (error) {
+      if (activeScope()?.signal !== scope.signal) return;
       setActionError(
         extractReadableError(error, t.common.error, t.common.networkError),
       );
       await loadData();
     } finally {
-      setBusyOrderId(null);
+      if (activeScope()?.signal === scope.signal) setBusyOrderId(null);
     }
   };
 
   const openUpdateModal = (order: RiderDeliveryOrder) => {
-    setUpdateOrder(order);
-    setSelectedCheckpoint(t.delivery.checkpointOnTheWay);
-    setCustomUpdateNote('');
+    const trackingContext = riderTrackingContext(order);
+    if (!activeScope() || !trackingContext) return;
+    setUpdateOrder({ id: order.id, trackingContext });
+    setSelectedCheckpoint('on_the_way');
     setUpdateModalError('');
   };
 
   const handleSendUpdate = async () => {
-    if (!updateOrder || sendingUpdate) return;
-    const note = customUpdateNote.trim() || selectedCheckpoint;
-    if (!note) return;
+    const scope = activeScope();
+    if (!scope || !updateOrder || !updateContext || !updateIsCurrent || checkpointRequest.current) return;
+    const controller = new AbortController();
+    checkpointRequest.current = controller;
+    const isCurrent = () => checkpointRequest.current === controller && !controller.signal.aborted
+      && activeScope()?.signal === scope.signal;
 
     setSendingUpdate(true);
     setUpdateModalError('');
     setActionFeedback('');
     try {
-      await riderSendLocation(updateOrder.id, { note });
+      await riderSendLocation(updateOrder.id, {
+        checkpoint_code: selectedCheckpoint,
+        tracking_context: updateContext,
+      }, { authSession, signal: controller.signal });
+      if (!isCurrent()) return;
       setUpdateOrder(null);
       setActionFeedback(t.delivery.updateSentSuccess);
       await loadData();
     } catch (error) {
+      if (!isCurrent()) return;
       setUpdateModalError(
         extractReadableError(error, t.common.error, t.common.networkError),
       );
+      await loadData();
     } finally {
-      setSendingUpdate(false);
+      if (isCurrent()) {
+        checkpointRequest.current = null;
+        setSendingUpdate(false);
+      }
     }
   };
 
   const openDeliverModal = (order: RiderDeliveryOrder) => {
-    if (!order.allowed_actions?.includes('deliver')) return;
-    setDeliverOrder(order);
+    if (!activeScope() || !order.allowed_actions?.includes('deliver')) return;
+    setDeliverOrderId(order.id);
     setPinInput('');
     setCodCollected(false);
     setDeliverModalError('');
   };
 
+  const deliverOrder = deliveries.find((order) => order.id === deliverOrderId && order.allowed_actions?.includes('deliver'));
+
+  useLayoutEffect(() => {
+    if (deliverOrderId !== null && !deliverOrder) {
+      setDeliverOrderId(null);
+      setPinInput('');
+      setCodCollected(false);
+    }
+  }, [deliverOrder, deliverOrderId]);
+
   const handleCompleteDelivery = async () => {
-    if (!deliverOrder?.allowed_actions?.includes('deliver') || completingDelivery) return;
+    const scope = activeScope();
+    if (!scope || !deliverOrder || completingDelivery) return;
     const cleanPin = pinInput.replace(/\D/g, '').slice(0, 4);
     if (cleanPin.length !== 4) {
       setDeliverModalError(t.delivery.invalidPinError);
@@ -264,12 +370,17 @@ export default function RiderDashboardScreen({ navigation }: any) {
     setActionFeedback('');
     try {
       const completedId = deliverOrder.id;
-      await riderDeliverOrder(completedId, {
+      const completed = await riderDeliverOrder(completedId, {
         otp: cleanPin,
         ...(needsCodCollection ? { cod_collected: true } : {}),
-      });
+      }, scope);
+      if (activeScope()?.signal !== scope.signal) return;
       riderGps.stop(completedId);
-      setDeliverOrder(null);
+      deliveryRequest.current?.abort();
+      setDeliveries((current) => current.map((order) => order.id === completedId ? completed : order));
+      setDeliverOrderId(null);
+      setPinInput('');
+      setCodCollected(false);
       setActionFeedback(
         t.delivery.deliveryCompletedSuccess.replace(
           '{id}',
@@ -278,24 +389,26 @@ export default function RiderDashboardScreen({ navigation }: any) {
       );
       await loadData();
     } catch (error) {
+      if (activeScope()?.signal !== scope.signal) return;
       const message = extractReadableError(error, t.common.error, t.common.networkError);
       const updatedDeliveries = await loadData();
+      if (activeScope()?.signal !== scope.signal) return;
       const updatedOrder = updatedDeliveries?.find((order) => order.id === deliverOrder.id);
       if (updatedDeliveries && !updatedOrder?.allowed_actions?.includes('deliver')) {
-        setDeliverOrder(null);
+        setDeliverOrderId(null);
         setPinInput('');
         setCodCollected(false);
         setActionError(message);
       } else {
-        if (updatedOrder) setDeliverOrder(updatedOrder);
         setDeliverModalError(message);
       }
     } finally {
-      setCompletingDelivery(false);
+      if (activeScope()?.signal === scope.signal) setCompletingDelivery(false);
     }
   };
 
   const handleCallPhone = (phone?: string) => {
+    if (!activeScope()) return;
     const clean = (phone || '').trim();
     if (!clean) return;
     Linking.openURL(`tel:${clean}`).catch(() => {});
@@ -480,6 +593,9 @@ export default function RiderDashboardScreen({ navigation }: any) {
           const isBusy = busyOrderId === item.id;
           const canPickup = item.allowed_actions?.includes('pickup');
           const canDeliver = item.allowed_actions?.includes('deliver');
+          const canShareLocation = !!riderTrackingContext(item);
+          const canSeeRecipient = item.fulfillment_type === 'delivery' && !item.delivered_at
+            && (item.status === 'packed' || item.status === 'out_for_delivery');
           const isUnpaidCod = (canPickup || canDeliver) && requiresCodCollection(item);
           const totalDisplay = formatCurrencyNPR(
             item.total,
@@ -556,40 +672,42 @@ export default function RiderDashboardScreen({ navigation }: any) {
               </View>
 
               {/* Deliver To */}
-              <View style={styles.addressBlock}>
-                <View style={styles.addressHeaderRow}>
-                  <View style={styles.addressLabelWrap}>
-                    <AppIcon
-                      name="pin"
-                      size={ICON_SIZES.sm}
-                      color={colors.primary}
-                    />
-                    <Text style={styles.addressOverline}>
-                      {t.delivery.deliverToLabel}
-                    </Text>
-                  </View>
-                  {item.delivery_phone ? (
-                    <Pressable
-                      onPress={() => handleCallPhone(item.delivery_phone)}
-                      accessibilityRole="button"
-                      accessibilityLabel={t.delivery.callCustomer}
-                      style={({ pressed }) => [
-                        styles.inlineCallBtn,
-                        pressed && styles.pressedFade,
-                      ]}
-                    >
-                      <AppIcon name="phone" size={ICON_SIZES.xs} color={colors.primary} />
-                      <Text style={styles.inlineCallText}>
-                        {t.delivery.callCustomer}
+              {canSeeRecipient && (recipient || customerAddr || item.delivery_phone) ? (
+                <View style={styles.addressBlock}>
+                  <View style={styles.addressHeaderRow}>
+                    <View style={styles.addressLabelWrap}>
+                      <AppIcon
+                        name="pin"
+                        size={ICON_SIZES.sm}
+                        color={colors.primary}
+                      />
+                      <Text style={styles.addressOverline}>
+                        {t.delivery.deliverToLabel}
                       </Text>
-                    </Pressable>
+                    </View>
+                    {item.delivery_phone ? (
+                      <Pressable
+                        onPress={() => handleCallPhone(item.delivery_phone)}
+                        accessibilityRole="button"
+                        accessibilityLabel={t.delivery.callCustomer}
+                        style={({ pressed }) => [
+                          styles.inlineCallBtn,
+                          pressed && styles.pressedFade,
+                        ]}
+                      >
+                        <AppIcon name="phone" size={ICON_SIZES.xs} color={colors.primary} />
+                        <Text style={styles.inlineCallText}>
+                          {t.delivery.callCustomer}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  {recipient ? (
+                    <Text style={styles.addressMain}>{recipient}</Text>
                   ) : null}
+                  {customerAddr ? <Text style={styles.addressSub}>{customerAddr}</Text> : null}
                 </View>
-                {recipient ? (
-                  <Text style={styles.addressMain}>{recipient}</Text>
-                ) : null}
-                <Text style={styles.addressSub}>{customerAddr}</Text>
-              </View>
+              ) : null}
 
               <OrderItemsSummary
                 items={item.items}
@@ -643,26 +761,6 @@ export default function RiderDashboardScreen({ navigation }: any) {
 
               {item.status === 'out_for_delivery' ? (
                 <View style={styles.actionsStack}>
-                  <Button
-                    title={sharingMode === 'gps' ? t.delivery.stopLiveGps : t.delivery.shareLiveGps}
-                    onPress={() => { void riderGps.toggle(item, 'gps'); }}
-                    variant={sharingMode === 'gps' ? 'destructiveOutline' : 'secondary'}
-                    fullWidth
-                    icon={<AppIcon
-                      name="pin"
-                      size={ICON_SIZES.sm}
-                      color={sharingMode === 'gps' ? colors.errorDark : colors.secondary}
-                    />}
-                  />
-                  <Button
-                    title={sharingMode === 'demo' ? t.delivery.stopDemoRide : t.delivery.simulateLiveRide}
-                    onPress={() => { void riderGps.toggle(item, 'demo'); }}
-                    variant="ghost"
-                    style={styles.demoGpsButton}
-                  />
-                  {gpsError ? (
-                    <Text accessibilityLiveRegion="polite" style={styles.gpsError}>{gpsError}</Text>
-                  ) : null}
                   {canDeliver ? (
                     <Button
                       title={t.delivery.completeDeliveryPin}
@@ -679,20 +777,39 @@ export default function RiderDashboardScreen({ navigation }: any) {
                       }
                     />
                   ) : null}
-                  <Button
-                    title={t.delivery.sendUpdate}
-                    onPress={() => openUpdateModal(item)}
-                    variant="secondary"
-                    fullWidth
-                    disabled={busyOrderId !== null}
-                    icon={
-                      <AppIcon
-                        name="navigation"
-                        size={ICON_SIZES.sm}
-                        color={colors.secondary}
+                  {canShareLocation ? (
+                    <>
+                      <Text style={styles.addressSub}>{t.delivery.locationSharingPurpose}</Text>
+                      <Button
+                        title={sharingMode === 'gps' ? t.delivery.stopLiveGps : t.delivery.shareLiveGps}
+                        onPress={() => { void riderGps.toggle(item, 'gps'); }}
+                        variant={sharingMode === 'gps' ? 'destructiveOutline' : 'secondary'}
+                        fullWidth
+                        icon={<AppIcon
+                          name="pin"
+                          size={ICON_SIZES.sm}
+                          color={sharingMode === 'gps' ? colors.errorDark : colors.secondary}
+                        />}
                       />
-                    }
-                  />
+                      <Button
+                        title={sharingMode === 'demo' ? t.delivery.stopDemoRide : t.delivery.simulateLiveRide}
+                        onPress={() => { void riderGps.toggle(item, 'demo'); }}
+                        variant="ghost"
+                        style={styles.demoGpsButton}
+                      />
+                      <Button
+                        title={t.delivery.sendUpdate}
+                        onPress={() => openUpdateModal(item)}
+                        variant="secondary"
+                        fullWidth
+                        disabled={busyOrderId !== null}
+                        icon={<AppIcon name="navigation" size={ICON_SIZES.sm} color={colors.secondary} />}
+                      />
+                    </>
+                  ) : null}
+                  {gpsError ? (
+                    <Text accessibilityLiveRegion="polite" style={styles.gpsError}>{gpsError}</Text>
+                  ) : null}
                 </View>
               ) : null}
             </Card>
@@ -721,7 +838,7 @@ export default function RiderDashboardScreen({ navigation }: any) {
 
       {/* Send Update Modal */}
       <Modal
-        visible={Boolean(updateOrder)}
+        visible={Boolean(updateOrder && updateIsCurrent)}
         transparent
         animationType="slide"
         onRequestClose={() => {
@@ -767,14 +884,15 @@ export default function RiderDashboardScreen({ navigation }: any) {
               keyboardShouldPersistTaps="handled"
             >
               <View style={styles.checkpointChipsWrap}>
-                {checkpointOptions.map((opt) => {
-                  const selected = selectedCheckpoint === opt;
+                {checkpointOptions.map(({ code, label }) => {
+                  const selected = selectedCheckpoint === code;
                   return (
                     <Pressable
-                      key={opt}
-                      onPress={() => setSelectedCheckpoint(opt)}
+                      key={code}
+                      onPress={() => setSelectedCheckpoint(code)}
                       accessibilityRole="radio"
-                      accessibilityState={{ selected }}
+                      accessibilityState={{ selected, disabled: sendingUpdate }}
+                      disabled={sendingUpdate}
                       style={({ pressed }) => [
                         styles.checkpointChip,
                         selected && styles.checkpointChipActive,
@@ -787,20 +905,12 @@ export default function RiderDashboardScreen({ navigation }: any) {
                           selected && styles.checkpointChipTextActive,
                         ]}
                       >
-                        {opt}
+                        {label}
                       </Text>
                     </Pressable>
                   );
                 })}
               </View>
-
-              <TextInput
-                label={t.delivery.customNoteLabel}
-                placeholder={t.delivery.customNotePlaceholder}
-                value={customUpdateNote}
-                onChangeText={setCustomUpdateNote}
-                editable={!sendingUpdate}
-              />
 
               <View style={styles.modalButtonsStack}>
                 <Button
@@ -830,7 +940,7 @@ export default function RiderDashboardScreen({ navigation }: any) {
         transparent
         animationType="slide"
         onRequestClose={() => {
-          if (!completingDelivery) setDeliverOrder(null);
+          if (!completingDelivery) setDeliverOrderId(null);
         }}
       >
         <KeyboardAvoidingView
@@ -840,7 +950,7 @@ export default function RiderDashboardScreen({ navigation }: any) {
           <Pressable
             style={styles.modalBackdropTap}
             onPress={() => {
-              if (!completingDelivery) setDeliverOrder(null);
+              if (!completingDelivery) setDeliverOrderId(null);
             }}
           />
           <View
@@ -928,7 +1038,7 @@ export default function RiderDashboardScreen({ navigation }: any) {
               />
               <Button
                 title={t.common.cancel}
-                onPress={() => setDeliverOrder(null)}
+                onPress={() => setDeliverOrderId(null)}
                 variant="ghost"
                 fullWidth
                 disabled={completingDelivery}

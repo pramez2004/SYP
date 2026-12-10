@@ -156,6 +156,7 @@ class Order(models.Model):
         related_name='assigned_deliveries',
     )
     assigned_at = models.DateTimeField(null=True, blank=True)
+    tracking_assignment = models.UUIDField(null=True, unique=True, editable=False)
     picked_up_at = models.DateTimeField(null=True, blank=True)
     estimated_delivery_at = models.DateTimeField(null=True, blank=True)
     delivery_otp = models.CharField(max_length=6, blank=True, default='')
@@ -189,6 +190,12 @@ class OrderTrackingEvent(models.Model):
         DELIVERED = 'delivered', 'Delivered'
         CANCELLED = 'cancelled', 'Cancelled'
 
+    class Checkpoint(models.TextChoices):
+        PICKED_UP = 'picked_up', 'Picked up'
+        ON_THE_WAY = 'on_the_way', 'On the way'
+        ALMOST_THERE = 'almost_there', 'Almost there'
+        ARRIVED = 'arrived', 'Arrived'
+
     order = models.ForeignKey(
         Order,
         on_delete=models.PROTECT,
@@ -197,6 +204,7 @@ class OrderTrackingEvent(models.Model):
     event_type = models.CharField(max_length=30, choices=EventType.choices)
     title = models.CharField(max_length=160)
     description = models.TextField(blank=True, default='')
+    checkpoint_code = models.CharField(max_length=16, choices=Checkpoint.choices, blank=True, default='')
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -211,8 +219,48 @@ class OrderTrackingEvent(models.Model):
     class Meta:
         ordering = ['created_at', 'id']
 
+    @property
+    def public_title(self):
+        return 'Delivery update' if self.event_type == self.EventType.LOCATION_UPDATE else self.title
+
+    @property
+    def public_description(self):
+        if self.event_type == self.EventType.LOCATION_UPDATE:
+            return dict(self.Checkpoint.choices).get(self.checkpoint_code, 'Delivery status updated.')
+        return self.description
+
     def __str__(self):
-        return f"Order #{self.order_id} · {self.event_type} ({self.title})"
+        return f"Order #{self.order_id} · {self.event_type} ({self.public_title})"
+
+
+class OrderRiderLocation(models.Model):
+    """The latest sample for one delivery assignment."""
+
+    class Source(models.TextChoices):
+        DEVICE = 'device', 'Device'
+        DEMO = 'demo', 'Demo'
+
+    order = models.OneToOneField(Order, on_delete=models.CASCADE, primary_key=True)
+    assignment = models.UUIDField()
+    customer_revision = models.PositiveBigIntegerField()
+    rider_revision = models.PositiveBigIntegerField()
+    latitude = models.DecimalField(max_digits=9, decimal_places=6)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6)
+    sampled_at = models.DateTimeField()
+    received_at = models.DateTimeField()
+    source = models.CharField(max_length=6, choices=Source.choices)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(latitude__range=(-90, 90), longitude__range=(-180, 180)),
+                name='orders_rider_fix_coordinate_bounds',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(source__in=['device', 'demo']),
+                name='orders_rider_fix_source',
+            ),
+        ]
 
 
 class PaymentTransaction(models.Model):

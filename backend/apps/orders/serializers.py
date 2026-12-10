@@ -1,15 +1,22 @@
 import re
+from collections.abc import Mapping
+from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
 
 from rest_framework import serializers
-from apps.authentication.models import DeliveryPartnerProfile
+from apps.authentication.models import DeliveryPartnerProfile, User
 from apps.marketplace.serializers import ProductSerializer
-from .models import Order, OrderItem, OrderTrackingEvent, CartItem
+from .models import Order, OrderItem, OrderTrackingEvent, CartItem, OrderRiderLocation
 from .lifecycle import read_actions
 from .cart import advance_cart, cart_revision, lock_cart_products
+from .tracking import rider_tracking_context
 
 NEPAL_MOBILE_REGEX = re.compile(r'^(96|97|98)\d{8}$')
+SAMPLE_TIMESTAMP = re.compile(
+    r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-5][0-9]:[0-5][0-9](?:\.[0-9]{1,6})?'
+    r'(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])'
+)
 
 SHOP_CITY_COORDINATES = {
     'damak': (26.6586, 87.7000),
@@ -41,45 +48,27 @@ def _validate_cart_product_and_stock(product, quantity):
         )
 
 
-def build_delivery_partner_summary(order, include_location=False):
-    """Return lightweight public rider info for an assigned order, or None."""
+def build_delivery_partner_summary(order, viewer=None):
+    """Return assignment metadata and operational contact for active buyers or owning sellers."""
     if not order.delivery_partner_id:
         return None
     rider = order.delivery_partner
     profile = getattr(rider, 'delivery_profile', None)
-    data = {
+    can_contact = (
+        viewer and viewer.is_active and rider.is_active and rider.role == User.Role.DELIVERY
+        and order.fulfillment_type == Order.FulfillmentType.DELIVERY and not order.delivered_at
+        and order.status in {Order.Status.PACKED, Order.Status.OUT_FOR_DELIVERY}
+        and (viewer.pk == order.customer_id or (viewer.role == User.Role.SELLER and viewer.pk == order.shop.owner_id))
+    )
+    return {
         'id': rider.id,
         'name': (rider.get_full_name() or rider.username).strip(),
-        'phone': (profile.phone if profile and profile.phone else rider.phone_number) or '',
+        'phone': ((profile.phone if profile and profile.phone else rider.phone_number) or '') if can_contact else '',
         'vehicle_type': (
             profile.vehicle_type if profile else DeliveryPartnerProfile.VehicleType.MOTORBIKE
         ),
         'vehicle_number': profile.vehicle_number if profile else '',
     }
-    if include_location:
-        if order.status in (Order.Status.DELIVERED, Order.Status.CANCELLED):
-            # Historical orders keep their last recorded fix when the rider moves on.
-            fix = next(
-                (
-                    event for event in reversed(order.tracking_events.all())
-                    if event.latitude is not None and event.longitude is not None
-                ),
-                None,
-            )
-            latitude = fix.latitude if fix else None
-            longitude = fix.longitude if fix else None
-            updated_at = fix.created_at if fix else None
-        else:
-            latitude = profile.current_lat if profile else None
-            longitude = profile.current_lng if profile else None
-            updated_at = profile.last_location_updated_at if profile else None
-        data.update({
-            'city': profile.city if profile else (rider.city or ''),
-            'current_lat': str(latitude) if latitude is not None else None,
-            'current_lng': str(longitude) if longitude is not None else None,
-            'last_location_updated_at': updated_at,
-        })
-    return data
 
 
 class OrderItemSerializer(serializers.ModelSerializer):
@@ -91,16 +80,21 @@ class OrderItemSerializer(serializers.ModelSerializer):
 
 class OrderTrackingEventSerializer(serializers.ModelSerializer):
     actor_name = serializers.SerializerMethodField()
+    title = serializers.CharField(source='public_title', read_only=True)
+    description = serializers.CharField(source='public_description', read_only=True)
 
     class Meta:
         model = OrderTrackingEvent
         fields = [
             'id', 'event_type', 'title', 'description',
-            'actor_name', 'latitude', 'longitude', 'created_at',
+            'actor_name', 'checkpoint_code', 'created_at',
         ]
 
     def get_actor_name(self, obj):
         if not obj.actor:
+            return ''
+        viewer = getattr(self.context.get('request'), 'user', None)
+        if viewer and viewer.role == User.Role.DELIVERY and obj.actor_id == obj.order.customer_id:
             return ''
         return (obj.actor.get_full_name() or obj.actor.username).strip()
 
@@ -109,12 +103,33 @@ class OrderActionsSerializer(serializers.ModelSerializer):
     allowed_actions = serializers.SerializerMethodField()
     action_hold = serializers.SerializerMethodField()
 
+    @property
+    def viewer(self):
+        return getattr(self.context.get('request'), 'user', None)
+
+    def to_representation(self, order):
+        data = super().to_representation(order)
+        viewer = self.viewer
+        if viewer and viewer.role == User.Role.DELIVERY and viewer.pk != order.customer_id:
+            operational = (
+                viewer.is_active and order.delivery_partner_id == viewer.pk
+                and order.delivery_partner.is_active and order.delivery_partner.role == User.Role.DELIVERY
+                and order.fulfillment_type == Order.FulfillmentType.DELIVERY and not order.delivered_at
+                and order.status in {Order.Status.PACKED, Order.Status.OUT_FOR_DELIVERY}
+            )
+            if not operational:
+                for field in (
+                    'customer_name', 'recipient_name', 'delivery_province', 'delivery_city', 'delivery_area',
+                    'delivery_landmark', 'delivery_address', 'delivery_phone', 'address_label', 'customer_note',
+                ):
+                    data.pop(field, None)
+        return data
+
     def _actions(self, order):
         if not hasattr(self, '_action_cache'):
             self._action_cache = {}
         if order.pk not in self._action_cache:
-            request = self.context.get('request')
-            self._action_cache[order.pk] = read_actions(order, getattr(request, 'user', None))
+            self._action_cache[order.pk] = read_actions(order, self.viewer)
         return self._action_cache[order.pk]
 
     def get_allowed_actions(self, order):
@@ -142,7 +157,7 @@ class OrderListSerializer(OrderActionsSerializer):
         ]
 
     def get_delivery_partner_summary(self, obj):
-        return build_delivery_partner_summary(obj)
+        return build_delivery_partner_summary(obj, self.viewer)
 
 
 class OrderDetailSerializer(OrderActionsSerializer):
@@ -170,7 +185,7 @@ class OrderDetailSerializer(OrderActionsSerializer):
         ]
 
     def get_delivery_partner_summary(self, obj):
-        return build_delivery_partner_summary(obj)
+        return build_delivery_partner_summary(obj, self.viewer)
 
 
 class DeliveryPartnerListSerializer(serializers.ModelSerializer):
@@ -202,7 +217,6 @@ class RiderProfileSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'username', 'full_name', 'city', 'phone',
             'vehicle_type', 'vehicle_number', 'is_available',
-            'current_lat', 'current_lng', 'last_location_updated_at',
             'active_deliveries_count',
         ]
 
@@ -216,14 +230,15 @@ class RiderProfileSerializer(serializers.ModelSerializer):
         ).count()
 
 
-class RiderAvailabilityUpdateSerializer(serializers.Serializer):
-    is_available = serializers.BooleanField(required=False)
-    current_lat = serializers.DecimalField(
-        max_digits=9, decimal_places=6, required=False, allow_null=True
-    )
-    current_lng = serializers.DecimalField(
-        max_digits=9, decimal_places=6, required=False, allow_null=True
-    )
+class TrackingPayloadSerializer(serializers.Serializer):
+    def to_internal_value(self, data):
+        if isinstance(data, Mapping) and set(data).difference(self.fields):
+            raise serializers.ValidationError({'non_field_errors': ['The request contains unsupported fields.']})
+        return super().to_internal_value(data)
+
+
+class RiderAvailabilityUpdateSerializer(TrackingPayloadSerializer):
+    is_available = serializers.BooleanField()
 
 
 class RiderOrderSerializer(OrderActionsSerializer):
@@ -237,6 +252,7 @@ class RiderOrderSerializer(OrderActionsSerializer):
     shop_address = serializers.CharField(source='shop.address', read_only=True)
     shop_phone = serializers.CharField(source='shop.phone', read_only=True)
     customer_name = serializers.SerializerMethodField()
+    tracking_context = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -250,7 +266,7 @@ class RiderOrderSerializer(OrderActionsSerializer):
             'total', 'payment_method', 'payment_status', 'is_paid',
             'tracking_events', 'placed_at', 'assigned_at',
             'picked_up_at', 'estimated_delivery_at', 'delivered_at',
-            'allowed_actions', 'action_hold',
+            'allowed_actions', 'action_hold', 'tracking_context',
         ]
 
     def get_customer_name(self, obj):
@@ -259,25 +275,41 @@ class RiderOrderSerializer(OrderActionsSerializer):
     def get_shop_location(self, obj):
         return build_shop_location(obj.shop)
 
+    def get_tracking_context(self, obj):
+        if obj.status == Order.Status.OUT_FOR_DELIVERY and self.viewer:
+            return rider_tracking_context(obj.pk, self.viewer.pk)
+        return None
 
-class RiderLocationUpdateSerializer(serializers.Serializer):
-    note = serializers.CharField(max_length=500, required=False, allow_blank=True, default='')
-    latitude = serializers.DecimalField(
-        max_digits=9, decimal_places=6, required=False, allow_null=True
+
+class RiderLocationUpdateSerializer(TrackingPayloadSerializer):
+    tracking_context = serializers.RegexField(r'\A[A-Za-z0-9_-]{43}\Z', trim_whitespace=False, max_length=43)
+    checkpoint_code = serializers.ChoiceField(
+        choices=OrderTrackingEvent.Checkpoint.choices,
+        error_messages={'invalid_choice': 'Unsupported delivery checkpoint.'},
     )
-    longitude = serializers.DecimalField(
-        max_digits=9, decimal_places=6, required=False, allow_null=True
-    )
 
 
-class RiderGPSUpdateSerializer(serializers.Serializer):
+class RiderGPSUpdateSerializer(TrackingPayloadSerializer):
+    tracking_context = serializers.RegexField(r'\A[A-Za-z0-9_-]{43}\Z', trim_whitespace=False, max_length=43)
     latitude = serializers.DecimalField(
         max_digits=9, decimal_places=6, min_value=-90, max_value=90
     )
     longitude = serializers.DecimalField(
         max_digits=9, decimal_places=6, min_value=-180, max_value=180
     )
-    last_location_updated_at = serializers.DateTimeField(read_only=True)
+    sampled_at = serializers.CharField(max_length=64, trim_whitespace=False)
+    source = serializers.ChoiceField(
+        choices=OrderRiderLocation.Source.choices,
+        error_messages={'invalid_choice': 'Unsupported sample source.'},
+    )
+
+    def validate_sampled_at(self, value):
+        try:
+            if SAMPLE_TIMESTAMP.fullmatch(value):
+                return datetime.fromisoformat(value).astimezone(timezone.utc)
+        except (OverflowError, ValueError):
+            pass
+        raise serializers.ValidationError('A valid sample timestamp with a timezone is required.')
 
 
 class PickupCompletionSerializer(serializers.Serializer):

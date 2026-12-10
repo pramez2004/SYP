@@ -336,7 +336,7 @@ class PasswordResetConfirmView(APIView):
             )
 
         user.set_password(new_password)
-        user.save()
+        user.save(update_fields=['password', 'updated_at'])
         record.is_used = True
         record.save(update_fields=['is_used'])
         blacklist_user_tokens(user)

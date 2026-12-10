@@ -176,11 +176,19 @@ def active_reservations(items):
     )
 
 
-def _valid_rider_assignment(order):
-    rider = order.delivery_partner
+def _valid_rider_assignment(order, rider):
     return bool(
-        rider and rider.pk != order.customer_id and rider.role == 'delivery'
+        rider and rider.pk == order.delivery_partner_id and rider.pk != order.customer_id and rider.role == 'delivery'
         and rider.is_active and order.assigned_at and valid_pin(order.delivery_otp)
+    )
+
+
+def delivery_handoff_eligible(order, rider):
+    return bool(
+        order.fulfillment_type == Order.FulfillmentType.DELIVERY
+        and order.status == Order.Status.OUT_FOR_DELIVERY and not order.delivered_at
+        and _valid_rider_assignment(order, rider)
+        and order.picked_up_at and order.assigned_at <= order.picked_up_at
     )
 
 
@@ -202,13 +210,13 @@ def _eligible_state_actions(order, user):
     if order.fulfillment_type == Order.FulfillmentType.DELIVERY:
         if order.status == Order.Status.PACKED and dispatcher and not order.picked_up_at:
             actions.append(ASSIGN_RIDER)
-        if order.delivery_partner_id == user.pk and _valid_rider_assignment(order):
-            if order.status == Order.Status.PACKED and not order.picked_up_at:
-                actions.append(PICKUP)
+        if order.delivery_partner_id == user.pk:
             if (
-                order.status == Order.Status.OUT_FOR_DELIVERY and order.picked_up_at
-                and order.assigned_at <= order.picked_up_at
+                order.status == Order.Status.PACKED and not order.picked_up_at
+                and _valid_rider_assignment(order, order.delivery_partner)
             ):
+                actions.append(PICKUP)
+            if delivery_handoff_eligible(order, order.delivery_partner):
                 actions.append(DELIVER)
     elif (
         owner and order.fulfillment_type == Order.FulfillmentType.PICKUP
@@ -240,8 +248,7 @@ def read_actions(order, user):
     if (
         order.fulfillment_type == Order.FulfillmentType.DELIVERY
         and order.status == Order.Status.OUT_FOR_DELIVERY
-        and not (_valid_rider_assignment(order) and order.picked_up_at
-                 and order.assigned_at <= order.picked_up_at and not order.delivered_at)
+        and not delivery_handoff_eligible(order, order.delivery_partner)
     ):
         return [], REVIEW_REQUIRED
 

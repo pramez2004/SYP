@@ -435,7 +435,7 @@ class WalletMigrationPostgresTests(TransactionTestCase):
             executor.loader.project_state([ORDERS_PREVIOUS]).apps.get_model(
                 'orders', 'PaymentTransaction',
             ).objects.all().delete()
-        self._migrate(ORDERS_CHECKOUT)
+        executor.migrate(executor.loader.graph.leaf_nodes())
         super().tearDown()
 
     def test_forward_and_empty_reverse_preserve_legacy_payments_and_allocations(self):

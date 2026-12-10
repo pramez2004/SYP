@@ -1,4 +1,3 @@
-from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.db import transaction
@@ -17,8 +16,6 @@ SEED_RIDERS = [
         'phone': '9842011101',
         'vehicle_type': DeliveryPartnerProfile.VehicleType.MOTORBIKE,
         'vehicle_number': 'Pradesh 1-02-045 Pa 1234',
-        'current_lat': Decimal('26.658600'),
-        'current_lng': Decimal('87.700000'),
     },
     {
         'username': 'rider_birtamod',
@@ -29,8 +26,6 @@ SEED_RIDERS = [
         'phone': '9842011102',
         'vehicle_type': DeliveryPartnerProfile.VehicleType.SCOOTER,
         'vehicle_number': 'Pradesh 1-01-012 Pa 5678',
-        'current_lat': Decimal('26.643500'),
-        'current_lng': Decimal('87.989600'),
     },
     {
         'username': 'rider_itahari',
@@ -41,8 +36,6 @@ SEED_RIDERS = [
         'phone': '9842011103',
         'vehicle_type': DeliveryPartnerProfile.VehicleType.MOTORBIKE,
         'vehicle_number': 'Pradesh 1-02-078 Pa 9012',
-        'current_lat': Decimal('26.664600'),
-        'current_lng': Decimal('87.271800'),
     },
 ]
 
@@ -79,8 +72,6 @@ class Command(BaseCommand):
                     'vehicle_type': spec['vehicle_type'],
                     'vehicle_number': spec['vehicle_number'],
                     'is_available': True,
-                    'current_lat': spec['current_lat'],
-                    'current_lng': spec['current_lng'],
                 },
             )
 
