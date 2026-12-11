@@ -2,6 +2,30 @@
 
 Select checks based on changed behavior and the approved workflow level. Define regressions before high-risk implementation. Cover happy paths, invalid input, role and object boundaries, state transitions, retries, failure recovery, and concurrency where relevant. Preserve meaningful assertions when a test fails. Record any skipped case and why.
 
+## CI quality gates
+
+[CI quality gates](../../.github/workflows/ci.yml) defines four independent GitHub-hosted Ubuntu 24.04 jobs for pushes to `main`, pull requests and manual dispatch. The workflow has read-only repository contents access and disables checkout credential persistence. It uses no repository secrets, shared dependency caches, uploaded artifacts or deployment steps.
+
+Run the equivalent gates from a clean checkout on a supported workstation with Bash, Git, Python 3 and Docker Engine. Compose is supplied by a pinned image. The container commands support Linux amd64 and arm64 daemons. Use a local Docker Unix socket authorized for disposable resources. The default is `/var/run/docker.sock`. On Docker Desktop, supply the local daemon's absolute socket path using `CB_CI_DOCKER_SOCKET` and allow the daemon to read the selected temporary directory. No development database or Compose project is needed.
+
+```bash
+bash scripts/ci/backend.sh sqlite
+bash scripts/ci/backend.sh postgres
+bash scripts/ci/mobile.sh
+bash scripts/ci/configuration.sh
+```
+
+- The backend commands use Python 3.12.16 and the complete [CI wheel lock](../../backend/requirements-ci.lock). Dependency preparation downloads only binary wheels with required SHA-256 checks. The isolated test container uses an offline virtual environment, verifies the application requirements against the installed set and runs `pip check`. Keep the CI lock aligned with approved application dependency decisions.
+- The SQLite job runs Django system checks, migration drift detection and the full isolated suite, including the 14 isolation checks. Only the qualified PostgreSQL-only suites and their documented skip reasons listed in the backend command may skip.
+- The PostgreSQL job retains the disposable PostgreSQL 16.15 topology described below. It uses two network-isolated containers and a new owner-only Unix socket. The Django runner verifies the cluster before creating, migrating and dropping its fresh database. The gate checks stock database inventory and active test connections again after test execution and allows zero skips. Full logs identify the applied migrations and executed concurrency cases.
+- The mobile command uses Node 24.14.0 and npm 11.9.0. It validates the lock in an offline container before a separate preparation container runs `npm ci --ignore-scripts`. An offline container runs the repository's TypeScript compiler with `--noEmit` and `node --test --test-reporter=tap mobile/tests/*.test.cjs` from the root of the staged project. It fails for regression failures, skipped or todo tests, and duplicate reported names. The equivalent development command is `node --test mobile/tests/*.test.cjs` from the repository root.
+- The localization verifier checks EN/NE object and array structure, duplicate explicit properties, string leaves and named placeholder multiplicity. Use `node scripts/ci/verify-mobile.cjs locales mobile` with clean installs already present. TypeScript checks references where they use the typed language context. Dynamic strings and runtime lookups are outside the static verifier's coverage.
+- The configuration job checks tracked filenames and synthetic Git ignore probes. These checks cover specific credential filename patterns. They provide no content-based secret scanning. Compose renders the reset-email worker example in an unprivileged offline container with only a read-only directory of synthetic input files. The host validates the JSON model and its run-specific marker without printing the rendered contents. The worker's mocked runtime tests remain in Django's full regression suite.
+
+The Docker invocation uses a task-local client configuration and run-specific labels. Test containers have read-only roots, no network interface beyond loopback, no published ports, no host Docker socket, and only the required source and scratch mounts. Exit and normal interrupt handling remove the labeled containers, the PostgreSQL scratch volume, and private temporary data. The public base images may remain in the local image cache. After a forced process or daemon stop, use the reported run identity and exact resource labels for targeted recovery.
+
+For failures, rerun the failing job's command from the same revision. Inspect the first failing command and its test output. A drift failure requires a review of the model and migration change. A package error requires comparing the pinned artifact or lock, runner architecture and registry availability. A PostgreSQL initialization or cleanup error requires verifying the unique task resource identity before recovery. The [task record](../tasks/CB-OPS-001-automated-ci-quality-gates.md) lists runtime image seals and the hosted verification gate.
+
 ## Local commands
 
 Run backend commands from `backend/` and mobile commands from `mobile/`. Use the existing local environment. If a dependency or service is unavailable, record the blockage and get authorization before installing or changing configuration.
@@ -62,6 +86,8 @@ Supply a Django label after `test` for a focused run. The profile checks the Pos
 If the preflight fails, verify ownership, permissions, socket files, server version, the cluster marker, and the required role without printing credentials. If process termination interrupts cleanup, the remaining database makes future runs fail the freshness check. Have the authorized operator verify the disposable cluster and resolve cleanup before retrying. Never reuse an application cluster based on a database-name prefix.
 
 ### Disposable Docker PostgreSQL 16
+
+The CI entrypoint above is the maintained automation for clean checkouts. The procedure below documents the original CB-QA-001 verification and remains available for reproducing that historical setup.
 
 R4 verified this topology on Docker Desktop Engine 29.8.0 with a Linux ARM64 daemon. Use Bash, Git, a host Python 3 with its standard library, Docker Engine with BuildKit, and an authorized local Docker context. On Docker Desktop, allow the daemon to read the selected scratch directory. Start from the repository root in a clean checkout of the approved, published revision containing the CB-QA-001 runner. The candidate under review remains unstaged. An older clone needs the published revision before these steps can run. The procedure below uses only the checkout, the pinned images, and the public package artifacts. R5 reviewed the procedure against R4 evidence without a new execution from a fresh clone. Windows runtime remains unverified.
 
