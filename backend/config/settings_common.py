@@ -90,7 +90,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'apps.authentication.session_tokens.AccountRevisionAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
@@ -103,16 +103,11 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'anon': '1000/hour',
         'user': '5000/hour',
-        'login': '5/minute',
-        'register': '10/hour',
-        'otp_request': '5/hour',
-        'otp_verify': '10/minute',
         'ai': '20/minute',
         'ai_chat': '30/hour',
         'ai_vision': '15/hour',
         'payment_init': '20/hour',
         'checkout_submit': '20/hour',
-        'delivery_pin': '10/minute',
     },
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,

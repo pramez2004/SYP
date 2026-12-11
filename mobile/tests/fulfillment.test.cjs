@@ -105,7 +105,7 @@ function screen(name, states, injected = {}) {
     '../context/ThemeContext': { useTheme: () => ({ colors: enumProxy, isDark: false }) },
     '@react-navigation/native': { useIsFocused: () => true },
     '../context/AuthContext': { useAuth: () => ({ user: { id: 31, role: 'delivery' }, authSession: 3 }) },
-    '../services/apiClient': { isAuthSessionCurrent: (session) => session === 3 },
+    '../services/apiClient': { isAuthSessionCurrent: injected.isAuthSessionCurrent ?? ((session) => session === 3) },
     '../components/orders/useRiderGps': {
       useRiderGps: () => ({ ...gps, ...injected.gps }),
       useTrackingForeground: () => true,
@@ -134,7 +134,7 @@ function screen(name, states, injected = {}) {
     '../utils/errorMessages': { extractReadableError: (err) => err.message },
   };
   vm.runInNewContext(transcode(name), {
-    exports: exported, AbortController,
+    exports: exported, AbortController, Date: injected.Date ?? Date,
     require: (module) => {
       assert.ok(module in deps, module);
       return deps[module];
@@ -245,6 +245,75 @@ test('rider completion sends four PIN digits and requires explicit COD collectio
   const wallet = { ...active, payment_method: 'khalti', payment_status: 'paid', is_paid: true };
   await submit(wallet, false);
   assert.deepEqual(submissions[1], [base.id, { otp: syntheticPin }]);
+});
+
+test('delivery PIN throttle defers only the affected order and suppresses duplicate submissions', async () => {
+  const active = { ...base, status: 'out_for_delivery', allowed_actions: ['deliver'] };
+  const other = { ...active, id: active.id + 1 };
+  const syntheticPin = ['0', '1', '2', '3'].join('');
+  let now = 100000;
+  const Clock = class extends Date { static now() { return now; } };
+  const defaults = { deliveries: [active, other], loading: false, pinInput: syntheticPin, codCollected: true };
+  const calls = [];
+  let reject;
+  const service = {
+    riderDeliverOrder(id) { calls.push(id); return new Promise((_resolve, rejectRequest) => { reject = rejectRequest; }); },
+    fetchRiderProfile: async () => null,
+    fetchRiderDeliveries: async () => [active, other],
+  };
+  const open = (id, retry = {}) => screen('RiderDashboardScreen', {
+    ...defaults, deliverOrderId: id, pinRetryByOrder: retry, pinNow: now,
+  }, { service, Date: Clock });
+  const confirm = ({ view, t }) => buttons(view).find((node) => node.props.title === t.delivery.confirmDeliveryCta);
+
+  const first = open(active.id);
+  const press = confirm(first).props.onPress;
+  const attempted = press();
+  await press();
+  assert.deepEqual(calls, [active.id]);
+  reject({ response: { status: 429, headers: { 'retry-after': '7' } } });
+  await attempted;
+  assert.equal(first.set.pinInput, '');
+  assert.equal(first.set.pinRetryByOrder({})[active.id], 107000);
+  const retry = first.set.pinRetryByOrder({});
+
+  const waiting = open(active.id, retry);
+  assert.equal(confirm(waiting).props.disabled, true);
+  assert.ok(elements(waiting.view, ({ children }) => children.includes('Try again in 7 seconds')).length);
+  await confirm(waiting).props.onPress();
+  assert.deepEqual(calls, [active.id]);
+
+  const available = open(other.id, retry);
+  assert.equal(confirm(available).props.disabled, false);
+  now = 107000;
+  const expired = open(active.id, retry);
+  assert.equal(confirm(expired).props.disabled, false);
+});
+
+test('delivery PIN responses from a previous account do not set a cooldown and dismissal clears the proof', async () => {
+  const active = { ...base, status: 'out_for_delivery', allowed_actions: ['deliver'] };
+  let sessionActive = true;
+  let reject;
+  const { view, set, t } = screen('RiderDashboardScreen', {
+    deliveries: [active], deliverOrderId: active.id, loading: false,
+    pinInput: ['0', '1', '2', '3'].join(''), codCollected: true,
+  }, {
+    isAuthSessionCurrent: () => sessionActive,
+    service: { riderDeliverOrder: () => new Promise((_resolve, rejectRequest) => { reject = rejectRequest; }) },
+  });
+  const submit = buttons(view).find((node) => node.props.title === t.delivery.confirmDeliveryCta);
+  const attempted = submit.props.onPress();
+  sessionActive = false;
+  reject({ response: { status: 429, headers: { 'retry-after': '20' } } });
+  await attempted;
+  assert.equal(set.pinRetryByOrder, undefined);
+  assert.equal(set.deliverModalError, '');
+  const deliveryModal = elements(view, (node) => node.tag === 'Modal')
+    .find((modal) => buttons(modal).some((button) => button.props.title === t.delivery.confirmDeliveryCta));
+  buttons(deliveryModal).find((node) => node.props.title === t.common.cancel).props.onPress();
+  assert.equal(set.pinInput, '');
+  assert.equal(set.codCollected, false);
+  assert.equal(set.deliverOrderId, null);
 });
 
 test('seller shop pickup uses its dedicated route and an explicit COD cash action', async () => {

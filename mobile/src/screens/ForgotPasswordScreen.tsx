@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -30,134 +31,210 @@ import {
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
+import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import {
+  authFailure,
   confirmPasswordReset,
   requestPasswordReset,
 } from '../services/authService';
+import { isAuthSessionCurrent } from '../services/apiClient';
 import { toNepaliDigits } from '../utils/bsCalendar';
-import { extractReadableError } from '../utils/errorMessages';
 
 export default function ForgotPasswordScreen({ navigation }: any) {
+  const focused = useIsFocused();
+  const { authSession } = useAuth();
+  if (!focused || !isAuthSessionCurrent(authSession)) return null;
+  return <ForgotPasswordForm key={authSession} navigation={navigation} authSession={authSession} />;
+}
+
+type Challenge = { email: string; id: string; expiresAt: number; resendAt: number };
+type Action = 'issue' | 'resend' | 'confirm';
+
+function ForgotPasswordForm({ navigation, authSession }: { navigation: any; authSession: number }) {
   const insets = useSafeAreaInsets();
   const { t, language, toggleLanguage } = useLanguage();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const activeOnLightTint = isDark ? colors.textPrimary : colors.primary;
 
-  const [step, setStep] = useState<'request' | 'confirm'>('request');
   const [email, setEmail] = useState('');
+  const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newPassword2, setNewPassword2] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showNewPassword2, setShowNewPassword2] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [resending, setResending] = useState(false);
-  const [message, setMessage] = useState('');
+  const [pending, setPending] = useState<Action | null>(null);
+  const [sourceRetryAt, setSourceRetryAt] = useState({ issue: 0, confirm: 0 });
+  const [now, setNow] = useState(Date.now);
   const [errorMessage, setErrorMessage] = useState('');
+  const request = useRef<AbortController | null>(null);
+  const active = useRef(false);
+  const didReset = useRef(false);
 
-  const handleRequestOtp = async () => {
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail) {
-      setErrorMessage(t.common.required);
-      return;
-    }
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      request.current?.abort();
+      request.current = null;
+    };
+  }, []);
 
-    setLoading(true);
+  const issueAt = Math.max(challenge?.resendAt ?? 0, sourceRetryAt.issue);
+  const expiresAt = challenge?.expiresAt ?? 0;
+  useEffect(() => {
+    const deadline = Math.max(issueAt, sourceRetryAt.confirm, expiresAt);
+    if (deadline <= Date.now()) return;
+    const timer = setInterval(() => {
+      const time = Date.now();
+      setNow(time);
+      if (time >= deadline) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [expiresAt, issueAt, sourceRetryAt.confirm]);
+
+  const clearProof = () => {
+    setOtp('');
+    setNewPassword('');
+    setNewPassword2('');
+    setShowNewPassword(false);
+    setShowNewPassword2(false);
+  };
+
+  const clearRequest = () => {
+    request.current?.abort();
+    request.current = null;
+    setPending(null);
+    setChallenge(null);
     setErrorMessage('');
-    setMessage('');
-    try {
-      await requestPasswordReset(trimmedEmail);
-      setEmail(trimmedEmail);
-      setOtp('');
-      setMessage(t.auth.verificationCodeSentTo.replace('{email}', trimmedEmail));
-      setStep('confirm');
-    } catch (error) {
-      setErrorMessage(
-        extractReadableError(error, t.common.error, t.common.networkError),
-      );
-    } finally {
-      setLoading(false);
+    clearProof();
+  };
+
+  const goToLogin = () => {
+    clearRequest();
+    navigation.navigate('Login');
+  };
+
+  const begin = (action: Action) => {
+    if (request.current || didReset.current || !active.current || !isAuthSessionCurrent(authSession)) return null;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(action);
+    setErrorMessage('');
+    return controller;
+  };
+
+  const isCurrent = (controller: AbortController) => active.current
+    && request.current === controller && !controller.signal.aborted && isAuthSessionCurrent(authSession);
+
+  const finish = (controller: AbortController) => {
+    if (!isCurrent(controller)) return;
+    request.current = null;
+    setPending(null);
+  };
+
+  const handleFailure = (error: unknown, operation: 'issue' | 'confirm') => {
+    const { status, retryUntil } = authFailure(error);
+    if (status === 429) {
+      if (retryUntil) {
+        setSourceRetryAt((previous) => ({ ...previous, [operation]: retryUntil }));
+        setNow(Date.now());
+      } else {
+        setErrorMessage(t.auth.tryAgainLater);
+      }
+    } else if (status === 400) {
+      setErrorMessage(operation === 'confirm' ? t.auth.resetPasswordFailed : t.auth.resetEmailInvalid);
+    } else {
+      setErrorMessage(t.common.networkError);
     }
   };
 
-  const handleResendOtp = async () => {
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail) {
-      setStep('request');
+  const handleIssue = async (action: 'issue' | 'resend') => {
+    if (request.current || issueAt > Date.now()) return;
+    const address = (challenge?.email ?? email).trim().toLowerCase();
+    if (!address) {
       setErrorMessage(t.common.required);
       return;
     }
 
-    setResending(true);
-    setErrorMessage('');
-    setMessage('');
+    const controller = begin(action);
+    if (!controller) return;
     try {
-      await requestPasswordReset(trimmedEmail);
-      setMessage(t.auth.verificationCodeSentTo.replace('{email}', trimmedEmail));
+      const response = await requestPasswordReset(address, controller.signal);
+      if (!isCurrent(controller)) return;
+      const expiry = Date.parse(response?.expires_at);
+      const resend = Date.parse(response?.resend_after);
+      if (typeof response?.challenge_id !== 'string' || !response.challenge_id
+        || !Number.isFinite(expiry) || !Number.isFinite(resend)) {
+        setErrorMessage(t.common.error);
+        return;
+      }
+      if (response.challenge_id !== challenge?.id) clearProof();
+      setEmail(address);
+      setChallenge({ email: address, id: response.challenge_id, expiresAt: expiry, resendAt: resend });
+      setNow(Date.now());
     } catch (error) {
-      setErrorMessage(
-        extractReadableError(error, t.common.error, t.common.networkError),
-      );
+      if (isCurrent(controller)) handleFailure(error, 'issue');
     } finally {
-      setResending(false);
+      finish(controller);
     }
   };
 
   const handleConfirmReset = async () => {
-    const trimmedEmail = email.trim();
-    const cleanedOtp = otp.replace(/[^0-9]/g, '').slice(0, 6);
-
-    if (!trimmedEmail || !cleanedOtp || !newPassword.trim() || !newPassword2.trim()) {
+    if (request.current || !challenge || challenge.expiresAt <= Date.now() || sourceRetryAt.confirm > Date.now()) return;
+    if (!otp || !newPassword.trim() || !newPassword2.trim()) {
       setErrorMessage(t.common.required);
       return;
     }
-
-    if (!/^\d{6}$/.test(cleanedOtp)) {
+    if (!/^[0-9]{6}$/.test(otp)) {
       setErrorMessage(t.auth.invalidOtpFormat);
       return;
     }
-
     if (newPassword !== newPassword2) {
       setErrorMessage(t.auth.passwordsDoNotMatch);
       return;
     }
 
-    setLoading(true);
-    setErrorMessage('');
-    setMessage('');
+    const controller = begin('confirm');
+    if (!controller) return;
     try {
       await confirmPasswordReset({
-        email: trimmedEmail,
-        otp: cleanedOtp,
+        email: challenge.email,
+        challenge_id: challenge.id,
+        otp,
         new_password: newPassword,
         new_password2: newPassword2,
-      });
-
+      }, controller.signal);
+      if (!isCurrent(controller)) return;
+      didReset.current = true;
+      clearRequest();
       Alert.alert(t.common.success, t.auth.resetPasswordSuccess, [
         {
           text: t.common.confirm,
-          onPress: () => navigation.navigate('Login'),
+          onPress: () => {
+            if (active.current && isAuthSessionCurrent(authSession)) goToLogin();
+          },
         },
       ]);
     } catch (error) {
-      setErrorMessage(
-        extractReadableError(error, t.auth.resetPasswordFailed, t.common.networkError),
-      );
+      if (isCurrent(controller)) handleFailure(error, 'confirm');
     } finally {
-      setLoading(false);
+      finish(controller);
     }
   };
 
-  const switchStep = (target: 'request' | 'confirm') => {
-    setStep(target);
-    setErrorMessage('');
-  };
-
-  const busy = loading || resending;
-  const isConfirmStep = step === 'confirm';
+  const busy = pending !== null;
+  const isConfirmStep = challenge !== null;
+  const seconds = (deadline: number) => Math.max(0, Math.ceil((deadline - now) / 1000));
+  const localSeconds = (value: number) => language === 'ne' ? toNepaliDigits(value) : String(value);
+  const issueWait = seconds(issueAt);
+  const confirmWait = seconds(sourceRetryAt.confirm);
+  const remaining = seconds(expiresAt);
+  const confirmDisabled = busy || remaining === 0 || confirmWait > 0;
+  const retryLabel = (wait: number) => t.auth.retryAfterSeconds.replace('{seconds}', localSeconds(wait));
   const stepCurrent = isConfirmStep ? '2' : '1';
   const stepTotal = '2';
   const stepCounterText = t.auth.stepOf
@@ -181,7 +258,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
       >
         <View style={styles.innerWrap}>
           <AuthTopBar
-            onBack={() => navigation.navigate('Login')}
+            onBack={goToLogin}
             backLabel={t.common.back}
             languageLabel={language === 'ne' ? t.profile.english : t.profile.nepali}
             languageAccessibilityLabel={t.profile.switchLanguage}
@@ -199,11 +276,11 @@ export default function ForgotPasswordScreen({ navigation }: any) {
 
             <View style={styles.stepperRow}>
               <Pressable
-                onPress={() => switchStep('request')}
+                onPress={clearRequest}
                 accessibilityRole="button"
                 accessibilityLabel={t.auth.stepRequestLabel}
-                accessibilityState={{ selected: !isConfirmStep }}
-                disabled={busy}
+                accessibilityState={{ selected: !isConfirmStep, disabled: !isConfirmStep }}
+                disabled={!isConfirmStep}
                 style={({ pressed }) => [
                   styles.stepNode,
                   pressed && styles.nodePressed,
@@ -249,17 +326,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                 ]}
               />
 
-              <Pressable
-                onPress={() => switchStep('confirm')}
-                accessibilityRole="button"
-                accessibilityLabel={t.auth.stepConfirmLabel}
-                accessibilityState={{ selected: isConfirmStep }}
-                disabled={busy}
-                style={({ pressed }) => [
-                  styles.stepNode,
-                  pressed && styles.nodePressed,
-                ]}
-              >
+              <View accessible accessibilityLabel={t.auth.stepConfirmLabel} style={styles.stepNode}>
                 <View
                   style={[
                     styles.stepCircle,
@@ -287,13 +354,13 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                 >
                   {t.auth.stepConfirmLabel}
                 </Text>
-              </Pressable>
+              </View>
             </View>
           </View>
 
           <Card padding="lg" style={styles.card}>
             <FeedbackBanner message={errorMessage} variant="error" />
-            <FeedbackBanner message={message} variant="success" />
+            <FeedbackBanner message={isConfirmStep ? t.auth.resetAcknowledgement : ''} variant="success" />
 
             {!isConfirmStep ? (
               <View>
@@ -313,27 +380,18 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                   autoComplete="email"
                   textContentType="emailAddress"
                   returnKeyType="done"
-                  onSubmitEditing={handleRequestOtp}
+                  onSubmitEditing={() => handleIssue('issue')}
                   editable={!busy}
                 />
 
                 <Button
-                  title={t.auth.sendVerificationCode}
-                  onPress={handleRequestOtp}
+                  title={issueWait ? retryLabel(issueWait) : t.auth.sendVerificationCode}
+                  onPress={() => handleIssue('issue')}
                   variant="primary"
                   fullWidth
-                  loading={loading}
-                  disabled={busy}
+                  loading={pending === 'issue'}
+                  disabled={busy || issueWait > 0 || didReset.current}
                 />
-
-                <View style={styles.stepToggleWrap}>
-                  <Button
-                    title={t.auth.haveResetToken}
-                    onPress={() => switchStep('confirm')}
-                    variant="ghost"
-                    disabled={busy}
-                  />
-                </View>
               </View>
             ) : (
               <View>
@@ -341,21 +399,12 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                   {t.auth.enterResetDetails}
                 </Text>
 
-                {!email.trim() ? (
-                  <TextInput
-                    label={t.auth.email}
-                    required
-                    placeholder={t.auth.emailPlaceholder}
-                    value={email}
-                    onChangeText={setEmail}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    keyboardType="email-address"
-                    autoComplete="email"
-                    textContentType="emailAddress"
-                    editable={!busy}
-                  />
-                ) : null}
+                <Text style={styles.instructionText}>
+                  {challenge?.email}
+                </Text>
+                <Text style={styles.instructionText}>
+                  {remaining ? t.auth.resetExpiresInSeconds.replace('{seconds}', localSeconds(remaining)) : t.auth.resetCodeExpired}
+                </Text>
 
                 <TextInput
                   label={t.auth.verificationCode}
@@ -369,7 +418,7 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                   textContentType="oneTimeCode"
                   autoCorrect={false}
                   autoCapitalize="none"
-                  editable={!busy}
+                  editable={!busy && remaining > 0}
                   inputStyle={styles.otpInput}
                 />
 
@@ -416,28 +465,27 @@ export default function ForgotPasswordScreen({ navigation }: any) {
                 />
 
                 <Button
-                  title={t.auth.resetPassword}
+                  title={confirmWait ? retryLabel(confirmWait) : t.auth.resetPassword}
                   onPress={handleConfirmReset}
                   variant="primary"
                   fullWidth
-                  loading={loading}
-                  disabled={busy}
+                  loading={pending === 'confirm'}
+                  disabled={confirmDisabled}
                 />
 
                 <View style={styles.secondaryActions}>
                   <Button
-                    title={t.auth.resendCode}
-                    onPress={handleResendOtp}
+                    title={issueWait ? retryLabel(issueWait) : t.auth.resendCode}
+                    onPress={() => handleIssue('resend')}
                     variant="secondary"
                     fullWidth
-                    loading={resending}
-                    disabled={busy}
+                    loading={pending === 'resend'}
+                    disabled={busy || issueWait > 0}
                   />
                   <Button
                     title={t.auth.requestNewToken}
-                    onPress={() => switchStep('request')}
+                    onPress={clearRequest}
                     variant="ghost"
-                    disabled={busy}
                   />
                 </View>
               </View>
@@ -447,9 +495,8 @@ export default function ForgotPasswordScreen({ navigation }: any) {
           <View style={styles.footerAction}>
             <Button
               title={t.auth.backToLogin}
-              onPress={() => navigation.navigate('Login')}
+              onPress={goToLogin}
               variant="ghost"
-              disabled={busy}
               icon={
                 <AppIcon
                   name="arrow-left"
@@ -572,10 +619,6 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       ...TYPOGRAPHY.title,
       fontWeight: FONT_WEIGHTS.bold,
       letterSpacing: SPACING.xs,
-    },
-    stepToggleWrap: {
-      marginTop: SPACING.sm,
-      alignItems: 'center',
     },
     secondaryActions: {
       marginTop: SPACING.sm,

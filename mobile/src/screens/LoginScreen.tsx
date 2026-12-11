@@ -33,7 +33,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
-import { extractLoginError } from '../utils/errorMessages';
+import { authFailure } from '../services/authService';
+import { toNepaliDigits } from '../utils/bsCalendar';
 
 export default function LoginScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
@@ -102,22 +103,49 @@ export default function LoginScreen({ navigation }: any) {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [retryUntil, setRetryUntil] = useState(0);
+  const [now, setNow] = useState(Date.now);
+  const submitting = useRef(false);
+  const retryWait = Math.max(0, Math.ceil((retryUntil - now) / 1000));
+
+  useEffect(() => {
+    if (retryUntil <= Date.now()) return;
+    const timer = setInterval(() => {
+      const time = Date.now();
+      setNow(time);
+      if (time >= retryUntil) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [retryUntil]);
 
   const handleLogin = async () => {
+    if (submitting.current || retryUntil > Date.now()) return;
     if (!username.trim() || !password.trim()) {
       setErrorMessage(t.common.required);
       return;
     }
 
+    submitting.current = true;
     setLoading(true);
     setErrorMessage('');
     try {
       await login(username.trim(), password);
     } catch (error) {
-      setErrorMessage(
-        extractLoginError(error, t.auth, t.common.networkError),
-      );
+      const failure = authFailure(error);
+      if (failure.status === 429) {
+        if (failure.retryUntil) {
+          setRetryUntil(failure.retryUntil);
+          setNow(Date.now());
+        } else {
+          setErrorMessage(t.auth.tryAgainLater);
+        }
+      } else {
+        setErrorMessage(failure.status === undefined ? t.common.networkError : t.auth.loginFailed);
+      }
     } finally {
+      submitting.current = false;
+      setPassword('');
+      setShowPassword(false);
       setLoading(false);
     }
   };
@@ -206,8 +234,15 @@ export default function LoginScreen({ navigation }: any) {
 
             <View style={styles.forgotRow}>
               <Pressable
-                onPress={() => navigation.navigate('ForgotPassword')}
+                onPress={() => {
+                  if (submitting.current) return;
+                  setPassword('');
+                  setShowPassword(false);
+                  navigation.navigate('ForgotPassword');
+                }}
                 accessibilityRole="button"
+                disabled={loading}
+                accessibilityState={{ disabled: loading }}
                 accessibilityLabel={t.auth.forgotPassword}
                 style={({ pressed }) => [
                   styles.forgotLink,
@@ -219,19 +254,26 @@ export default function LoginScreen({ navigation }: any) {
             </View>
 
             <Button
-              title={t.auth.signIn}
+              title={retryWait ? t.auth.retryAfterSeconds.replace(
+                '{seconds}', language === 'ne' ? toNepaliDigits(retryWait) : String(retryWait),
+              ) : t.auth.signIn}
               onPress={handleLogin}
               variant="primary"
               fullWidth
               loading={loading}
-              disabled={loading}
+              disabled={loading || retryWait > 0}
             />
           </Card>
 
           <View style={styles.footerAction}>
             <Button
               title={t.auth.dontHaveAccount}
-              onPress={() => navigation.navigate('Register')}
+              onPress={() => {
+                if (submitting.current) return;
+                setPassword('');
+                setShowPassword(false);
+                navigation.navigate('Register');
+              }}
               variant="ghost"
               disabled={loading}
             />

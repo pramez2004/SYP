@@ -120,11 +120,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const changePassword = async (oldPassword: string, newPassword: string, newPassword2: string) => {
+    const expected = currentAuthSession();
     await apiClient.post(API_ENDPOINTS.CHANGE_PASSWORD, {
       old_password: oldPassword,
       new_password: newPassword,
       new_password2: newPassword2,
-    });
+    }, { authSession: expected });
+    if (!isAuthSessionCurrent(expected)) return;
+
+    // The password change already revoked this session on the server.
+    const next = startAuthSession();
+    setAuthSession(next);
+    setUser(null);
+    setIsLoading(false);
+    await writeSessionTokens(next).catch(() => {});
   };
 
   const refreshProfile = async () => {

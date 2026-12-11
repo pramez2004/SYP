@@ -3,6 +3,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from apps.authentication.models import DeliveryPartnerProfile
+from apps.authentication.session_tokens import demo_seed_password, seed_demo_account
 
 User = get_user_model()
 
@@ -45,11 +46,12 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        password = demo_seed_password()
         created_count = 0
         updated_count = 0
 
         for spec in SEED_RIDERS:
-            user, created = User.objects.update_or_create(
+            user, created = seed_demo_account(
                 username=spec['username'],
                 defaults={
                     'email': spec['email'],
@@ -60,9 +62,8 @@ class Command(BaseCommand):
                     'phone_number': spec['phone'],
                     'is_active': True,
                 },
+                password=password,
             )
-            user.set_password('RiderPass123!')
-            user.save(update_fields=['password'])
 
             DeliveryPartnerProfile.objects.update_or_create(
                 user=user,

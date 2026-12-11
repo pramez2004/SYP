@@ -112,6 +112,22 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
   const [codCollected, setCodCollected] = useState(false);
   const [completingDelivery, setCompletingDelivery] = useState(false);
   const [deliverModalError, setDeliverModalError] = useState('');
+  const pinRequest = useRef<object | null>(null);
+  const [pinRetryByOrder, setPinRetryByOrder] = useState<Record<number, number>>({});
+  const [pinNow, setPinNow] = useState(Date.now());
+  const pinRetryUntil = deliverOrderId === null ? 0 : (pinRetryByOrder[deliverOrderId] ?? 0);
+  const pinRetrySeconds = Math.max(0, Math.ceil((pinRetryUntil - pinNow) / 1000));
+
+  useLayoutEffect(() => {
+    if (pinRetryUntil <= Date.now()) return;
+    setPinNow(Date.now());
+    const timer = setInterval(() => {
+      const time = Date.now();
+      setPinNow(time);
+      if (time >= pinRetryUntil) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [pinRetryUntil]);
 
   const paymentBadgeLabels: OrderPaymentBadgeLabels = {
     cod: t.orders.codBadge,
@@ -332,27 +348,31 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
     }
   };
 
-  const openDeliverModal = (order: RiderDeliveryOrder) => {
-    if (!activeScope() || !order.allowed_actions?.includes('deliver')) return;
-    setDeliverOrderId(order.id);
+  const closeDeliverModal = useCallback(() => {
+    pinRequest.current = null;
+    setDeliverOrderId(null);
     setPinInput('');
     setCodCollected(false);
+    setCompletingDelivery(false);
     setDeliverModalError('');
+  }, []);
+
+  const openDeliverModal = (order: RiderDeliveryOrder) => {
+    if (pinRequest.current || !activeScope() || !order.allowed_actions?.includes('deliver')) return;
+    closeDeliverModal();
+    setDeliverOrderId(order.id);
+    setPinNow(Date.now());
   };
 
   const deliverOrder = deliveries.find((order) => order.id === deliverOrderId && order.allowed_actions?.includes('deliver'));
 
   useLayoutEffect(() => {
-    if (deliverOrderId !== null && !deliverOrder) {
-      setDeliverOrderId(null);
-      setPinInput('');
-      setCodCollected(false);
-    }
-  }, [deliverOrder, deliverOrderId]);
+    if (deliverOrderId !== null && !deliverOrder) closeDeliverModal();
+  }, [closeDeliverModal, deliverOrder, deliverOrderId]);
 
   const handleCompleteDelivery = async () => {
     const scope = activeScope();
-    if (!scope || !deliverOrder || completingDelivery) return;
+    if (pinRequest.current || !scope || !deliverOrder || pinRetryUntil > Date.now()) return;
     const cleanPin = pinInput.replace(/\D/g, '').slice(0, 4);
     if (cleanPin.length !== 4) {
       setDeliverModalError(t.delivery.invalidPinError);
@@ -365,22 +385,23 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
       return;
     }
 
+    const operation = {};
+    pinRequest.current = operation;
+    const isCurrent = () => pinRequest.current === operation && activeScope()?.signal === scope.signal;
+    const completedId = deliverOrder.id;
     setCompletingDelivery(true);
     setDeliverModalError('');
     setActionFeedback('');
     try {
-      const completedId = deliverOrder.id;
       const completed = await riderDeliverOrder(completedId, {
         otp: cleanPin,
         ...(needsCodCollection ? { cod_collected: true } : {}),
       }, scope);
-      if (activeScope()?.signal !== scope.signal) return;
+      if (!isCurrent()) return;
       riderGps.stop(completedId);
       deliveryRequest.current?.abort();
       setDeliveries((current) => current.map((order) => order.id === completedId ? completed : order));
-      setDeliverOrderId(null);
-      setPinInput('');
-      setCodCollected(false);
+      closeDeliverModal();
       setActionFeedback(
         t.delivery.deliveryCompletedSuccess.replace(
           '{id}',
@@ -389,21 +410,41 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
       );
       await loadData();
     } catch (error) {
-      if (activeScope()?.signal !== scope.signal) return;
-      const message = extractReadableError(error, t.common.error, t.common.networkError);
-      const updatedDeliveries = await loadData();
-      if (activeScope()?.signal !== scope.signal) return;
-      const updatedOrder = updatedDeliveries?.find((order) => order.id === deliverOrder.id);
-      if (updatedDeliveries && !updatedOrder?.allowed_actions?.includes('deliver')) {
-        setDeliverOrderId(null);
+      if (!isCurrent()) return;
+      const response = (error as { response?: { status?: number; headers?: Record<string, unknown> } } | null)?.response;
+      if (response?.status === 429) {
+        const raw = response.headers?.['retry-after'] ?? response.headers?.['Retry-After'];
+        const seconds = typeof raw === 'string' && /^[0-9]+$/.test(raw.trim()) ? Number(raw) : raw;
+        const receivedAt = Date.now();
+        if (typeof seconds === 'number' && Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 86400) {
+          setPinRetryByOrder((previous) => ({
+            ...Object.fromEntries(Object.entries(previous).filter(([, deadline]) => deadline > receivedAt)),
+            [completedId]: receivedAt + seconds * 1000,
+          }));
+          setPinNow(receivedAt);
+        } else {
+          setDeliverModalError(t.auth.tryAgainLater);
+        }
         setPinInput('');
-        setCodCollected(false);
+        return;
+      }
+      const updatedDeliveries = await loadData();
+      if (!isCurrent()) return;
+      const updatedOrder = updatedDeliveries?.find((order) => order.id === completedId);
+      const message = response?.status === 400
+        ? t.delivery.pinDeliveryRejected
+        : extractReadableError(error, t.common.error, t.common.networkError);
+      if (updatedDeliveries && !updatedOrder?.allowed_actions?.includes('deliver')) {
+        closeDeliverModal();
         setActionError(message);
       } else {
         setDeliverModalError(message);
       }
     } finally {
-      if (activeScope()?.signal === scope.signal) setCompletingDelivery(false);
+      if (isCurrent()) {
+        pinRequest.current = null;
+        setCompletingDelivery(false);
+      }
     }
   };
 
@@ -940,7 +981,7 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
         transparent
         animationType="slide"
         onRequestClose={() => {
-          if (!completingDelivery) setDeliverOrderId(null);
+          if (!pinRequest.current) closeDeliverModal();
         }}
       >
         <KeyboardAvoidingView
@@ -950,7 +991,7 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
           <Pressable
             style={styles.modalBackdropTap}
             onPress={() => {
-              if (!completingDelivery) setDeliverOrderId(null);
+              if (!pinRequest.current) closeDeliverModal();
             }}
           />
           <View
@@ -973,6 +1014,14 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
             ) : null}
 
             <FeedbackBanner message={deliverModalError} variant="error" />
+            {pinRetrySeconds > 0 ? (
+              <Text style={styles.modalErrorHint}>
+                {t.auth.retryAfterSeconds.replace(
+                  '{seconds}',
+                  language === 'ne' ? toNepaliDigits(pinRetrySeconds) : String(pinRetrySeconds),
+                )}
+              </Text>
+            ) : null}
 
             <TextInput
               label={t.delivery.enterPinLabel}
@@ -981,7 +1030,7 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
               onChangeText={(raw) => setPinInput(raw.replace(/\D/g, '').slice(0, 4))}
               keyboardType="number-pad"
               maxLength={4}
-              editable={!completingDelivery}
+              editable={!completingDelivery && pinRetrySeconds === 0}
               required
             />
 
@@ -1027,7 +1076,7 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
                 variant="primary"
                 fullWidth
                 loading={completingDelivery}
-                disabled={completingDelivery}
+                disabled={completingDelivery || pinRetrySeconds > 0}
                 icon={
                   <AppIcon
                     name="check-circle"
@@ -1038,7 +1087,7 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
               />
               <Button
                 title={t.common.cancel}
-                onPress={() => setDeliverOrderId(null)}
+                onPress={closeDeliverModal}
                 variant="ghost"
                 fullWidth
                 disabled={completingDelivery}
@@ -1371,6 +1420,11 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       ...TYPOGRAPHY.body,
       fontWeight: FONT_WEIGHTS.semibold,
       color: colors.textPrimary,
+    },
+    modalErrorHint: {
+      ...TYPOGRAPHY.caption,
+      color: colors.error,
+      marginBottom: SPACING.sm,
     },
     modalButtonsStack: {
       gap: SPACING.sm,

@@ -1,6 +1,7 @@
 import hmac
 import logging
 import secrets
+from collections.abc import Mapping
 from datetime import timedelta
 from decimal import Decimal
 from uuid import uuid4
@@ -28,6 +29,8 @@ security_logger = logging.getLogger('security')
 
 from apps.authentication.models import DeliveryPartnerProfile, User
 from apps.authentication.permissions import IsAdminUser, IsDeliveryPartner, IsSeller
+from apps.authentication.rate_limits import EPOCH, live_failures, retry_seconds, timestamp_us
+from apps.authentication.session_tokens import require_current_user
 from apps.festivals.models import Festival
 from apps.marketplace.models import Product, Shop
 from apps.pandits.booking_lifecycle import booking_value_summary
@@ -1872,19 +1875,36 @@ class RiderDeliverView(PrivateCheckoutResponse, APIView):
 
     permission_classes = [permissions.IsAuthenticated, IsDeliveryPartner]
 
-    throttle_scope = 'delivery_pin'
+    pin_window = timedelta(minutes=15)
 
     def post(self, request, pk):
-        serializer = RiderDeliverSerializer(data=request.data)
+        data = request.data
+        if isinstance(data, Mapping) and 'otp' in data and not isinstance(data['otp'], str):
+            raise ValidationError({'otp': 'Enter the four-digit delivery PIN as text.'})
+        serializer = RiderDeliverSerializer(data=data)
         serializer.is_valid(raise_exception=True)
 
         with transaction.atomic():
             checkout = lock_checkout(pk)
             items = checkout.require(DELIVER, request.user)
-            _lock_active_rider(request.user.pk)
+            rider = _lock_active_rider(request.user.pk)
+            require_current_user(request, rider)
             order = checkout.order
+            if is_cod(order) and not serializer.validated_data['cod_collected']:
+                raise ValidationError({'detail': 'Confirm Cash on Delivery collection before completing this order.'})
+            now = timezone.now()
+            failures = live_failures(order.delivery_pin_failures, now, self.pin_window)
+            if len(failures) >= 5:
+                deadline = EPOCH + timedelta(microseconds=failures[0]) + self.pin_window
+                return Response(
+                    {'detail': 'Too many delivery PIN attempts. Try again later.'},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                    headers={'Retry-After': str(retry_seconds(deadline, now))},
+                )
             if not hmac.compare_digest(serializer.validated_data['otp'], order.delivery_otp):
-                raise ValidationError({'detail': 'Invalid delivery PIN.'})
+                order.delivery_pin_failures = [*failures, timestamp_us(now)]
+                order.save(update_fields=['delivery_pin_failures'])
+                return Response({'detail': 'Invalid delivery PIN.'}, status=status.HTTP_400_BAD_REQUEST)
             complete_handoff(
                 order, items, request.user, serializer.validated_data['cod_collected'],
                 'Customer PIN verified at delivery.',

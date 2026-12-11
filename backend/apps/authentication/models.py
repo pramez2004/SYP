@@ -1,5 +1,9 @@
+from uuid import uuid4
+
+from django.contrib.auth.hashers import is_password_usable
 from django.contrib.auth.models import AbstractUser
 from django.db import models, router, transaction
+from django.db.models.functions import Lower
 
 
 class User(AbstractUser):
@@ -33,19 +37,30 @@ class User(AbstractUser):
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    auth_revision = models.PositiveBigIntegerField(default=1, db_default=1, editable=False)
+
+    class Meta(AbstractUser.Meta):
+        constraints = [
+            models.UniqueConstraint(Lower('username'), name='auth_username_ci_unique'),
+            models.UniqueConstraint(Lower('email'), name='auth_email_ci_unique'),
+        ]
 
     def save(self, *args, **kwargs):
-        # `createsuperuser` must produce a real admin, not a default customer.
         if self.is_superuser:
             self.role = self.Role.ADMIN
-        if not args and not self._state.adding and self._password is not None and kwargs.get('update_fields') is None:
-            # The stock changepassword command saves a previously loaded User.
-            kwargs['update_fields'] = ['password', 'updated_at']
-        fields = kwargs.get('update_fields', args[3] if len(args) > 3 else None)
-        watched = {'role', 'is_active'}
-        if self._state.adding or (fields is not None and watched.isdisjoint(fields)):
+        if self._state.adding:
+            self.email = self.email.strip().lower()
             return super().save(*args, **kwargs)
 
+        # The stock changepassword command saves a previously loaded User.
+        if not args and self._password is not None and kwargs.get('update_fields') is None:
+            kwargs['update_fields'] = ['password', 'updated_at']
+        fields = kwargs.get('update_fields', args[3] if len(args) > 3 else None)
+        watched = {'email', 'password', 'role', 'is_active', 'is_staff', 'is_superuser'}
+        if fields is not None and watched.isdisjoint(fields):
+            return super().save(*args, **kwargs)
+
+        from .session_tokens import revoke_refresh_tokens
         from .tracking_access import advance_location_access
 
         using = kwargs.get('using', args[2] if len(args) > 2 else None)
@@ -53,12 +68,43 @@ class User(AbstractUser):
         with transaction.atomic(using=using):
             previous = type(self).objects.using(using).select_for_update(no_key=True).filter(
                 pk=self.pk,
-            ).values('role', 'is_active').first()
+            ).values('auth_revision', *watched).first()
             written = watched - self.get_deferred_fields() if fields is None else watched.intersection(fields)
+            if 'email' in written:
+                self.email = self.email.strip().lower()
+            changes = {
+                field for field in written
+                if previous and previous[field] != getattr(self, field)
+            }
+            # AbstractBaseUser's automatic hasher upgrade clears _password before saving.
+            if ('password' in changes and self._password is None
+                    and is_password_usable(self.password) and hasattr(self, '_password_at_check')):
+                changes.remove('password')
+                if previous and getattr(self, '_password_at_check', previous['password']) != previous['password']:
+                    return
+            if previous:
+                self.auth_revision = previous['auth_revision'] + bool(changes)
+            if changes and fields is not None:
+                if len(args) > 3:
+                    args = (*args[:3], {*fields, 'auth_revision'}, *args[4:])
+                else:
+                    kwargs['update_fields'] = {*fields, 'auth_revision'}
             result = super().save(*args, **kwargs)
-            if previous and any(previous[field] != getattr(self, field) for field in written):
+            if changes & {'role', 'is_active'}:
                 advance_location_access(self.pk, using=using)
+            if changes:
+                PasswordResetChallenge.objects.using(using).filter(user_id=self.pk, active=True).update(
+                    active=False, dispatch_state=PasswordResetChallenge.DispatchState.CANCELLED,
+                )
+                revoke_refresh_tokens(self.pk, using=using)
             return result
+
+    def check_password(self, raw_password):
+        self._password_at_check = self.password
+        try:
+            return super().check_password(raw_password)
+        finally:
+            del self._password_at_check
 
     def __str__(self):
         return f"{self.get_full_name()} ({self.role})"
@@ -147,3 +193,71 @@ class PasswordResetOTP(models.Model):
 
     def __str__(self):
         return f"PasswordResetOTP(user_id={self.user_id}, is_used={self.is_used})"
+
+
+class AuthRateBucket(models.Model):
+    """A keyed fixed-window counter for an authentication source or login identity."""
+
+    scope = models.CharField(max_length=24)
+    key = models.CharField(max_length=64)
+    window_start = models.DateTimeField()
+    touched_at = models.DateTimeField(db_index=True)
+    count = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['scope', 'key'], name='auth_rate_scope_key_unique'),
+        ]
+
+
+class RecoveryIdentity(models.Model):
+    """Keyed per-identifier state exists for real and decoy recovery requests."""
+
+    key = models.CharField(max_length=64, unique=True)
+    touched_at = models.DateTimeField(db_index=True)
+    issue_window_start = models.DateTimeField(null=True)
+    issue_count = models.PositiveSmallIntegerField(default=0)
+    failure_times = models.JSONField(default=list)
+
+
+class PasswordResetChallenge(models.Model):
+    class DispatchState(models.TextChoices):
+        DECOY = 'decoy', 'Decoy'
+        PENDING = 'pending', 'Pending'
+        SENDING = 'sending', 'Sending'
+        RETRY_WAIT = 'retry_wait', 'Retry wait'
+        SENT = 'sent', 'Sent'
+        FAILED = 'failed', 'Failed'
+        UNCERTAIN = 'uncertain', 'Uncertain'
+        CANCELLED = 'cancelled', 'Cancelled'
+        EXPIRED = 'expired', 'Expired'
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    identity = models.ForeignKey(RecoveryIdentity, on_delete=models.CASCADE, related_name='challenges')
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True)
+    purpose = models.CharField(max_length=24, default='password_reset', editable=False)
+    revision = models.PositiveBigIntegerField(null=True)
+    issued_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+    next_issue_at = models.DateTimeField()
+    active = models.BooleanField(default=True)
+    failures = models.PositiveSmallIntegerField(default=0)
+    consumed_at = models.DateTimeField(null=True)
+    verifier = models.CharField(max_length=64, blank=True, editable=False)
+    dispatch_state = models.CharField(max_length=12, choices=DispatchState.choices)
+    claim = models.UUIDField(null=True, editable=False)
+    delivery_attempts = models.PositiveSmallIntegerField(default=0)
+    retry_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['identity', 'purpose'], condition=models.Q(active=True), name='auth_reset_current_identity',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(failures__lte=5, delivery_attempts__lte=2), name='auth_reset_attempts_bounded',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['dispatch_state', 'issued_at'], name='auth_reset_dispatch_idx'),
+        ]

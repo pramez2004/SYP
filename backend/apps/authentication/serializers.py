@@ -2,53 +2,26 @@ from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.validators import UniqueValidator
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from django.db import IntegrityError, transaction
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
+
+from .session_tokens import login_pair, matching_user
 
 User = get_user_model()
 
 
 class ChaadBaadTokenObtainPairSerializer(TokenObtainPairSerializer):
-    """Allow login with case-insensitive username or email and return clear error codes."""
+    """Accept username or email and return a uniform authentication failure."""
 
     def validate(self, attrs):
-        identifier = (attrs.get(self.username_field) or '').strip()
-        password = attrs.get('password') or ''
-
-        user = (
-            User.objects.filter(username__iexact=identifier).first()
-            or User.objects.filter(email__iexact=identifier).first()
-        )
-
-        if user is None:
-            raise AuthenticationFailed(
-                {
-                    'detail': 'No account found with that username or email.',
-                    'code': 'account_not_found',
-                },
-                code='account_not_found',
-            )
-
-        if not user.is_active:
-            raise AuthenticationFailed(
-                {
-                    'detail': 'This account has been deactivated. Please contact support.',
-                    'code': 'account_inactive',
-                },
-                code='account_inactive',
-            )
-
-        if not user.check_password(password):
-            raise AuthenticationFailed(
-                {
-                    'detail': 'The password you entered is incorrect. Please try again.',
-                    'code': 'incorrect_password',
-                },
-                code='incorrect_password',
-            )
-
-        attrs[self.username_field] = user.get_username()
-        return super().validate(attrs)
+        pair = login_pair(attrs[self.username_field], attrs['password'])
+        if pair is None:
+            raise AuthenticationFailed({
+                'detail': 'The username, email or password is incorrect.',
+                'code': 'invalid_credentials',
+            })
+        return pair
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -62,6 +35,12 @@ class RegisterSerializer(serializers.ModelSerializer):
                 message='A user with that email already exists.',
                 lookup='iexact',
             )
+        ],
+    )
+    username = serializers.CharField(
+        max_length=150, validators=[
+            *User._meta.get_field('username').validators,
+            UniqueValidator(queryset=User.objects.all(), lookup='iexact'),
         ],
     )
     password = serializers.CharField(write_only=True, validators=[validate_password])
@@ -95,7 +74,14 @@ class RegisterSerializer(serializers.ModelSerializer):
         validated_data['email'] = validated_data['email'].lower()
         user = User(**validated_data)
         user.set_password(password)
-        user.save()
+        try:
+            with transaction.atomic():
+                user.save()
+        except IntegrityError:
+            for field in ('username', 'email'):
+                if matching_user(getattr(user, field), (field,)):
+                    raise serializers.ValidationError({field: 'A user with this value already exists.'})
+            raise
         return user
 
 
@@ -109,7 +95,14 @@ class UserProfileSerializer(serializers.ModelSerializer):
             'phone_number', 'avatar', 'role', 'city', 'address',
             'preferred_language', 'created_at',
         ]
-        read_only_fields = ['id', 'username', 'role', 'created_at']
+        read_only_fields = ['id', 'username', 'email', 'role', 'created_at']
+
+    def validate(self, attrs):
+        if self.instance is not None and 'email' in self.initial_data:
+            email = self.initial_data['email']
+            if not isinstance(email, str) or email.strip().lower() != self.instance.email.strip().lower():
+                raise serializers.ValidationError({'email': 'Contact support to change your recovery email.'})
+        return attrs
 
     def update(self, instance, validated_data):
         for field, value in validated_data.items():
@@ -128,7 +121,7 @@ class ChangePasswordSerializer(serializers.Serializer):
     new_password2 = serializers.CharField(write_only=True, label='Confirm New Password')
 
     def validate_old_password(self, value):
-        user = self.context['request'].user
+        user = self.context['user']
         if not user.check_password(value):
             raise serializers.ValidationError('Current password is incorrect.')
         return value
@@ -139,7 +132,7 @@ class ChangePasswordSerializer(serializers.Serializer):
         return attrs
 
     def save(self):
-        user = self.context['request'].user
+        user = self.context['user']
         user.set_password(self.validated_data['new_password'])
         user.save(update_fields=['password', 'updated_at'])
         return user
@@ -151,12 +144,21 @@ class PasswordResetRequestSerializer(serializers.Serializer):
     email = serializers.EmailField()
 
 
+class RecoveryCodeField(serializers.RegexField):
+    def to_internal_value(self, data):
+        if not isinstance(data, str):
+            self.fail('invalid')
+        return super().to_internal_value(data)
+
+
 class PasswordResetConfirmSerializer(serializers.Serializer):
     """Serializer for confirming a password reset using email and 6-digit OTP."""
 
     email = serializers.EmailField()
-    otp = serializers.RegexField(
-        regex=r'^\d{6}$',
+    challenge_id = serializers.UUIDField()
+    otp = RecoveryCodeField(
+        regex=r'\A[0-9]{6}\Z',
+        trim_whitespace=False,
         error_messages={'invalid': 'Enter a valid 6-digit verification code.'},
     )
     new_password = serializers.CharField(write_only=True, validators=[validate_password])

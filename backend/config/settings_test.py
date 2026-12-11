@@ -9,6 +9,10 @@ install_network_guard()
 from .settings_common import *
 
 DEBUG = True
+ISOLATED_DEMO = True
+DEMO_SEED_PASSWORD = 'synthetic-seed-password-for-isolated-tests'
+OTP_VERIFIER_KEY = 'synthetic-only-recovery-key-material-for-isolated-tests'
+OTP_TEST_MAIL = True
 ALLOWED_HOSTS = ['testserver', 'localhost', '127.0.0.1']
 SECRET_KEY = 'synthetic-chaadbaad-test-only-application-signing-key'
 JWT_SIGNING_KEY = 'synthetic-chaadbaad-test-only-jwt-signing-key'

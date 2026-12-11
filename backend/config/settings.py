@@ -23,7 +23,9 @@ from .settings_common import *
 # =============================================================================
 
 SECRET_KEY = config('SECRET_KEY', default='django-insecure-dev-key-change-me')
-DEBUG = config('DEBUG', default=True, cast=bool)
+DEBUG = config('DEBUG', default=False, cast=bool)
+ISOLATED_DEMO = DEBUG and config('ISOLATED_DEMO', default=False, cast=bool)
+DEMO_SEED_PASSWORD = config('DEMO_SEED_PASSWORD', default='') if ISOLATED_DEMO else ''
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1', cast=Csv())
 JWT_SIGNING_KEY = config('JWT_SIGNING_KEY', default='').strip() or SECRET_KEY
 
@@ -66,9 +68,11 @@ EMAIL_TIMEOUT = 15
 _DEFAULT_EMAIL_BACKEND = (
     'config.email_backend.SSLEmailBackend'
     if EMAIL_HOST_USER and EMAIL_HOST_PASSWORD
-    else 'django.core.mail.backends.console.EmailBackend'
+    else 'django.core.mail.backends.dummy.EmailBackend'
 )
 EMAIL_BACKEND = config('EMAIL_BACKEND', default='').strip() or _DEFAULT_EMAIL_BACKEND
+OTP_VERIFIER_KEY = config('OTP_VERIFIER_KEY', default='').strip()
+OTP_TEST_MAIL = False
 
 
 # =============================================================================

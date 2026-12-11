@@ -12,7 +12,7 @@ from drf_spectacular.views import (
     SpectacularRedocView,
 )
 from apps.authentication.permissions import IsAdminUser
-from apps.authentication.views import LoginView
+from apps.authentication.views import AccountRefreshView, LoginView
 from apps.festivals.views import (
     LifeRitualItemViewSet,
     LifeRitualStepViewSet,
@@ -23,9 +23,6 @@ from rest_framework import permissions as drf_permissions
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.response import Response
 from rest_framework.routers import DefaultRouter
-from rest_framework_simplejwt.views import (
-    TokenRefreshView,
-)
 
 
 @api_view(['GET'])
@@ -55,7 +52,7 @@ urlpatterns = [
 
     # JWT Authentication
     path('api/token/', LoginView.as_view(), name='token_obtain_pair'),
-    path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path('api/token/refresh/', AccountRefreshView.as_view(), name='token_refresh'),
 
     # App API endpoints
     path('api/auth/', include('apps.authentication.urls')),

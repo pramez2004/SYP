@@ -3,6 +3,7 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
+from apps.authentication.session_tokens import demo_seed_password, seed_demo_account
 from apps.festivals.models import Festival, PujaItem
 from apps.marketplace.models import Category, Shop, Product
 
@@ -823,6 +824,7 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
+        password = demo_seed_password()
         categories_by_slug = {}
         for cat_data in CATEGORIES:
             category, _ = Category.objects.update_or_create(
@@ -839,7 +841,7 @@ class Command(BaseCommand):
         shops_by_name = {}
         for entry in SELLERS_AND_SHOPS:
             user_data = entry['user']
-            user, created = User.objects.get_or_create(
+            user, _ = seed_demo_account(
                 username=user_data['username'],
                 defaults={
                     'email': user_data['email'],
@@ -851,10 +853,8 @@ class Command(BaseCommand):
                     'address': user_data['address'],
                     'preferred_language': 'ne',
                 },
+                password=password,
             )
-            if created:
-                user.set_password('SellerPass123!')
-                user.save()
 
             shop_data = entry['shop']
             shop, _ = Shop.objects.update_or_create(

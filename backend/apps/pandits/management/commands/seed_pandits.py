@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
+from apps.authentication.session_tokens import demo_seed_password, seed_demo_account
 from apps.festivals.models import LifeRitual
 from apps.pandits.models import PanditProfile
 
@@ -200,13 +201,14 @@ class Command(BaseCommand):
     help = 'Seed 5 verified Koshi Province Pandits / Priests idempotently.'
 
     def handle(self, *args, **options):
+        password = demo_seed_password()
         created_count = 0
         updated_count = 0
         rituals_by_slug = {r.slug: r for r in LifeRitual.objects.all()}
 
         for spec in SEED_PANDITS:
             with transaction.atomic():
-                user, created = User.objects.update_or_create(
+                user, created = seed_demo_account(
                     username=spec['username'],
                     defaults={
                         'email': spec['email'],
@@ -219,10 +221,8 @@ class Command(BaseCommand):
                         'preferred_language': 'ne',
                         'is_active': True,
                     },
+                    password=password,
                 )
-                if created or not user.has_usable_password():
-                    user.set_password('PanditPass123!')
-                    user.save(update_fields=['password'])
 
                 profile_defaults = {
                     'display_name': spec['display_name'],

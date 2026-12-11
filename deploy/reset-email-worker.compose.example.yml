@@ -1,0 +1,25 @@
+# Merge with the target's approved production deployment configuration.
+# The image must have the backend working directory and be readable by the worker UID.
+services:
+  reset-email-worker:
+    image: "${RESET_WORKER_IMAGE:?Set the compatible pinned backend image}"
+    command: ["python", "manage.py", "dispatch_reset_email", "--watch"]
+    user: "${RESET_WORKER_UID_GID:-10001:10001}"
+    env_file:
+      - "${RESET_WORKER_ENV_FILE:?Set the externally managed runtime environment file}"
+    environment:
+      DEBUG: "false"
+      ISOLATED_DEMO: "false"
+      PYTHONDONTWRITEBYTECODE: "1"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,mode=1777"]
+    networks: [backend-existing]
+
+networks:
+  backend-existing:
+    external: true
+    name: "${RESET_WORKER_NETWORK:?Set the existing backend network}"

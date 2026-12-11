@@ -6,7 +6,6 @@ from io import BytesIO, StringIO
 from unittest.mock import patch
 from urllib.parse import urlencode
 from django.conf import settings
-from django.core.cache.backends.locmem import LocMemCache
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.management import call_command
@@ -17,7 +16,6 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.test import APITestCase, APITransactionTestCase
-from rest_framework.throttling import ScopedRateThrottle
 
 from apps.authentication.models import DeliveryPartnerProfile
 from apps.festivals.models import Festival
@@ -2298,7 +2296,7 @@ class DeliveryTrackingAPITests(ReviewedCheckoutRequests, APITestCase):
         call_command('seed_riders', stdout=out1)
         self.assertEqual(DeliveryPartnerProfile.objects.count(), 3)
         self.assertTrue(User.objects.get(username='rider_damak').is_delivery_partner)
-        self.assertTrue(User.objects.get(username='rider_damak').check_password('RiderPass123!'))
+        self.assertTrue(User.objects.get(username='rider_damak').check_password(settings.DEMO_SEED_PASSWORD))
 
         out2 = StringIO()
         call_command('seed_riders', stdout=out2)
@@ -2857,11 +2855,19 @@ class DeliveryTrackingAPITests(ReviewedCheckoutRequests, APITestCase):
         self.client.force_authenticate(rider)
         self.assertEqual(self.client.post(reverse('orders:order-rider-pickup', args=[order.pk])).status_code, 200)
         complete = reverse('orders:order-rider-deliver', args=[order.pk])
-        for payload in ({}, {'otp': '427'}, {'otp': '०४२७'}, {'otp': ' 0427'}, {'otp': '0042'}):
+        for body in (['otp'], 'otp', 1234, None):
+            with self.subTest(body=body):
+                self.assertEqual(self.client.post(
+                    complete, data=json.dumps(body), content_type='application/json',
+                ).status_code, 400)
+        order.refresh_from_db()
+        self.assertEqual(order.delivery_pin_failures, [])
+        for payload in ({}, {'otp': '427'}, {'otp': 1234}, {'otp': '०४२७'}, {'otp': ' 0427'}, {'otp': '0042'}):
             with self.subTest(payload=payload):
                 self.assertEqual(self.client.post(complete, payload, format='json').status_code, 400)
         order.refresh_from_db()
         self.assertEqual(order.status, Order.Status.OUT_FOR_DELIVERY)
+        self.assertEqual(len(order.delivery_pin_failures), 1)
         self.assertEqual(order.items.get().reservation_state, 'reserved')
         self.assertEqual(self.client.post(complete, {'otp': '0427'}, format='json').status_code, 200)
         self.assertEqual(order.items.get().reservation_state, 'consumed')
@@ -2882,19 +2888,23 @@ class DeliveryTrackingAPITests(ReviewedCheckoutRequests, APITestCase):
         self.client.force_authenticate(rider)
         self.assertEqual(self.client.post(reverse('orders:order-rider-pickup', args=[order.pk])).status_code, 200)
         complete = reverse('orders:order-rider-deliver', args=[order.pk])
-        private_cache = LocMemCache('delivery-throttle-regression', {})
-        private_cache.clear()
-        with (
-            patch.object(ScopedRateThrottle, 'cache', private_cache),
-            patch.object(ScopedRateThrottle, 'THROTTLE_RATES', {'delivery_pin': '2/minute'}),
-        ):
-            for _ in range(2):
-                rejected = self.client.post(complete, {'otp': '1122'}, format='json')
-                self.assertEqual(rejected.status_code, 400)
-                self.assertNotIn('1122', rejected.content.decode())
-            result = self.client.post(complete, {'otp': '3176', 'cod_collected': True}, format='json')
-            self.assertEqual(result.status_code, 429)
-            self.assertGreater(int(result.headers['Retry-After']), 0)
+        now = timezone.now()
+        for index in range(5):
+            with patch('apps.orders.views.timezone.now', return_value=now + timedelta(minutes=index * 2)):
+                rejected = self.client.post(complete, {'otp': '1122', 'cod_collected': True}, format='json')
+            self.assertEqual(rejected.status_code, 400)
+            self.assertNotIn('1122', rejected.content.decode())
+        with patch('apps.orders.views.timezone.now', return_value=now + timedelta(minutes=14, seconds=59)):
+            blocked = self.client.post(complete, {'otp': '3176', 'cod_collected': True}, format='json')
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(blocked.headers['Retry-After'], '1')
+        order.refresh_from_db()
+        self.assertEqual(len(order.delivery_pin_failures), 5)
+        with patch('apps.orders.views.timezone.now', return_value=now + timedelta(minutes=15)):
+            self.assertEqual(self.client.post(complete, {'otp': '1122', 'cod_collected': True}, format='json').status_code, 400)
+            blocked_again = self.client.post(complete, {'otp': '3176', 'cod_collected': True}, format='json')
+        self.assertEqual(blocked_again.status_code, 429)
+        self.assertEqual(blocked_again.headers['Retry-After'], '120')
         order.refresh_from_db()
         self.assertEqual(order.status, Order.Status.OUT_FOR_DELIVERY)
         self.assertFalse(order.is_paid)

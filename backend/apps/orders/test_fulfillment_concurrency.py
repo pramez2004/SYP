@@ -20,12 +20,16 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.authentication.models import DeliveryPartnerProfile
+from apps.authentication.rate_limits import timestamp_us
 from apps.marketplace.models import Category, Product, Shop
 from .models import CartItem, CartState, Checkout, Order, OrderItem, OrderTrackingEvent, PaymentReconciliationReceipt, PaymentTransaction
 from .payments import generate_esewa_signature
 from .test_payment_settlement_concurrency import (
     ORDERS_CHECKOUT, ORDERS_FULFILLMENT, ORDERS_WALLET, TIMEOUT, _new_db_session,
 )
+
+ORDERS_TRACKING = ('orders', '0008_order_rider_location')
+ORDERS_PIN = ('orders', '0009_delivery_pin_attempts')
 
 
 @skipUnless(connection.vendor == 'postgresql', 'Requires independent PostgreSQL row locks')
@@ -204,6 +208,95 @@ class FulfillmentPostgresTests(TransactionTestCase):
         self.assertEqual(delivery.actor_id, self.rider.pk)
         self.assertIn('collection confirmed', delivery.description)
 
+    def prepare_courier_order(self, *, picked_up=True):
+        order = self.checkout()
+        self.assertEqual(self.transition(order, 'confirmed'), 200)
+        self.assertEqual(self.transition(order, 'packed'), 200)
+        self.assertEqual(self.post(self.seller, 'order-assign-rider', order.pk, {'rider_id': self.rider.pk}).status_code, 200)
+        if picked_up:
+            self.assertEqual(self.post(self.rider, 'order-rider-pickup', order.pk).status_code, 200)
+        order.refresh_from_db()
+        return order
+
+    def post_pin(self, rider, order, pin=None):
+        return self.post(rider, 'order-rider-deliver', order.pk, {
+            'otp': order.delivery_otp if pin is None else pin, 'cod_collected': True,
+        }).status_code
+
+    def test_reassignment_fences_previous_rider_pin_and_retains_order_budget(self):
+        order = self.prepare_courier_order(picked_up=False)
+        replacement = get_user_model().objects.create_user(
+            username='replacement-rider', email='replacement-rider@example.invalid', role='delivery',
+        )
+        DeliveryPartnerProfile.objects.create(user=replacement, city='Damak', is_available=True)
+        synthetic_history = [timestamp_us(timezone.now() - timedelta(minutes=2))]
+        Order.objects.filter(pk=order.pk).update(delivery_pin_failures=synthetic_history)
+
+        def reassign():
+            return self.post(
+                self.seller, 'order-assign-rider', order.pk, {'rider_id': replacement.pk},
+            ).status_code
+
+        self.assertEqual(self.race(reassign, lambda: self.post_pin(self.rider, order)), (200, 403))
+        order.refresh_from_db()
+        self.assertEqual(order.delivery_partner_id, replacement.pk)
+        self.assertEqual(order.delivery_pin_failures, synthetic_history)
+        self.assertEqual(self.post_pin(replacement, order), 400)  # Pickup still required.
+        self.assertEqual(self.post(replacement, 'order-rider-pickup', order.pk).status_code, 200)
+        self.assertEqual(self.post_pin(replacement, order), 200)
+        self.assert_state(order, 'delivered', 'consumed', 8)
+
+    def test_valid_pin_wins_against_cancellation_after_pickup(self):
+        order = self.prepare_courier_order()
+        self.assertEqual(self.race(lambda: self.post_pin(self.rider, order), lambda: self.cancel(order)), (200, 400))
+        self.assert_state(order, 'delivered', 'consumed', 8)
+        self.assertEqual(order.delivery_pin_failures, [])
+        self.assertTrue(order.is_paid)
+        self.assertEqual(order.tracking_events.filter(event_type='delivered').count(), 1)
+
+    def test_cancellation_wins_against_ineligible_pin_before_assignment(self):
+        order = self.checkout()
+        self.assertEqual(self.race(lambda: self.cancel(order), lambda: self.post_pin(self.rider, order, '0192')), (200, 403))
+        self.assert_state(order, 'cancelled', 'released', 10)
+        self.assertEqual(order.delivery_pin_failures, [])
+        self.assertFalse(order.is_paid)
+        self.assertFalse(order.tracking_events.filter(event_type='delivered').exists())
+
+    def test_valid_pin_handoff_failure_rolls_back_without_charging_the_budget(self):
+        order = self.prepare_courier_order()
+        past = [timestamp_us(timezone.now() - timedelta(minutes=2))]
+        Order.objects.filter(pk=order.pk).update(delivery_pin_failures=past)
+        with patch('apps.orders.views.create_tracking_event', side_effect=RuntimeError('synthetic handoff event failure')):
+            self.assertEqual(self.post_pin(self.rider, order), 500)
+        self.assert_state(order, 'out_for_delivery', 'reserved', 8)
+        self.assertEqual(order.delivery_pin_failures, past)
+        self.assertFalse(order.is_paid)
+        self.assertIsNone(order.delivered_at)
+        self.assertFalse(order.tracking_events.filter(event_type='delivered').exists())
+        self.assertEqual(self.post_pin(self.rider, order), 200)
+        self.assert_state(order, 'delivered', 'consumed', 8)
+        self.assertEqual(order.delivery_pin_failures, past)
+        self.assertEqual(order.tracking_events.filter(event_type='delivered').count(), 1)
+
+    def test_final_incorrect_pin_wins_against_valid_pin_across_independent_workers(self):
+        order = self.prepare_courier_order()
+        now = timezone.now()
+        past = [timestamp_us(now - timedelta(minutes=minute)) for minute in (8, 6, 4, 2)]
+        Order.objects.filter(pk=order.pk).update(delivery_pin_failures=past)
+
+        def deliver(code):
+            return self.post(self.rider, 'order-rider-deliver', order.pk, {
+                'otp': code, 'cod_collected': True,
+            }).status_code
+
+        wrong = '0000' if order.delivery_otp != '0000' else '0001'
+        self.assertEqual(self.race(lambda: deliver(wrong), lambda: deliver(order.delivery_otp)), (400, 429))
+        self.assert_state(order, 'out_for_delivery', 'reserved', 8)
+        self.assertFalse(order.is_paid)
+        self.assertEqual(order.delivery_pin_failures[:4], past)
+        self.assertEqual(len(order.delivery_pin_failures), 5)
+        self.assertFalse(order.tracking_events.filter(event_type='delivered').exists())
+
     def test_receipt_wins_against_fulfillment(self):
         order, attempt = self.wallet_order()
         with patch('apps.orders.payments._http_json_request', return_value=self.proof(attempt)):
@@ -317,6 +410,30 @@ class ReservationMigrationPostgresTests(TransactionTestCase):
         executor = MigrationExecutor(connection)
         executor.migrate(executor.loader.graph.leaf_nodes())
         super().tearDown()
+
+    def test_pin_history_migration_defaults_for_historical_orders_and_refuses_history_loss(self):
+        history = self.migrate(ORDERS_TRACKING)
+        historical_orders = history.get_model('orders', 'Order').objects
+        user = get_user_model().objects.create_user(username='pin-history', email='pin-history@example.invalid')
+        shop = Shop.objects.create(owner=user, city='Damak', name='PIN History Shop')
+        fixture = {
+            'customer_id': user.pk, 'shop_id': shop.pk, 'subtotal': 10, 'total': 10, 'delivery_otp': '0042',
+        }
+        before = historical_orders.create(**fixture)
+        current = self.migrate(ORDERS_PIN).get_model('orders', 'Order').objects
+        after = historical_orders.create(**fixture)
+        for order_id in (before.pk, after.pk):
+            order = current.get(pk=order_id)
+            self.assertEqual(order.delivery_pin_failures, [])
+            self.assertEqual(order.delivery_otp, '0042')
+
+        failures = [timestamp_us(timezone.now())]
+        current.filter(pk=before.pk).update(delivery_pin_failures=failures)
+        with self.assertRaisesMessage(IrreversibleError, 'Order delivery PIN failure history must be preserved'):
+            self.migrate(ORDERS_TRACKING)
+        self.assertIn(ORDERS_PIN, MigrationRecorder(connection).applied_migrations())
+        self.assertEqual(current.get(pk=before.pk).delivery_pin_failures, failures)
+        self.assertEqual(current.get(pk=after.pk).delivery_pin_failures, [])
 
     def test_forward_preserves_unknown_history_and_reverse_refuses_evidence(self):
         before = self.migrate(ORDERS_WALLET)

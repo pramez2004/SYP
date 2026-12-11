@@ -52,11 +52,19 @@ class Checkout(models.Model):
         return str(self.key)
 
 
+class OrderManager(models.Manager):
+    def get_queryset(self):
+        # Only locked handoff verification needs the private attempt history.
+        return super().get_queryset().defer('delivery_pin_failures')
+
+
 class Order(models.Model):
     """
     A customer order for puja items.
     Supports Cash on Delivery (COD), eSewa ePay v2, and Khalti KPG-2.
     """
+
+    objects = OrderManager()
 
     class Status(models.TextChoices):
         PLACED = 'placed', 'Placed'
@@ -160,6 +168,9 @@ class Order(models.Model):
     picked_up_at = models.DateTimeField(null=True, blank=True)
     estimated_delivery_at = models.DateTimeField(null=True, blank=True)
     delivery_otp = models.CharField(max_length=6, blank=True, default='')
+    delivery_pin_failures = models.JSONField(
+        default=list, db_default=models.Value([], output_field=models.JSONField()), editable=False,
+    )
 
     # Timestamps
     placed_at = models.DateTimeField(auto_now_add=True)

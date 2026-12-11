@@ -53,12 +53,11 @@ cd backend
 source venv/bin/activate
 python manage.py migrate
 python manage.py seed_data                # idempotent: seeds 36 Nepali festivals across 10 traditions
-python manage.py seed_marketplace         # idempotent: seeds 6 categories, 3 verified shops, 10 products, links puja items
 python manage.py seed_rituals             # idempotent: seeds 14 occasion-based Nepali life rituals (Nwaran, Pasni, etc.)
 python manage.py createsuperuser          # creates an ADMIN (role is set automatically)
 python manage.py runserver 0.0.0.0:8000   # listen on LAN so a phone on WiFi can connect
 ```
-If testing from a physical phone on WiFi, add your Mac's LAN IP (or `*`) to `ALLOWED_HOSTS` in `backend/.env` (for example `ALLOWED_HOSTS=localhost,127.0.0.1,192.168.1.100`).
+If testing from a physical phone on WiFi, add your Mac's LAN IP to `ALLOWED_HOSTS` in `backend/.env` (for example `ALLOWED_HOSTS=localhost,127.0.0.1,192.168.1.100`).
 
 #### Optional AI Setup (Groq + Offline Fallback)
 The **Chaad Baad AI Suite** (`apps.ai_assistant`) uses Groq's OpenAI-compatible REST endpoint (`https://api.groq.com/openai/v1/chat/completions`) via Python stdlib `urllib.request`, with full offline database fallbacks when `GROQ_API_KEY` is blank or unreachable. Add these keys to `backend/.env` (see `backend/.env.example`):
@@ -69,14 +68,44 @@ GROQ_TEXT_MODEL=openai/gpt-oss-120b
 GROQ_VISION_MODEL=meta-llama/llama-4-scout-17b-16e-instruct
 ```
 
-#### Demo Seller Accounts (`seed_marketplace`)
-Running `python manage.py seed_marketplace` creates 3 verified demo seller accounts and shops across Koshi Province cities (all use password `SellerPass123!`):
+#### Isolated LAN demo
 
-| Username | Email | City | Shop Name |
-|---|---|---|---|
-| `seller_damak` | `seller.damak@chaadbaad.np` | Damak | Damak Puja Bhandar |
-| `seller_birtamod` | `seller.birtamod@chaadbaad.np` | Birtamod | Birtamod Sanskar Samagri |
-| `seller_itahari` | `seller.itahari@chaadbaad.np` | Itahari | Itahari Utsav Emporium |
+Use a dedicated synthetic database for demo accounts. Enable `DEBUG` and
+`ISOLATED_DEMO` and supply a synthetic `DEMO_SEED_PASSWORD` through local
+configuration. Then run `python manage.py seed_marketplace`,
+`python manage.py seed_riders` or `python manage.py seed_pandits` as needed.
+The app uses ordinary LAN login. The indoor GPS simulator uses the existing assignment and location checks.
+Completing delivery still requires the buyer PIN and, for COD, cash confirmation.
+
+#### Password-reset delivery
+
+Set a dedicated high-entropy `OTP_VERIFIER_KEY` through the existing secret
+channel, separate from the Django and JWT keys. Configure the approved SMTP
+provider. Recovery acknowledgements are generic. The backend keeps the OTP
+and recipient in worker memory during delivery, while PostgreSQL stores the
+keyed verifier and dispatch state. A missing safe mail configuration disables
+recovery delivery. Rotating the verifier key requires a coordinated restart
+of web and worker processes and a fresh code request for in-flight recovery.
+
+Run `python manage.py dispatch_reset_email --once` for a bounded local batch.
+Use synthetic accounts and a private synthetic mail sink for a LAN reset demo.
+Isolated tests use mocked delivery in the guarded Django test process.
+
+The proposed production Compose service runs
+`python manage.py dispatch_reset_email --watch` using the compatible pinned
+backend image and existing network. Set `RESET_WORKER_IMAGE`,
+`RESET_WORKER_NETWORK`, and `RESET_WORKER_ENV_FILE` to the approved deployment
+values. Choose a non-root `RESET_WORKER_UID_GID` compatible with the image.
+Verify the runtime user, code working directory, database and SMTP
+connectivity, monitoring, and the trusted peer boundary before enabling it.
+[Reset email worker Compose example](deploy/reset-email-worker.compose.example.yml)
+
+The approved cutover requires a compatible mobile client and coordinated
+schema and application activation. Tokens issued before account revisions
+were introduced require sign-in. An older reset client must update before
+submitting the required challenge ID. Check the migration and rollback
+restrictions before rollout.
+[CB-SEC-004 rollout record](docs/tasks/CB-SEC-004-authentication-otp-hardening.md)
 
 ### 2. Mobile (Expo)
 ```bash
@@ -106,14 +135,15 @@ The testing guide covers individual tests, SQLite isolation, and the optional na
 - **Registration:** anyone can register as `customer` or `seller`. The `admin`
   role can never be chosen at registration; admins come from `createsuperuser`
   or from another admin.
-- **Login:** `POST /api/token/` returns a short-lived access token (60 min) and a
-  refresh token (7 days). Send `Authorization: Bearer <access>` on requests.
-  Login is rate limited.
-- **Logout:** the refresh token is blacklisted on the server and cannot be reused.
-- **Passwords:** hashed by Django (PBKDF2) and checked by Django's validators.
-  Change password needs the old password. Reset uses a one-time token
-  (Django `default_token_generator`); in development the email is printed to the
-  console.
+- **Login:** `POST /api/token/` issues an access token (15 minutes in
+  production, 60 minutes in debug) and a rotating refresh token (7 days).
+  Login uses shared source and identity limits.
+- **Logout:** the server revokes the submitted owned refresh token. An issued
+  access token can remain valid until its expiry.
+- **Passwords:** Django validates and hashes passwords. Password changes and
+  successful resets invalidate previous access and refresh authorization.
+  Reset confirmation requires email, the opaque challenge ID, and the
+  six-digit OTP. Public acknowledgement means the request was received.
 - **Roles and permissions:** every user has one role. Endpoints are protected with
   permission classes (`IsCustomer`, `IsSeller`, `IsAdminUser`). Deny by default:
   all endpoints need a login unless marked public.
@@ -127,8 +157,8 @@ The testing guide covers individual tests, SQLite isolation, and the optional na
 | POST | `/api/auth/logout/` | Blacklist refresh token | Logged in |
 | GET/PATCH | `/api/auth/profile/` | View / update own profile | Logged in |
 | POST | `/api/auth/change-password/` | Change own password | Logged in |
-| POST | `/api/auth/password-reset/` | Request 6-digit reset OTP email (always returns 200) | Public |
-| POST | `/api/auth/password-reset/confirm/` | Set new password with email + 6-digit OTP | Public |
+| POST | `/api/auth/password-reset/` | Request a reset challenge (generic acknowledgement, source throttled) | Public |
+| POST | `/api/auth/password-reset/confirm/` | Set new password with email, challenge ID and six-digit OTP | Public |
 | GET | `/api/auth/permissions/` | My role and permissions | Logged in |
 | GET | `/api/auth/users/` | List users | Admin |
 | GET/PATCH | `/api/auth/users/{id}/` | View user; change role or activate/deactivate | Admin |

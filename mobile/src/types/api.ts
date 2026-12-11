@@ -814,8 +814,16 @@ export interface PasswordResetRequestPayload {
   email: string;
 }
 
+export interface PasswordResetChallenge {
+  detail: string;
+  challenge_id: string;
+  expires_at: string;
+  resend_after: string;
+}
+
 export interface PasswordResetConfirmPayload {
   email: string;
+  challenge_id: string;
   otp: string;
   new_password: string;
   new_password2: string;

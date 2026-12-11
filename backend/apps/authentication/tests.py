@@ -1,14 +1,26 @@
 from datetime import timedelta
+from threading import Event
+from unittest.mock import MagicMock, patch
 import re
+import smtplib
 
+from django.contrib.admin.utils import quote
 from django.urls import reverse
 from django.core import mail
+from django.core.management import call_command
+from django.db import transaction
+from django.test import override_settings
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 
-from .models import PasswordResetOTP
+from .models import AuthRateBucket, PasswordResetChallenge, RecoveryIdentity
+from .recovery import (
+    INVALID_PROOF, STATE, claim_delivery, dispatch_claim, maintain_dispatch, reserve_retry, schedule_retry,
+)
+from .session_tokens import lock_accounts, revoke_refresh_tokens
 
 User = get_user_model()
 
@@ -175,11 +187,8 @@ class AuthenticationTests(APITestCase):
         blacklisted_refresh_res = self.client.post(self.refresh_url, {'refresh': active_refresh})
         self.assertIn(blacklisted_refresh_res.status_code, [status.HTTP_400_BAD_REQUEST, status.HTTP_401_UNAUTHORIZED])
 
-    def test_login_with_username_or_email_and_distinct_errors(self):
-        """
-        Login accepts case-insensitive username or email and returns distinct 401 messages
-        and error codes for unknown accounts, deactivated accounts, and wrong passwords.
-        """
+    def test_login_with_username_or_email_and_uniform_errors(self):
+        """Login accepts case-insensitive aliases and avoids disclosing account state."""
         User.objects.create_user(
             username='RamShrestha',
             email='Ram.Shrestha@Test.com',
@@ -217,261 +226,155 @@ class AuthenticationTests(APITestCase):
         })
         self.assertEqual(res_email_upper.status_code, status.HTTP_200_OK)
 
-        # 3. Wrong password returns distinct 401 + code='incorrect_password'
-        res_bad_pw = self.client.post(self.login_url, {
-            'username': 'ram.shrestha@test.com',
-            'password': 'WrongPassword999!',
-        })
-        self.assertEqual(res_bad_pw.status_code, status.HTTP_401_UNAUTHORIZED)
-        self.assertEqual(
-            str(res_bad_pw.data['detail']),
-            'The password you entered is incorrect. Please try again.',
-        )
-        self.assertEqual(str(res_bad_pw.data['code']), 'incorrect_password')
+        expected = {'detail': 'The username, email or password is incorrect.', 'code': 'invalid_credentials'}
+        for identifier, password in (
+            ('ram.shrestha@test.com', 'WrongPassword999!'),
+            ('nonexistent@test.com', 'StrongPassword123!'),
+            ('disabled_user', 'StrongPassword123!'),
+            ('DISABLED@TEST.COM', 'StrongPassword123!'),
+        ):
+            response = self.client.post(self.login_url, {'username': identifier, 'password': password})
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual(response.data, expected)
 
-        # 4. Unknown identifier returns distinct 401 + code='account_not_found'
-        res_unknown = self.client.post(self.login_url, {
-            'username': 'nonexistent@test.com',
-            'password': 'StrongPassword123!',
-        })
-        self.assertEqual(res_unknown.status_code, status.HTTP_401_UNAUTHORIZED)
-        self.assertEqual(
-            str(res_unknown.data['detail']),
-            'No account found with that username or email.',
+    def test_login_preserves_exact_unicode_username_and_username_precedence(self):
+        name_account = User.objects.create_user(
+            username='ÉVEREST', email='name-account@example.invalid',
+            password='NameAccountPassword123!',
         )
-        self.assertEqual(str(res_unknown.data['code']), 'account_not_found')
+        for identifier in (name_account.username, '  ÉVeReSt  ', 'NAME-ACCOUNT@EXAMPLE.INVALID'):
+            with self.subTest(identifier=identifier):
+                login = self.client.post(self.login_url, {
+                    'username': identifier, 'password': 'NameAccountPassword123!',
+                })
+                self.assertEqual(login.status_code, 200)
+        shared = 'shared-alias@example.invalid'
+        User.objects.create_user(username=shared, email='other-name@example.invalid', password='NameAccountPassword123!')
+        User.objects.create_user(username='EmailOwner', email=shared, password='EmailAccountPassword123!')
+        for identifier, password, expected in (
+            (shared.upper(), 'NameAccountPassword123!', 200),
+            (shared.upper(), 'EmailAccountPassword123!', 401),
+            ('EMAILOWNER', 'EmailAccountPassword123!', 200),
+        ):
+            with self.subTest(identifier=identifier, expected=expected):
+                login = self.client.post(self.login_url, {'username': identifier, 'password': password})
+                self.assertEqual(login.status_code, expected)
 
-        # 5. Deactivated account (by username or email) returns distinct 401 + code='account_inactive'
-        for ident in ('disabled_user', 'DISABLED@TEST.COM'):
-            res_inactive = self.client.post(self.login_url, {
-                'username': ident,
-                'password': 'StrongPassword123!',
-            })
-            self.assertEqual(res_inactive.status_code, status.HTTP_401_UNAUTHORIZED)
-            self.assertEqual(
-                str(res_inactive.data['detail']),
-                'This account has been deactivated. Please contact support.',
-            )
-            self.assertEqual(str(res_inactive.data['code']), 'account_inactive')
+    def issue(self, email, *, at=None):
+        if at is None:
+            return self.client.post(self.password_reset_url, {'email': email})
+        with patch('apps.authentication.recovery.timezone.now', return_value=at):
+            return self.client.post(self.password_reset_url, {'email': email})
+
+    def confirm(self, email, challenge_id, code, *, at=None, password='BrandNewPassword123!', confirmation=None):
+        payload = {
+            'email': email, 'challenge_id': challenge_id, 'otp': code,
+            'new_password': password, 'new_password2': password if confirmation is None else confirmation,
+        }
+        if at is None:
+            return self.client.post(self.password_reset_confirm_url, payload)
+        with patch('apps.authentication.recovery.timezone.now', return_value=at):
+            return self.client.post(self.password_reset_confirm_url, payload)
 
     def test_password_reset_request_and_confirm_flow(self):
-        """
-        Requesting reset sends 6-digit hashed OTP email (and HTML part).
-        Non-existent email still returns 200 (prevents user enumeration).
-        Requesting again invalidates previous unused OTP.
-        Valid OTP resets password, marks OTP used, and rejects reuse / weak passwords.
-        """
-        user = User.objects.create_user(
-            username='reset_user',
-            email='resetme@test.com',
-            password='OldPassword123!',
-        )
+        user = User.objects.create_user(username='reset_user', email='resetme@test.com', password='OldPassword123!')
+        now = timezone.now()
 
-        # 1. Non-existent email returns 200 without sending email
-        nonexistent_res = self.client.post(self.password_reset_url, {'email': 'nobody@test.com'})
-        self.assertEqual(nonexistent_res.status_code, status.HTTP_200_OK)
-        self.assertIn('detail', nonexistent_res.data)
+        unknown = self.issue('nobody@test.com', at=now)
+        first = self.issue('ResetMe@test.com', at=now)
+        self.assertEqual(unknown.status_code, 200)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual({**unknown.data, 'challenge_id': first.data['challenge_id']}, first.data)
+        self.assertEqual(unknown.headers['Cache-Control'], first.headers['Cache-Control'])
         self.assertEqual(len(mail.outbox), 0)
-
-        # 2. First OTP request returns 200 and emails 6-digit code
-        res1 = self.client.post(self.password_reset_url, {'email': 'ResetMe@test.com'})
-        self.assertEqual(res1.status_code, status.HTTP_200_OK)
+        call_command('dispatch_reset_email', '--once')
         self.assertEqual(len(mail.outbox), 1)
-        first_otp = _extract_otp(mail.outbox[0].body)
-        self.assertRegex(first_otp, r'^\d{6}$')
+        first_code = _extract_otp(mail.outbox[0].body)
+        self.assertRegex(first_code, r'^[0-9]{6}$')
+        first_record = PasswordResetChallenge.objects.get(pk=first.data['challenge_id'])
+        self.assertNotEqual(first_record.verifier, first_code)
+        self.assertTrue(first_record.active)
 
-        first_record = PasswordResetOTP.objects.get(user=user)
-        self.assertNotEqual(first_record.code_hash, first_otp)
-        self.assertFalse(first_record.is_used)
-
-        # 3. Requesting another OTP after 60s cooldown invalidates previous unused OTP
-        PasswordResetOTP.objects.filter(user=user).update(
-            created_at=timezone.now() - timedelta(seconds=61)
-        )
-        res2 = self.client.post(self.password_reset_url, {'email': 'resetme@test.com'})
-        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        second = self.issue(user.email, at=now + timedelta(seconds=60))
+        self.assertEqual(second.status_code, 200)
+        self.assertNotEqual(first.data['challenge_id'], second.data['challenge_id'])
+        call_command('dispatch_reset_email')
         self.assertEqual(len(mail.outbox), 2)
         first_record.refresh_from_db()
-        self.assertTrue(first_record.is_used)
-
-        otp = _extract_otp(mail.outbox[1].body)
-        self.assertRegex(otp, r'^\d{6}$')
-
-        # Old invalidated OTP rejected
-        old_otp_res = self.client.post(self.password_reset_confirm_url, {
-            'email': 'resetme@test.com',
-            'otp': first_otp,
-            'new_password': 'BrandNewPassword123!',
-            'new_password2': 'BrandNewPassword123!',
-        })
-        # If first_otp happened to collide by 1-in-1M, test guarantees distinctness on active record only when different
-        if first_otp != otp:
-            self.assertEqual(old_otp_res.status_code, status.HTTP_400_BAD_REQUEST)
-
-        # 4. Confirm with non-6-digit OTP -> 400
-        bad_fmt_res = self.client.post(self.password_reset_confirm_url, {
-            'email': 'resetme@test.com',
-            'otp': '12ab',
-            'new_password': 'BrandNewPassword123!',
-            'new_password2': 'BrandNewPassword123!',
-        })
-        self.assertEqual(bad_fmt_res.status_code, status.HTTP_400_BAD_REQUEST)
-
-        # 5. Confirm with mismatched or weak passwords -> 400
-        mismatch_res = self.client.post(self.password_reset_confirm_url, {
-            'email': 'resetme@test.com',
-            'otp': otp,
-            'new_password': 'BrandNewPassword123!',
-            'new_password2': 'WrongMatch123!',
-        })
-        self.assertEqual(mismatch_res.status_code, status.HTTP_400_BAD_REQUEST)
-
-        weak_res = self.client.post(self.password_reset_confirm_url, {
-            'email': 'resetme@test.com',
-            'otp': otp,
-            'new_password': '123',
-            'new_password2': '123',
-        })
-        self.assertEqual(weak_res.status_code, status.HTTP_400_BAD_REQUEST)
-
-        # 6. Confirm with valid email and 6-digit OTP -> 200
-        confirm_res = self.client.post(self.password_reset_confirm_url, {
-            'email': 'resetme@test.com',
-            'otp': otp,
-            'new_password': 'BrandNewPassword123!',
-            'new_password2': 'BrandNewPassword123!',
-        })
-        self.assertEqual(confirm_res.status_code, status.HTTP_200_OK)
-
-        # Reusing the same OTP fails
-        reuse_res = self.client.post(self.password_reset_confirm_url, {
-            'email': 'resetme@test.com',
-            'otp': otp,
-            'new_password': 'AnotherPassword123!',
-            'new_password2': 'AnotherPassword123!',
-        })
-        self.assertEqual(reuse_res.status_code, status.HTTP_400_BAD_REQUEST)
-
-        # 7. Verify user can log in with new password and old password fails
-        login_res = self.client.post(self.login_url, {
-            'username': 'reset_user',
-            'password': 'BrandNewPassword123!',
-        })
-        self.assertEqual(login_res.status_code, status.HTTP_200_OK)
-
-        old_login = self.client.post(self.login_url, {
-            'username': 'reset_user',
-            'password': 'OldPassword123!',
-        })
-        self.assertEqual(old_login.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertFalse(first_record.active)
+        code = _extract_otp(mail.outbox[1].body)
+        self.assertRegex(code, r'^[0-9]{6}$')
+        self.assertNotEqual(first_code, code)
+        self.assertEqual(self.confirm(user.email, first_record.pk, first_code).status_code, 400)
+        for value, secret, confirmation in (
+            ('12ab', 'BrandNewPassword123!', None),
+            (code, 'BrandNewPassword123!', 'WrongMatch123!'),
+            (code, '123', None),
+        ):
+            self.assertEqual(self.confirm(
+                user.email, second.data['challenge_id'], value, password=secret, confirmation=confirmation,
+            ).status_code, 400)
+        self.assertEqual(self.confirm(user.email, second.data['challenge_id'], code).status_code, 200)
+        self.assertEqual(self.confirm(user.email, second.data['challenge_id'], code).status_code, 400)
+        self.assertEqual(self.client.post(self.login_url, {
+            'username': user.username, 'password': 'BrandNewPassword123!',
+        }).status_code, 200)
+        self.assertEqual(self.client.post(self.login_url, {
+            'username': user.username, 'password': 'OldPassword123!',
+        }).status_code, 401)
 
     def test_password_reset_otp_lockout_and_expiry(self):
-        """
-        Verify wrong OTP attempts increment attempts and lock out at 5 failed attempts,
-        and expired OTPs are rejected.
-        """
-        user = User.objects.create_user(
-            username='lockout_user',
-            email='lockout@test.com',
-            password='OldPassword123!',
-        )
-        self.client.post(self.password_reset_url, {'email': 'lockout@test.com'})
-        valid_otp = _extract_otp(mail.outbox[0].body)
-        wrong_otp = '999999' if valid_otp != '999999' else '888888'
-
-        record = PasswordResetOTP.objects.get(user=user)
-        for expected_attempt in range(1, 5):
-            res = self.client.post(self.password_reset_confirm_url, {
-                'email': 'lockout@test.com',
-                'otp': wrong_otp,
-                'new_password': 'NewPassword123!',
-                'new_password2': 'NewPassword123!',
-            })
-            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        user = User.objects.create_user(username='lockout', email='lockout@test.com', password='OldPassword123!')
+        now = timezone.now()
+        issue = self.issue(user.email, at=now)
+        record = PasswordResetChallenge.objects.get(pk=issue.data['challenge_id'])
+        call_command('dispatch_reset_email')
+        valid = _extract_otp(mail.outbox[0].body)
+        wrong = '999999' if valid != '999999' else '888888'
+        for count in range(1, 6):
+            response = self.confirm(user.email, record.pk, wrong)
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.data, {'detail': INVALID_PROOF})
             record.refresh_from_db()
-            self.assertEqual(record.attempts, expected_attempt)
-            self.assertFalse(record.is_used)
+            self.assertEqual(record.failures, count)
+            self.assertEqual(record.active, count < 5)
+        self.assertEqual(self.confirm(user.email, record.pk, valid).status_code, 400)
 
-        # 5th failed attempt locks out OTP
-        lock_res = self.client.post(self.password_reset_confirm_url, {
-            'email': 'lockout@test.com',
-            'otp': wrong_otp,
-            'new_password': 'NewPassword123!',
-            'new_password2': 'NewPassword123!',
-        })
-        self.assertEqual(lock_res.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('Too many failed attempts', lock_res.data['detail'])
-        record.refresh_from_db()
-        self.assertEqual(record.attempts, 5)
-        self.assertTrue(record.is_used)
-
-        # Even valid OTP is now rejected
-        post_lock_res = self.client.post(self.password_reset_confirm_url, {
-            'email': 'lockout@test.com',
-            'otp': valid_otp,
-            'new_password': 'NewPassword123!',
-            'new_password2': 'NewPassword123!',
-        })
-        self.assertEqual(post_lock_res.status_code, status.HTTP_400_BAD_REQUEST)
-
-        # Expired OTP rejected
-        self.client.post(self.password_reset_url, {'email': 'lockout@test.com'})
-        fresh_otp = _extract_otp(mail.outbox[1].body)
-        fresh_record = PasswordResetOTP.objects.filter(user=user, is_used=False).first()
-        fresh_record.expires_at = timezone.now() - timedelta(minutes=1)
-        fresh_record.save(update_fields=['expires_at'])
-
-        expired_res = self.client.post(self.password_reset_confirm_url, {
-            'email': 'lockout@test.com',
-            'otp': fresh_otp,
-            'new_password': 'NewPassword123!',
-            'new_password2': 'NewPassword123!',
-        })
-        self.assertEqual(expired_res.status_code, status.HTTP_400_BAD_REQUEST)
+        fresh = self.issue(user.email, at=now + timedelta(seconds=60))
+        call_command('dispatch_reset_email')
+        new_code = _extract_otp(mail.outbox[-1].body)
+        expired_time = now + timedelta(minutes=11)
+        self.assertEqual(self.confirm(user.email, fresh.data['challenge_id'], new_code, at=expired_time).status_code, 400)
+        user.refresh_from_db()
+        self.assertTrue(user.check_password('OldPassword123!'))
 
     def test_password_reset_email_content_and_smtp_failure_handling(self):
-        """
-        Verify reset email exposes Username, 6-digit Verification Code, HTML alternative,
-        and 10-minute expiry note, SMTP failures log cleanly without 500, and SSLEmailBackend works.
-        """
         import ssl
-        from unittest.mock import patch
         from config.email_backend import SSLEmailBackend
 
-        user = User.objects.create_user(
-            username='sita_reset',
-            email='sita.reset@test.com',
-            password='OldPassword123!',
-            first_name='Sita',
-            last_name='Thapa',
-        )
-
-        res = self.client.post(self.password_reset_url, {'email': 'sita.reset@test.com'})
-        self.assertEqual(res.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(mail.outbox), 1)
-
+        user = User.objects.create_user(username='sita_reset', email='sita.reset@test.com')
+        now = timezone.now()
+        self.assertEqual(self.issue(user.email, at=now).status_code, 200)
+        call_command('dispatch_reset_email')
         sent = mail.outbox[0]
         self.assertIn('Password Reset Code', sent.subject)
         self.assertIn(f'Username: {user.username}', sent.body)
         self.assertIn('10 minutes', sent.body)
         otp = _extract_otp(sent.body)
-        self.assertRegex(otp, r'^\d{6}$')
-        self.assertTrue(len(sent.alternatives) >= 1)
+        self.assertRegex(otp, r'^[0-9]{6}$')
         self.assertIn(otp, sent.alternatives[0][0])
 
-        # SMTP outage after cooldown should log an error and still return 200 OK cleanly
-        PasswordResetOTP.objects.filter(user=user).update(
-            created_at=timezone.now() - timedelta(seconds=61)
-        )
-        with patch('apps.authentication.views.send_mail', side_effect=OSError('SMTP connection timed out')):
-            with self.assertLogs('apps.authentication.views', level='ERROR') as cm:
-                err_res = self.client.post(self.password_reset_url, {'email': 'sita.reset@test.com'})
-        self.assertEqual(err_res.status_code, status.HTTP_200_OK)
-        self.assertTrue(any('Failed to send password reset OTP email' in entry for entry in cm.output))
-
-        # Custom SSL backend returns an SSLContext cleanly
-        backend = SSLEmailBackend(fail_silently=True)
-        self.assertIsInstance(backend.ssl_context, ssl.SSLContext)
+        with patch('apps.authentication.recovery.get_connection', side_effect=OSError('private provider diagnostic')):
+            second = self.issue(user.email, at=now + timedelta(seconds=60))
+            self.assertEqual(second.status_code, 200)
+            with self.assertLogs('apps.authentication.recovery', level='WARNING') as logs:
+                call_command('dispatch_reset_email')
+        record = PasswordResetChallenge.objects.get(pk=second.data['challenge_id'])
+        self.assertEqual(record.dispatch_state, STATE.UNCERTAIN)
+        self.assertNotIn('private provider diagnostic', '\n'.join(logs.output))
+        self.assertEqual(record.delivery_attempts, 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIsInstance(SSLEmailBackend(fail_silently=True).ssl_context, ssl.SSLContext)
 
     def test_tokens_blacklisted_on_change_password_and_reset_confirm(self):
         """
@@ -524,12 +427,14 @@ class AuthenticationTests(APITestCase):
         refresh3 = login3.data['refresh']
 
         self.client.credentials()
-        self.client.post(self.password_reset_url, {'email': 'tokentest@example.com'})
+        issue = self.client.post(self.password_reset_url, {'email': 'tokentest@example.com'})
+        call_command('dispatch_reset_email')
         otp = _extract_otp(mail.outbox[-1].body)
         self.assertRegex(otp, r'^\d{6}$')
 
         reset_confirm_res = self.client.post(self.password_reset_confirm_url, {
             'email': 'tokentest@example.com',
+            'challenge_id': issue.data['challenge_id'],
             'otp': otp,
             'new_password': 'FinalPassword789!',
             'new_password2': 'FinalPassword789!',
@@ -542,35 +447,84 @@ class AuthenticationTests(APITestCase):
             [status.HTTP_400_BAD_REQUEST, status.HTTP_401_UNAUTHORIZED],
         )
 
+    def test_reset_commit_failure_rolls_back_password_credential_revision_and_consumption(self):
+        user = User.objects.create_user(
+            username='reset-rollback', email='reset-rollback@example.invalid', password='InitialPassword123!',
+        )
+        credentials = self.client.post(self.login_url, {
+            'username': user.username, 'password': 'InitialPassword123!',
+        }).data
+        handle = self.issue(user.email).data['challenge_id']
+        call_command('dispatch_reset_email')
+        code = _extract_otp(mail.outbox[0].body)
+        original_revision = user.auth_revision
+
+        def fail_after_blacklist(uid, *, using):
+            revoke_refresh_tokens(uid, using=using)
+            self.assertTrue(BlacklistedToken.objects.filter(token__user_id=uid).exists())
+            raise RuntimeError('Synthetic reset transaction failure')
+
+        with patch('apps.authentication.session_tokens.revoke_refresh_tokens', side_effect=fail_after_blacklist):
+            with self.assertRaisesMessage(RuntimeError, 'Synthetic reset transaction failure'):
+                self.confirm(user.email, handle, code)
+
+        user.refresh_from_db()
+        self.assertTrue(user.check_password('InitialPassword123!'))
+        self.assertEqual(user.auth_revision, original_revision)
+        challenge = PasswordResetChallenge.objects.get(pk=handle)
+        self.assertTrue(challenge.active)
+        self.assertIsNone(challenge.consumed_at)
+        self.assertEqual(challenge.failures, 0)
+        self.assertFalse(BlacklistedToken.objects.filter(token__user=user).exists())
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {credentials['access']}")
+        self.assertEqual(self.client.get(reverse('authentication:profile')).status_code, 200)
+        self.client.credentials()
+        self.assertEqual(self.confirm(user.email, handle, code).status_code, 200)
+        self.assertEqual(self.client.post(self.refresh_url, {'refresh': credentials['refresh']}).status_code, 401)
+
     def test_login_throttling_triggers_429(self):
-        """Verify that exceeding the login throttle rate returns 429 Too Many Requests."""
-        from rest_framework.throttling import SimpleRateThrottle
-        from rest_framework.settings import api_settings
-        from django.core.cache import cache
-        from django.conf import settings
+        for _ in range(30):
+            response = self.client.post(self.login_url, {'username': 'throttle-probe', 'password': 'wrong'})
+            self.assertEqual(response.status_code, 401)
+        blocked = self.client.post(
+            self.login_url, {'username': 'other-probe', 'password': 'wrong'},
+            HTTP_X_FORWARDED_FOR='192.0.2.50',
+        )
+        self.assertEqual(blocked.status_code, 429)
+        self.assertGreater(int(blocked.headers['Retry-After']), 0)
+        self.assertEqual(AuthRateBucket.objects.get(scope='login').count, 30)
 
-        new_rates = {**settings.REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'], 'login': '2/minute'}
-        try:
-            with self.settings(REST_FRAMEWORK={**settings.REST_FRAMEWORK, 'DEFAULT_THROTTLE_RATES': new_rates}):
-                api_settings.reload()
-                SimpleRateThrottle.THROTTLE_RATES = api_settings.DEFAULT_THROTTLE_RATES
-                cache.clear()
+    def test_profile_email_freeze_and_authorized_change_revoke_sessions(self):
+        user = User.objects.create_user(username='identity', email='identity@test.com', password='InitialPassword123!')
+        credentials = self.client.post(self.login_url, {'username': user.username, 'password': 'InitialPassword123!'}).data
+        issued = self.issue(user.email)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {credentials['access']}")
+        profile_url = reverse('authentication:profile')
+        self.assertEqual(self.client.patch(profile_url, {'city': 'Damak'}, format='json').status_code, 200)
+        refused = self.client.patch(profile_url, {'email': 'new@test.com'}, format='json')
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn('email', refused.data)
+        user.refresh_from_db()
+        self.assertEqual((user.email, user.city, user.auth_revision), ('identity@test.com', 'Damak', 1))
+        user.email = 'authorized@test.com'
+        user.save(update_fields=['email'])
+        self.assertEqual(self.client.get(profile_url).status_code, 401)
+        self.assertEqual(self.client.post(self.refresh_url, {'refresh': credentials['refresh']}).status_code, 401)
+        challenge = PasswordResetChallenge.objects.get(pk=issued.data['challenge_id'])
+        self.assertFalse(challenge.active)
 
-                # 1st attempt: 401 (invalid credentials, request counted)
-                res1 = self.client.post(self.login_url, {'username': 'test_throttle', 'password': 'wrong'})
-                self.assertEqual(res1.status_code, status.HTTP_401_UNAUTHORIZED)
-
-                # 2nd attempt: 401
-                res2 = self.client.post(self.login_url, {'username': 'test_throttle', 'password': 'wrong'})
-                self.assertEqual(res2.status_code, status.HTTP_401_UNAUTHORIZED)
-
-                # 3rd attempt exceeds 2/minute -> 429 Too Many Requests
-                res3 = self.client.post(self.login_url, {'username': 'test_throttle', 'password': 'wrong'})
-                self.assertEqual(res3.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
-        finally:
-            cache.clear()
-            api_settings.reload()
-            SimpleRateThrottle.THROTTLE_RATES = api_settings.DEFAULT_THROTTLE_RATES
+    def test_logout_rejects_foreign_refresh_without_revoking_current_access(self):
+        a = User.objects.create_user(username='a', email='a@test.com', password='InitialPassword123!')
+        b = User.objects.create_user(username='b', email='b@test.com', password='InitialPassword123!')
+        first, second = [
+            self.client.post(self.login_url, {'username': u.username, 'password': 'InitialPassword123!'}).data
+            for u in (a, b)
+        ]
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {first['access']}")
+        self.assertEqual(self.client.post(self.logout_url, {'refresh': second['refresh']}).status_code, 400)
+        self.assertEqual(self.client.post(self.refresh_url, {'refresh': second['refresh']}).status_code, 200)
+        self.assertEqual(self.client.post(self.logout_url, {'refresh': first['refresh']}).status_code, 200)
+        self.assertEqual(self.client.get(reverse('authentication:profile')).status_code, 200)
 
 
 class RoleBasedAccessTests(APITestCase):
@@ -658,6 +612,42 @@ class RoleBasedAccessTests(APITestCase):
         su = User.objects.create_superuser(username='root', email='root@example.com', password='Fest!val2083x')
         self.assertEqual(su.role, 'admin')
 
+    def test_django_admin_post_preserves_handling_of_malformed_account_ids(self):
+        actor = User.objects.create_superuser(
+            username='operator', email='operator@example.invalid', password='Synthetic-Operator-123!',
+        )
+        self.client.force_login(actor)
+        malformed = 'not-an-account'
+        with patch('apps.authentication.admin.lock_accounts', wraps=lock_accounts) as locked:
+            change = self.client.post(reverse('admin:authentication_user_change', args=[malformed]), {})
+            locked.assert_called_once_with([actor.pk])
+            locked.reset_mock()
+            password = self.client.post(reverse('admin:auth_user_password_change', args=[malformed]), {})
+            locked.assert_called_once_with([actor.pk])
+        self.assertRedirects(change, reverse('admin:index'), fetch_redirect_response=False)
+        self.assertEqual(password.status_code, 404)
+
+    def test_django_admin_post_unquotes_and_locks_the_password_change_target(self):
+        actor = User.objects.create_superuser(
+            username='operator', email='operator@example.invalid', password='Synthetic-Operator-123!',
+        )
+        self.client.force_login(actor)
+        target = self.customer
+        encoded_id = quote(f'+{target.pk}')
+        password = 'Synthetic-Updated-Password-458!'
+        with patch('apps.authentication.admin.lock_accounts', wraps=lock_accounts) as locked:
+            response = self.client.post(reverse('admin:auth_user_password_change', args=[encoded_id]), {
+                'usable_password': 'true', 'password1': password, 'password2': password,
+            })
+            locked.assert_called_once_with([actor.pk, target.pk])
+        self.assertRedirects(
+            response, reverse('admin:authentication_user_change', args=[target.pk]), fetch_redirect_response=False,
+        )
+        original_revision = target.auth_revision
+        target.refresh_from_db()
+        self.assertTrue(target.check_password(password))
+        self.assertEqual(target.auth_revision, original_revision + 1)
+
 
 class SecurityHardeningAuthTests(APITestCase):
     def setUp(self):
@@ -671,56 +661,288 @@ class SecurityHardeningAuthTests(APITestCase):
         self.confirm_url = reverse('authentication:password-reset-confirm')
 
     def test_otp_60s_cooldown_and_no_enumeration_for_unknown_email(self):
-        # First request succeeds
-        res1 = self.client.post(self.reset_url, {'email': 'sec@test.com'})
-        self.assertEqual(res1.status_code, status.HTTP_200_OK)
-
-        # Immediate second request within 60s returns 429 and logs security warning
-        with self.assertLogs('security', level='WARNING') as sec_logs:
-            res_cool = self.client.post(self.reset_url, {'email': 'sec@test.com'})
-        self.assertEqual(res_cool.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
-        self.assertTrue(any('OTP cooldown' in line for line in sec_logs.output))
-
-        # Unknown email always returns 200 (never leaks account existence)
-        res_unknown1 = self.client.post(self.reset_url, {'email': 'missing@test.com'})
-        res_unknown2 = self.client.post(self.reset_url, {'email': 'missing@test.com'})
-        self.assertEqual(res_unknown1.status_code, status.HTTP_200_OK)
-        self.assertEqual(res_unknown2.status_code, status.HTTP_200_OK)
-
-        # After 60 seconds, resend is allowed again
-        PasswordResetOTP.objects.filter(user=self.user).update(
-            created_at=timezone.now() - timedelta(seconds=61)
-        )
-        res_after = self.client.post(self.reset_url, {'email': 'sec@test.com'})
-        self.assertEqual(res_after.status_code, status.HTTP_200_OK)
+        now = timezone.now()
+        for address in (self.user.email, 'missing@test.com'):
+            with patch('apps.authentication.recovery.timezone.now', return_value=now):
+                initial = self.client.post(self.reset_url, {'email': address})
+            with patch('apps.authentication.recovery.timezone.now', return_value=now + timedelta(seconds=59)):
+                suppressed = self.client.post(self.reset_url, {'email': address})
+            self.assertEqual(initial.status_code, 200)
+            self.assertEqual(suppressed.status_code, 200)
+            self.assertEqual(initial.data, suppressed.data)
+            with patch('apps.authentication.recovery.timezone.now', return_value=now + timedelta(seconds=60)):
+                after = self.client.post(self.reset_url, {'email': address})
+            self.assertEqual(after.status_code, 200)
+            self.assertNotEqual(after.data['challenge_id'], initial.data['challenge_id'])
 
     def test_otp_lockout_logs_to_security_without_exposing_otp(self):
-        self.client.post(self.reset_url, {'email': 'sec@test.com'})
-        valid_otp = _extract_otp(mail.outbox[-1].body)
-        wrong_otp = '000000' if valid_otp != '000000' else '111111'
-
+        result = self.client.post(self.reset_url, {'email': self.user.email})
+        call_command('dispatch_reset_email')
+        code = _extract_otp(mail.outbox[-1].body)
+        wrong = '000000' if code != '000000' else '111111'
+        payload = {
+            'email': self.user.email, 'challenge_id': result.data['challenge_id'], 'otp': wrong,
+            'new_password': 'AnotherPassword123!', 'new_password2': 'AnotherPassword123!',
+        }
         for _ in range(4):
-            self.client.post(
-                self.confirm_url,
-                {
-                    'email': 'sec@test.com',
-                    'otp': wrong_otp,
-                    'new_password': 'AnotherPassword123!',
-                    'new_password2': 'AnotherPassword123!',
-                },
-            )
-
-        with self.assertLogs('security', level='WARNING') as sec_logs:
-            res_lock = self.client.post(
-                self.confirm_url,
-                {
-                    'email': 'sec@test.com',
-                    'otp': wrong_otp,
-                    'new_password': 'AnotherPassword123!',
-                    'new_password2': 'AnotherPassword123!',
-                },
-            )
-        self.assertEqual(res_lock.status_code, status.HTTP_400_BAD_REQUEST)
-        joined = '\n'.join(sec_logs.output)
+            self.assertEqual(self.client.post(self.confirm_url, payload).status_code, 400)
+        with self.assertLogs('security', level='WARNING') as logs:
+            response = self.client.post(self.confirm_url, payload)
+        self.assertEqual(response.status_code, 400)
+        joined = '\n'.join(logs.output)
         self.assertIn('OTP lockout triggered', joined)
-        self.assertNotIn(valid_otp, joined)
+        self.assertNotIn(code, joined)
+        self.assertNotIn(wrong, joined)
+        self.assertNotIn(self.user.email, joined)
+
+    def test_rolling_otp_failures_cross_resends_and_recover_one_slot(self):
+        start = timezone.now()
+        address = self.user.email
+        for issue_offset in (0, 5):
+            with patch('apps.authentication.recovery.timezone.now', return_value=start + timedelta(minutes=issue_offset)):
+                issue = self.client.post(self.reset_url, {'email': address})
+            payload = {
+                'email': address, 'challenge_id': issue.data['challenge_id'], 'otp': '123456',
+                'new_password': 'AnotherPassword123!', 'new_password2': 'AnotherPassword123!',
+            }
+            for offset in range(5):
+                with patch('apps.authentication.recovery.timezone.now', return_value=start + timedelta(minutes=issue_offset + offset)):
+                    self.assertEqual(self.client.post(self.confirm_url, payload).status_code, 400)
+
+        identity = RecoveryIdentity.objects.get()
+        self.assertEqual(len(identity.failure_times), 10)
+        with patch('apps.authentication.recovery.timezone.now', return_value=start + timedelta(minutes=29, seconds=59)):
+            blocked = self.client.post(self.reset_url, {'email': address})
+        self.assertEqual(blocked.data['challenge_id'], issue.data['challenge_id'])
+        with patch('apps.authentication.recovery.timezone.now', return_value=start + timedelta(minutes=30)):
+            resumed = self.client.post(self.reset_url, {'email': address})
+        self.assertNotEqual(resumed.data['challenge_id'], issue.data['challenge_id'])
+        identity.refresh_from_db()
+        self.assertEqual(len(identity.failure_times), 9)
+
+    def test_same_execution_retry_and_uncertain_send_are_fenced(self):
+        start = timezone.now()
+        issued = self.client.post(self.reset_url, {'email': self.user.email})
+        code_mint = 'apps.authentication.recovery.secrets.randbelow'
+        with patch(code_mint, return_value=17) as rng:
+            delivery = claim_delivery(issued.data['challenge_id'], self.user.pk)
+            self.assertIsNotNone(delivery)
+            self.assertIsNone(claim_delivery(issued.data['challenge_id'], self.user.pk))
+            initial = PasswordResetChallenge.objects.get(pk=delivery.challenge_id)
+            connection_one, connection_two = MagicMock(), MagicMock()
+            connection_one.open.side_effect = TimeoutError()
+            connection_two.send_messages.return_value = 1
+            stop = MagicMock(spec=Event)
+            stop.wait.return_value = False
+            current_time = [start + timedelta(seconds=1)]
+            def advance(seconds):
+                self.assertEqual(seconds, 30)
+                current_time[0] += timedelta(seconds=seconds)
+                return False
+            stop.wait.side_effect = advance
+            with (
+                patch('apps.authentication.recovery.timezone.now', side_effect=lambda: current_time[0]),
+                patch('apps.authentication.recovery.get_connection', side_effect=[connection_one, connection_two]),
+            ):
+                dispatch_claim(delivery, stop)
+            rng.assert_called_once()
+        connection_one.send_messages.assert_not_called()
+        delivered = connection_two.send_messages.call_args.args[0][0]
+        self.assertEqual(_extract_otp(delivered.body), '000017')
+        record = PasswordResetChallenge.objects.get(pk=delivery.challenge_id)
+        self.assertEqual(record.delivery_attempts, 2)
+        self.assertEqual(record.dispatch_state, STATE.SENT)
+        self.assertNotEqual(record.verifier, '000017')
+        connection_two.send_messages.assert_called_once()
+        self.assertEqual((record.claim, record.verifier, record.expires_at), (
+            initial.claim, initial.verifier, initial.expires_at,
+        ))
+
+        with patch('apps.authentication.recovery.timezone.now', return_value=start + timedelta(seconds=61)):
+            new = self.client.post(self.reset_url, {'email': self.user.email})
+        crashed = claim_delivery(new.data['challenge_id'], self.user.pk)
+        connection = MagicMock()
+        connection.send_messages.side_effect = TimeoutError()
+        with patch('apps.authentication.recovery.get_connection', return_value=connection) as provider:
+            dispatch_claim(crashed, Event())
+            provider.assert_called_once()
+        self.assertIsNone(claim_delivery(new.data['challenge_id'], self.user.pk))
+        unknown = PasswordResetChallenge.objects.get(pk=crashed.challenge_id)
+        self.assertEqual(unknown.dispatch_state, STATE.UNCERTAIN)
+        self.assertEqual(unknown.delivery_attempts, 1)
+
+    def test_permanent_smtp_setup_failure_does_not_retry_or_submit(self):
+        handle = self.client.post(self.reset_url, {'email': self.user.email}).data['challenge_id']
+        delivery = claim_delivery(handle, self.user.pk)
+        connection = MagicMock()
+        connection.open.side_effect = smtplib.SMTPAuthenticationError(535, b'private provider diagnostic')
+        stop = MagicMock(spec=Event)
+        with (
+            patch('apps.authentication.recovery.get_connection', return_value=connection) as transport,
+            self.assertLogs('apps.authentication.recovery', level='WARNING') as logs,
+        ):
+            dispatch_claim(delivery, stop)
+        transport.assert_called_once()
+        stop.wait.assert_not_called()
+        connection.send_messages.assert_not_called()
+        row = PasswordResetChallenge.objects.get(pk=handle)
+        self.assertEqual((row.dispatch_state, row.delivery_attempts, row.retry_at), (STATE.FAILED, 1, None))
+        self.assertNotIn('private provider diagnostic', '\n'.join(logs.output))
+
+    def test_retry_reservation_rejects_both_early_and_expired_attempts(self):
+        handle = self.client.post(self.reset_url, {'email': self.user.email}).data['challenge_id']
+        delivery = claim_delivery(handle, self.user.pk)
+        initial = PasswordResetChallenge.objects.get(pk=handle)
+        start = initial.issued_at
+        with patch('apps.authentication.recovery.timezone.now', return_value=start):
+            self.assertTrue(schedule_retry(delivery))
+        for time in (start + timedelta(seconds=30, microseconds=-1), initial.expires_at):
+            with self.subTest(time=time), patch('apps.authentication.recovery.timezone.now', return_value=time):
+                self.assertFalse(reserve_retry(delivery))
+            row = PasswordResetChallenge.objects.get(pk=handle)
+            self.assertEqual(row.delivery_attempts, 1)
+            self.assertEqual(row.dispatch_state, STATE.RETRY_WAIT)
+            self.assertEqual((row.claim, row.verifier, row.expires_at), (
+                initial.claim, initial.verifier, initial.expires_at,
+            ))
+
+    def test_dispatch_remains_claimable_when_worker_exits_before_claim_commit(self):
+        handle = self.client.post(self.reset_url, {'email': self.user.email}).data['challenge_id']
+        pending = PasswordResetChallenge.objects.get(pk=handle)
+        self.assertEqual((pending.dispatch_state, pending.claim, pending.verifier), (STATE.PENDING, None, ''))
+        with self.assertRaisesMessage(RuntimeError, 'Synthetic interruption before claim commit'):
+            with transaction.atomic():
+                self.assertIsNotNone(claim_delivery(handle, self.user.pk))
+                raise RuntimeError('Synthetic interruption before claim commit')
+        pending.refresh_from_db()
+        self.assertEqual(
+            (pending.dispatch_state, pending.claim, pending.verifier, pending.delivery_attempts),
+            (STATE.PENDING, None, '', 0),
+        )
+        call_command('dispatch_reset_email')
+        self.assertEqual(len(mail.outbox), 1)
+        pending.refresh_from_db()
+        self.assertEqual((pending.dispatch_state, pending.delivery_attempts), (STATE.SENT, 1))
+
+    def test_worker_loss_during_retry_wait_does_not_resume_or_mint_another_code(self):
+        handle = self.client.post(self.reset_url, {'email': self.user.email}).data['challenge_id']
+        delivery = claim_delivery(handle, self.user.pk)
+        self.assertTrue(schedule_retry(delivery))
+        row = PasswordResetChallenge.objects.get(pk=handle)
+        with (
+            patch('apps.authentication.recovery.timezone.now', return_value=row.retry_at),
+            patch('apps.authentication.recovery.secrets.randbelow') as rng,
+            patch('apps.authentication.recovery.get_connection') as provider,
+        ):
+            call_command('dispatch_reset_email')
+        rng.assert_not_called()
+        provider.assert_not_called()
+        row.refresh_from_db()
+        self.assertEqual((row.dispatch_state, row.delivery_attempts), (STATE.RETRY_WAIT, 1))
+        with patch('apps.authentication.recovery.timezone.now', return_value=row.expires_at):
+            maintain_dispatch()
+        row.refresh_from_db()
+        self.assertEqual((row.dispatch_state, row.delivery_attempts, row.verifier), (STATE.FAILED, 1, ''))
+
+    def test_worker_loss_after_smtp_acceptance_before_outcome_does_not_redispatch(self):
+        handle = self.client.post(self.reset_url, {'email': self.user.email}).data['challenge_id']
+        delivery = claim_delivery(handle, self.user.pk)
+        connection = MagicMock()
+        connection.send_messages.return_value = 1
+        with (
+            patch('apps.authentication.recovery.get_connection', return_value=connection),
+            patch('apps.authentication.recovery.record_delivery', side_effect=RuntimeError('Synthetic worker exit')),
+            self.assertRaisesMessage(RuntimeError, 'Synthetic worker exit'),
+        ):
+            dispatch_claim(delivery, Event())
+        connection.send_messages.assert_called_once()
+        row = PasswordResetChallenge.objects.get(pk=handle)
+        self.assertEqual((row.dispatch_state, row.delivery_attempts, row.claim), (STATE.SENDING, 1, delivery.fence))
+        with (
+            patch('apps.authentication.recovery.get_connection') as provider,
+            patch('apps.authentication.recovery.secrets.randbelow') as rng,
+        ):
+            call_command('dispatch_reset_email')
+        provider.assert_not_called()
+        rng.assert_not_called()
+        with patch('apps.authentication.recovery.timezone.now', return_value=row.expires_at):
+            maintain_dispatch()
+        row.refresh_from_db()
+        self.assertEqual((row.dispatch_state, row.delivery_attempts, row.verifier), (STATE.UNCERTAIN, 1, ''))
+
+    def test_lost_worker_does_not_resume_committed_claim_and_cleanup_settles(self):
+        response = self.client.post(self.reset_url, {'email': self.user.email})
+        handle = response.data['challenge_id']
+        self.assertIsNotNone(claim_delivery(handle, self.user.pk))
+        with patch('apps.authentication.recovery.get_connection') as provider:
+            call_command('dispatch_reset_email')
+            provider.assert_not_called()
+        record = PasswordResetChallenge.objects.get(pk=handle)
+        self.assertEqual(record.dispatch_state, STATE.SENDING)
+        with patch('apps.authentication.recovery.timezone.now', return_value=record.expires_at):
+            maintain_dispatch()
+        record.refresh_from_db()
+        self.assertEqual(record.dispatch_state, STATE.UNCERTAIN)
+        self.assertEqual(record.verifier, '')
+        self.assertEqual(record.delivery_attempts, 1)
+
+    @override_settings(ISOLATED_DEMO=False)
+    def test_demo_seed_command_refuses_non_demo_process(self):
+        from django.core.management.base import CommandError
+        with self.assertRaises(CommandError):
+            call_command('seed_riders')
+
+
+    def test_legacy_tokens_and_token_model_admin_are_unavailable(self):
+        from django.contrib import admin
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        legacy = RefreshToken.for_user(self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {legacy.access_token}')
+        self.assertEqual(self.client.get(reverse('authentication:profile')).status_code, 401)
+        self.assertEqual(self.client.post(reverse('token_refresh'), {'refresh': str(legacy)}).status_code, 401)
+        self.assertTrue(OutstandingToken.objects.filter(user=self.user).exists())
+        for token_model in (OutstandingToken, BlacklistedToken):
+            self.assertFalse(admin.site.is_registered(token_model))
+
+    def test_recovery_disabled_configuration_does_not_dispatch_or_print(self):
+        for overrides in (
+            {'OTP_VERIFIER_KEY': ''},
+            {'EMAIL_BACKEND': 'django.core.mail.backends.console.EmailBackend', 'OTP_TEST_MAIL': False},
+        ):
+            with self.settings(**overrides), patch('apps.authentication.recovery.get_connection') as provider:
+                self.assertEqual(self.client.post(self.reset_url, {'email': self.user.email}).status_code, 200)
+                from django.core.management.base import CommandError
+                with self.assertRaises(CommandError):
+                    call_command('dispatch_reset_email')
+                provider.assert_not_called()
+        self.assertFalse(PasswordResetChallenge.objects.filter(dispatch_state=STATE.PENDING).exists())
+
+
+    def test_watch_mode_stops_gracefully_after_bounded_idle_wait(self):
+        import signal
+
+        class StoppingEvent(Event):
+            def wait(self, timeout=None):
+                self.set()
+                observed_waits.append(timeout)
+                return True
+
+        observed_waits = []
+        stop = StoppingEvent()
+        module = 'apps.authentication.management.commands.dispatch_reset_email'
+        with (
+            patch(f'{module}.Event', return_value=stop),
+            patch(f'{module}.signal.signal', return_value=signal.SIG_DFL) as register,
+            patch(f'{module}.close_old_connections') as close_connections,
+            patch(f'{module}.maintain_dispatch') as cleanup,
+            patch(f'{module}.dispatch_batch', return_value=0) as batch,
+        ):
+            call_command('dispatch_reset_email', '--watch')
+        close_connections.assert_called_once_with()
+        cleanup.assert_called_once_with()
+        batch.assert_called_once_with(stop)
+        self.assertEqual(observed_waits, [2])
+        self.assertIs(register.call_args_list[-2].args[1], signal.SIG_DFL)
+        self.assertIs(register.call_args_list[-1].args[1], signal.SIG_DFL)

@@ -72,6 +72,9 @@ class SettingsProbe(SimpleTestCase):
         self.assertTrue(settings.KHALTI_BASE_URL.startswith('https://khalti.chaadbaad.invalid/'))
         self.assertEqual(settings.GROQ_API_KEY, '')
         self.assertEqual(settings.EMAIL_BACKEND, 'django.core.mail.backends.locmem.EmailBackend')
+        self.assertTrue(settings.OTP_VERIFIER_KEY.startswith('synthetic-'))
+        self.assertNotEqual(settings.OTP_VERIFIER_KEY, settings.SECRET_KEY)
+        self.assertTrue(settings.OTP_TEST_MAIL)
         self.assertEqual(settings.CACHES['default']['BACKEND'], 'django.core.cache.backends.locmem.LocMemCache')
         media = Path(settings.MEDIA_ROOT)
         parent = media.parent
