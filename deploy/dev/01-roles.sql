@@ -1,0 +1,22 @@
+\getenv migrate_password CB_MIGRATE_PASSWORD
+\getenv app_password CB_APP_PASSWORD
+
+-- Keep credential-bearing statements out of bootstrap error logs.
+SET log_min_error_statement = 'panic';
+BEGIN;
+
+CREATE ROLE cb_migrate LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'migrate_password';
+CREATE ROLE cb_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'app_password';
+
+REVOKE ALL ON DATABASE chaadbaad, postgres, template1 FROM PUBLIC;
+GRANT CONNECT ON DATABASE chaadbaad TO cb_migrate, cb_app;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+ALTER SCHEMA public OWNER TO cb_migrate;
+GRANT USAGE ON SCHEMA public TO cb_app;
+
+ALTER DEFAULT PRIVILEGES FOR ROLE cb_migrate IN SCHEMA public
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO cb_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE cb_migrate IN SCHEMA public
+    GRANT USAGE ON SEQUENCES TO cb_app;
+
+COMMIT;

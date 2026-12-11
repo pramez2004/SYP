@@ -12,7 +12,7 @@ Mobile Cart, Checkout, and Order Tracking screens are planned for Sprint 4 Phase
 
 ## Tech stack
 Django 5, Django REST Framework, SimpleJWT (JSON Web Tokens), PostgreSQL,
-drf-spectacular (Swagger docs), Docker Compose (database), Expo React Native + TypeScript.
+drf-spectacular (Swagger docs), Docker Compose (Django and PostgreSQL), Expo React Native + TypeScript.
 
 ## Structure
 ```
@@ -41,95 +41,14 @@ docs/
   sprint-4-review.md       Sprint 4 deliverables, verified curl demo script, and limitations
   sprint-4-retrospective.md
   system-design.md         Architecture, ERD, API & security design notes
-docker-compose.yml         PostgreSQL for development
+docker-compose.yml         Django, PostgreSQL and optional reset worker for development
 ```
 
 ## Run the app
 
-### 1. Backend
-```bash
-docker compose up -d                      # PostgreSQL
-cd backend
-source venv/bin/activate
-python manage.py migrate
-python manage.py seed_data                # idempotent: seeds 36 Nepali festivals across 10 traditions
-python manage.py seed_rituals             # idempotent: seeds 14 occasion-based Nepali life rituals (Nwaran, Pasni, etc.)
-python manage.py createsuperuser          # creates an ADMIN (role is set automatically)
-python manage.py runserver 0.0.0.0:8000   # listen on LAN so a phone on WiFi can connect
-```
-If testing from a physical phone on WiFi, add your Mac's LAN IP to `ALLOWED_HOSTS` in `backend/.env` (for example `ALLOWED_HOSTS=localhost,127.0.0.1,192.168.1.100`).
+Run Django and PostgreSQL 19 in the `chaadbaad-dev19` Compose project and run Expo locally from the same checkout. The development guide covers first installation, everyday startup, Expo Go over LAN, and the opt-in reset worker. [Development setup](docs/engineering/development-setup.md)
 
-#### Optional AI Setup (Groq + Offline Fallback)
-The **Chaad Baad AI Suite** (`apps.ai_assistant`) uses Groq's OpenAI-compatible REST endpoint (`https://api.groq.com/openai/v1/chat/completions`) via Python stdlib `urllib.request`, with full offline database fallbacks when `GROQ_API_KEY` is blank or unreachable. Add these keys to `backend/.env` (see `backend/.env.example`):
-
-```env
-GROQ_API_KEY=gsk_your_key_here
-GROQ_TEXT_MODEL=openai/gpt-oss-120b
-GROQ_VISION_MODEL=meta-llama/llama-4-scout-17b-16e-instruct
-```
-
-#### Isolated LAN demo
-
-Use a dedicated synthetic database for demo accounts. Enable `DEBUG` and
-`ISOLATED_DEMO` and supply a synthetic `DEMO_SEED_PASSWORD` through local
-configuration. Then run `python manage.py seed_marketplace`,
-`python manage.py seed_riders` or `python manage.py seed_pandits` as needed.
-The app uses ordinary LAN login. The indoor GPS simulator uses the existing assignment and location checks.
-Completing delivery still requires the buyer PIN and, for COD, cash confirmation.
-
-#### Password-reset delivery
-
-Set a dedicated high-entropy `OTP_VERIFIER_KEY` through the existing secret
-channel, separate from the Django and JWT keys. Configure the approved SMTP
-provider. Recovery acknowledgements are generic. The backend keeps the OTP
-and recipient in worker memory during delivery, while PostgreSQL stores the
-keyed verifier and dispatch state. A missing safe mail configuration disables
-recovery delivery. Rotating the verifier key requires a coordinated restart
-of web and worker processes and a fresh code request for in-flight recovery.
-
-Run `python manage.py dispatch_reset_email --once` for a bounded local batch.
-Use synthetic accounts and a private synthetic mail sink for a LAN reset demo.
-Isolated tests use mocked delivery in the guarded Django test process.
-
-The proposed production Compose service runs
-`python manage.py dispatch_reset_email --watch` using the compatible pinned
-backend image and existing network. Set `RESET_WORKER_IMAGE`,
-`RESET_WORKER_NETWORK`, and `RESET_WORKER_ENV_FILE` to the approved deployment
-values. Choose a non-root `RESET_WORKER_UID_GID` compatible with the image.
-Verify the runtime user, code working directory, database and SMTP
-connectivity, monitoring, and the trusted peer boundary before enabling it.
-[Reset email worker Compose example](deploy/reset-email-worker.compose.example.yml)
-
-The approved cutover requires a compatible mobile client and coordinated
-schema and application activation. Tokens issued before account revisions
-were introduced require sign-in. An older reset client must update before
-submitting the required challenge ID. Check the migration and rollback
-restrictions before rollout.
-[CB-SEC-004 rollout record](docs/tasks/CB-SEC-004-authentication-otp-hardening.md)
-
-### 2. Mobile (Expo)
-```bash
-cd mobile
-npm install
-cp .env.example .env                      # set EXPO_PUBLIC_API_URL (localhost, 10.0.2.2, or Mac LAN IP)
-npx expo start -c                         # open with Expo Go on phone, iOS simulator, or Android emulator
-```
-TypeScript check:
-```bash
-cd mobile && npx tsc --noEmit
-```
-> **Note (Expo Go compatibility):** `@react-native-async-storage/async-storage` is pinned to `2.2.0` because `3.x` is not included in the Expo Go runtime. See [docs/sprint-2-mobile-test.md](docs/sprint-2-mobile-test.md) for the manual verification script.
-
-API docs (Swagger): http://localhost:8000/api/docs/
-
-Run the backend tests from `backend/` with the existing virtual environment.
-
-```bash
-./venv/bin/python -E -B manage.py test --noinput
-```
-
-The default test profile uses in-memory SQLite and synthetic configuration.
-The testing guide covers individual tests, SQLite isolation, and the optional native and Docker PostgreSQL 16 procedures. [Backend testing](docs/engineering/testing-standards.md#isolated-backend-verification) · [Disposable Docker PostgreSQL 16](docs/engineering/testing-standards.md#disposable-docker-postgresql-16)
+Use in-memory SQLite or the separate disposable PostgreSQL 16 test stack for automated tests. Moving historical data requires a separately authorized restore and cutover. [Testing standards](docs/engineering/testing-standards.md#isolated-backend-verification) · [Historical cutover plan](docs/engineering/historical-data-cutover.md)
 
 ## How it works
 - **Registration:** anyone can register as `customer` or `seller`. The `admin`

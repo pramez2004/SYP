@@ -1,19 +1,121 @@
-# Docker Compose for Chaad Baad development services
-# Run: docker compose up -d
+name: chaadbaad-dev19
+
+x-database: &database
+  DB_HOST: db
+  DB_PORT: '5432'
+  DB_NAME: chaadbaad
+
+x-backend-image: &backend-image
+  image: ${COMPOSE_PROJECT_NAME}-backend:dev
+  platform: linux/arm64
+  pull_policy: never
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ['/tmp:rw,nosuid,nodev,noexec,mode=1777']
+
+x-runtime: &runtime
+  <<: *backend-image
+  env_file:
+    - path: ${CB_RUNTIME_ENV_FILE:-./deploy/dev/.env.runtime}
+      format: raw
+  environment:
+    <<: *database
+    DB_USER: cb_app
+    DB_PASSWORD: ${CB_APP_PASSWORD:?Set a development application database password}
+    DEBUG: 'True'
+    SECRET_KEY: ${CB_DJANGO_SECRET_KEY:?Set a development Django secret}
+    JWT_SIGNING_KEY: ${CB_JWT_SIGNING_KEY:?Set a separate development JWT secret}
+    ALLOWED_HOSTS: localhost,127.0.0.1,10.0.2.2,${CB_API_BIND:-127.0.0.1}
+    ESEWA_FORM_URL: https://payments.invalid/esewa/form
+    ESEWA_STATUS_URL: https://payments.invalid/esewa/status/
+    KHALTI_BASE_URL: https://payments.invalid/khalti
+    KHALTI_SECRET_KEY: ''
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  networks: [database, edge]
 
 services:
   db:
-    image: postgres:16-alpine
-    container_name: chaadbaad_db
-    restart: unless-stopped
+    image: docker.io/library/postgres@sha256:7a2d71c02bf63a2296900a86e9a2c889a3eea22f9004e1ea343ceb4586aa57e6
+    platform: linux/arm64
+    entrypoint: [sh, /etc/chaadbaad/postgres-entrypoint.sh]
+    command: [postgres, -c, hba_file=/etc/chaadbaad/pg_hba.conf, -c, password_encryption=scram-sha-256]
     environment:
       POSTGRES_DB: chaadbaad
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: cb_bootstrap
+      POSTGRES_PASSWORD: ${CB_BOOTSTRAP_PASSWORD:?Set a development bootstrap database password}
+      POSTGRES_INITDB_ARGS: --locale=C --encoding=UTF8 --auth-local=scram-sha-256 --auth-host=scram-sha-256
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      CB_MIGRATE_PASSWORD: ${CB_MIGRATE_PASSWORD:?Set a development migration database password}
+      CB_APP_PASSWORD: ${CB_APP_PASSWORD:?Set a development application database password}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres19:/var/lib/postgresql
+      - type: bind
+        source: ./deploy/dev/postgres-entrypoint.sh
+        target: /etc/chaadbaad/postgres-entrypoint.sh
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/dev/pg_hba.conf
+        target: /etc/chaadbaad/pg_hba.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/dev/01-roles.sql
+        target: /docker-entrypoint-initdb.d/01-roles.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [database]
+    healthcheck:
+      test: [CMD-SHELL, 'PGPASSWORD="$$CB_APP_PASSWORD" psql -X -w -h 127.0.0.1 -U cb_app -d chaadbaad -c "SELECT 1" >/dev/null']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *backend-image
+    command: [python, -m, container.migrate]
+    environment:
+      <<: *database
+      DB_USER: cb_migrate
+      DB_PASSWORD: ${CB_MIGRATE_PASSWORD:?Set a development migration database password}
+      DEBUG: 'True'
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [database]
+
+  backend:
+    <<: *runtime
+    build:
+      context: ./backend
+    command: [python, manage.py, runserver, --noreload, '0.0.0.0:8000']
+    ports:
+      - '${CB_API_BIND:-127.0.0.1}:${CB_API_PORT:-8000}:8000'
+    volumes:
+      - media:/app/media
+    healthcheck:
+      test: [CMD, python, -m, container.healthcheck]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  reset-email-worker:
+    <<: *runtime
+    profiles: [reset-email]
+    command: [python, manage.py, dispatch_reset_email, --watch]
+
+networks:
+  database:
+    internal: true
+  edge:
 
 volumes:
-  postgres_data:
+  postgres19:
+  media:

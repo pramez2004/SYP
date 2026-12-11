@@ -1,0 +1,15 @@
+**
+!apps/
+!apps/**
+!config/
+!config/**
+!container/
+!container/**
+!manage.py
+!requirements-ci.lock
+**/.env*
+**/__pycache__/
+**/*.py[cod]
+**/*.sqlite3
+**/*.key
+**/*.pem
