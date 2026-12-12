@@ -1,0 +1,90 @@
+# Standalone private development runtime. Every volume must already exist.
+x-private: &private
+  platform: linux/arm64
+  pull_policy: never
+  network_mode: none
+  read_only: true
+  restart: "no"
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging: {driver: none}
+  ulimits: {core: 0}
+  tmpfs: ['/tmp:rw,nosuid,nodev,noexec,size=96m,mode=1777']
+  environment:
+    CB_CLUSTER: ${CB_CANDIDATE:?Verified restore project required}
+    CB_SYSTEM: ${CB_SYSTEM:?Independent system identifier required}
+    CB_PAIR: ${CB_PAIR:?Independent storage pairing required}
+
+services:
+  database:
+    <<: *private
+    image: docker.io/library/postgres@sha256:7a2d71c02bf63a2296900a86e9a2c889a3eea22f9004e1ea343ceb4586aa57e6
+    user: "999:999"
+    entrypoint: [sh, /stage/runtime.sh]
+    stop_signal: SIGINT
+    stop_grace_period: 60s
+    volumes:
+      - &stage
+        type: bind
+        source: .
+        target: /stage
+        read_only: true
+        bind: {create_host_path: false}
+      - type: volume
+        source: data
+        target: /var/lib/postgresql
+        volume: {nocopy: true}
+      - &socket
+        type: volume
+        source: socket
+        target: /var/run/postgresql
+        volume: {nocopy: true}
+      - &media
+        type: volume
+        source: media
+        target: /storage
+        read_only: true
+        volume: {nocopy: true}
+    healthcheck:
+      test: [CMD, pg_isready, -h, /var/run/postgresql, -U, postgres, -d, postgres]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  backend:
+    <<: *private
+    image: sha256:d7bbd6acbf48bed3d0e8e4808913918be5ea063d77f2cb0b9cbf8819481f25b9
+    user: "10001:999"
+    entrypoint: [python, -I, -B, /stage/runtime.py]
+    depends_on:
+      database: {condition: service_healthy}
+    volumes:
+      - *stage
+      - <<: *socket
+        read_only: true
+      - *media
+      - type: volume
+        source: media
+        target: /app/media
+        volume: {nocopy: true, subpath: uploads}
+      - type: bind
+        source: ${CB_KEYS:?Private runtime key file required}
+        target: /run/runtime-keys
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, python, -I, -B, /stage/runtime.py, health]
+      interval: 10s
+      timeout: 6s
+      retries: 5
+
+volumes:
+  data:
+    external: true
+    name: ${CB_CANDIDATE}_historical-data
+  socket:
+    external: true
+    name: ${CB_CANDIDATE}_historical-socket
+  media:
+    external: true
+    name: ${CB_CANDIDATE}_historical-media
