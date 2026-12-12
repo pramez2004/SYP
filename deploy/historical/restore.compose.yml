@@ -1,0 +1,36 @@
+# Standalone, one-use restore stage. Never layer on the development project.
+services:
+  restore-db:
+    image: docker.io/library/postgres@sha256:7a2d71c02bf63a2296900a86e9a2c889a3eea22f9004e1ea343ceb4586aa57e6
+    platform: linux/arm64
+    pull_policy: never
+    user: "999:999"
+    entrypoint: [sh, /stage/init.sh]
+    environment:
+      CB_CLUSTER: ${COMPOSE_PROJECT_NAME:?Supply a new historical project with -p}
+      PGPASSFILE: /dev/null/deny-passfile
+      PGCONNECT_TIMEOUT: "5"
+      PGHOST: /var/run/postgresql
+    network_mode: none
+    read_only: true
+    restart: "no"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: none
+    ulimits:
+      core: 0
+    tmpfs: ['/tmp:rw,nosuid,nodev,noexec,size=96m,mode=1777']
+    volumes:
+      - historical-data:/var/lib/postgresql
+      - historical-socket:/var/run/postgresql
+      - type: bind
+        source: .
+        target: /stage
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  historical-data:
+  historical-socket:
