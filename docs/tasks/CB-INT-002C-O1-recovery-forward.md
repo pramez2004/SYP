@@ -1,0 +1,28 @@
+# CB-INT-002C-O1 — Governance and secure recovery-forward
+
+2026-12-13 · High risk · **NO-GO for maintenance.** Scope covers decisions, proposed governance, recovery design and focused synthetic qualification. The owner authorized no historical access, original service intervention, existing container shutdown, live provider or Google access, administrator changes, cutover, commit or push.
+
+## Decisions and provenance
+
+| Source | Record |
+| --- | --- |
+| Owner decision | Google Drive (5 TB) approved for locally encrypted off-device backups. Temporary same-disk working copies only with verified independent backup before migration. No sole-device exception. Zero committed DB and media loss through cutoff. Recovery ≤60 minutes, maintenance ≤120, decision by +90 or sooner, reserve ≥30. Retain ≥30 days after success and longer through holds. |
+| Owner report only | Restricted folders created for synthetic rehearsal, historical backups and recovery manifests. Owner created an AES-256 synthetic DMG, uploaded and downloaded it, matched SHA-256, decrypted, recovered byte-identical content and unmounted cleanly. Reported archive SHA-256 `10e9811c1e605ce359fa0c201dde9498b663ef9196ac83d0ca95203e320419f1`. No independent cloud, quota, archive, key or full-set verification. |
+| Owner assignment | The named Product Owner accepts all accountable operator roles in the decision sheet, including both inventory and finance holds separately. Identity and exact folder labels are in the private O1 intake and owner message. Record both evidence deadlines before scheduling. Independent human witness unavailable. [ADR-002](../decisions/ADR-002-development-witness.md) remains proposed. |
+| Owner report only | Xcode 26.5 (17F42) installed, license accepted, developer directory corrected, first launch complete. iOS 26.5 downloading at intake. Simulator and matched journeys unverified in O1. |
+| Owner direction | Qualify recovery-forward only. Legacy application stays closed. No permission to dispose of holds, reopen, substitute a witness or exempt historical callbacks. |
+
+## Design and verification
+
+Technical Lead and DevOps, main `d676fd2da89aba6722ff471cb2125ed3fd73f04b`. The available slot was acquired by `/root` at 10:01:28 UTC for this record, the [runbook](../engineering/historical-data-cutover.md), ADR-002 and external private evidence. Existing untracked CB-INT-002C-O record excluded and preserved. The architecture review identified the 47-entry migration admission limit and clean-shutdown requirement. Planned failure tests address stale state, lost responses, media drift, auth and hold changes, provider ingress and time exhaustion. R1 capture, release, named dispositions and evidence identities are kept separately in the task thread.
+
+- Before editing, verified O snapshot `20a318bfc29d7d962381de3d0acb67ff82c80772d0020541d8411be6e9a20eed`, 15 artifacts and [A qualification](CB-INT-002C-A-activation-readiness.md) with 70 evidence identities. Both prior checks exited 0. Reuse bounded migration, shutdown, journal and client checks. O's High legacy reopening risk remains.
+- With O1 evidence directory O, ran `env -i PATH=/usr/bin:/bin HOME="$O" backend/venv/bin/python -I -B -u "$O/fixed.py"`. Exit 0, Darwin ARM64 PostgreSQL 19.0 on a private SCRAM socket, Python 3.14.3, Django 5.2.19, psycopg 3.3.9, 139 backend files from the pinned commit. Built an empty current schema in synthetic scratch. Two 56-entry logical restores into fresh databases in that cluster matched 82 table and sequence inventories each and both hold fixtures. Local restore checks took 0.276 s before simulated writes and 0.279 s after. Preserved a committed user, sequence gap, auth revision, refresh revocation, avatar, replacement, deletion and orphan. Detected five mismatches covering stale DB, stale media, stock, sequence and orphan. No service recovery timing claim.
+- Initial `recover.py` exited 1. Password save omitted the avatar column in the fixture. Offline `diagnose.py` exited 0 confirming the file existed and the source dump lacked its reference. Stopped private scratch quarantined. An intermediate edit produced an empty script and no test evidence. The corrected fresh run explicitly saved both fields and checked the source before export. Its scratch was removed.
+- `python3 -I -B "$O/gates.py"` exited 0. Pinned adapter handler denied 12 payment and callback requests and admitted two controls without a listener. Eight boundary and four contingency examples passed in an offline model. These examples do not enforce policy. Provider-disabled development can qualify exclusion only. Historical callback custody remains required.
+
+## Completion and next gate
+
+**Pass** for the bounded design deliverables, scoped diff, preserved contracts, focused regressions, documentation and unchanged dependencies, lockfiles and secret protections. No application changes. New full CI, Django system and migration drift, TypeScript, localization, UI and physical device checks are **not applicable** to this documentation delta. **Unverified at capture** for independent QA, Security, Code Review and final owner acceptance binding snapshot and evidence. Release to QA, then Security and Code Review. Require fresh approval for each operational phase.
+
+**Blocked for operation.** Resolve the witness requirement, demonstrate the full encrypted set and independent key recovery, approve and measure representative load and capacity, prove exclusive Docker and callback custody, complete matched simulator journeys and time both failure branches through secure service restoration. A fresh Linux same-schema recovery path still needs qualification. No clock or historical safety gate is satisfied by the local samples alone.
