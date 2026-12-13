@@ -21,7 +21,7 @@ case "$(stat -c %u:%g:%a "$socket")" in
     *) exit 1 ;;
 esac
 phase=socket
-entries=$(ls -A "$socket")
+entries=$(find "$socket" -mindepth 1 -maxdepth 1 -printf x -quit)
 test -z "$entries"
 phase=media
 test -d /storage/uploads

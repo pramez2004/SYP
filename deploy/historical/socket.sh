@@ -11,15 +11,19 @@ verify_empty() {
     test ! -L "$socket"
     test "$(stat -c %u:%g "$socket")" = 999:999
     test "$(stat -c %d:%i "$socket")" = "$identity"
-    entries=$(ls -A "$socket")
+    entries=$(find "$socket" -mindepth 1 -maxdepth 1 -printf x -quit)
     test -z "$entries"
 }
 
 identity=$2
-test -n "$identity"
+printf '%s' "$identity" | grep -Exq '[0-9]+:[0-9]+'
 verify_empty
 case "$1" in
     prepare)
+        case "$(stat -c %a "$socket")" in
+            770|2770) ;;
+            *) exit 1 ;;
+        esac
         # Five digits explicitly clear special bits on a GNU directory.
         chmod 00770 "$socket"
         verify_empty
