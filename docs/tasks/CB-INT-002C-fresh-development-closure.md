@@ -1,0 +1,10 @@
+# CB-INT-002C — Fresh development database closure
+
+**Completed · 2026-12-16.** The Product Owner accepted the fresh initialization and independent QA pass in the task thread. Fresh initialization closes CB-INT-002C. The historical migration plan remains archived as evidence of the earlier scope. The owner confirmed that the native database held disposable test data, including both holds, with no customer or external payment obligations requiring preservation.
+
+- **Active development backend** — CB-ENV-001 Compose project `chaadbaad-dev19-fresh`, PostgreSQL 19.0 ARM64 on its internal network, Django at `http://127.0.0.1:8000`. Use the project-specific ignored Compose and runtime files under `deploy/dev/`.
+- **Accepted results** — Exact 56 migration identities, zero pending, no model drift, restricted `cb_app`, all five seeds completed, and HTTP 200 for health, synthetic authentication, token refresh and representative reads. Independent QA passed on `main` at `5bdb8c4aa480832196e29c1ff41994f3de649bef`.
+- **Legacy Docker service** — Under the owner's conditional authorization, stopped only `chaadbaad_db` (`e48509570f482113c2772d674a20e10078a32a71658f83f259091d16b1d714f1`). It was alone on `syp_default`, had only PostgreSQL housekeeping processes and had no observed active client connections. The fresh stack uses a different internal network. The stop returned exit 0 and removed the Docker host listener on port 5432. Container configuration, mount, volume metadata and container and volume inventories matched before and after. The native loopback listeners stayed up. Fresh PostgreSQL and Django remained healthy and host API health returned HTTP 200.
+- **Review and custody** — Both fresh configuration files are ignored, untracked and mode `0600`. The native database, legacy Docker data and existing review evidence are retained. The closure records an operational outcome and grants no commit or push authority.
+
+Write slot held by Technical Lead `/root` for this record only, then released to Available on the same baseline. Prior evidence and implementation changes retain their separate review history.

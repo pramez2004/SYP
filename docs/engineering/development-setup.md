@@ -2,7 +2,39 @@
 
 Run these commands from the root of the authoritative `main` checkout. The qualified target uses a Linux ARM64 Docker Engine, Docker Compose 2.30 or newer for raw environment files, and local Node/npm for Expo. Docker Desktop on Apple Silicon supplies the Linux ARM64 engine. The backend image uses Python 3.12.16 and the existing hash-locked wheels. PostgreSQL 19.0 uses the qualified ARM64 digest. [Architecture decision](../decisions/ADR-001-development-environment.md) · [Docker Compose environment files](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/)
 
-## Fresh installation
+## Active development environment
+
+The active project on the development Mac is `chaadbaad-dev19-fresh`. Django listens at `http://127.0.0.1:8000` and connects to PostgreSQL on the internal Compose network. The 56 migrations and development seeds are already applied. This project uses the existing private `deploy/dev/.env.compose.fresh` and `deploy/dev/.env.runtime.fresh` files. [CB-INT-002C closure](../tasks/CB-INT-002C-fresh-development-closure.md)
+
+From the repository root, define this function in each terminal session.
+
+```bash
+cbfresh() {
+  env -i HOME="$HOME" PATH="$PATH" docker --context desktop-linux compose \
+    --project-name chaadbaad-dev19-fresh \
+    --env-file deploy/dev/.env.compose.fresh -f docker-compose.yml "$@"
+}
+```
+
+```bash
+cbfresh up --no-build --pull never -d --wait
+cbfresh ps -a
+curl -fsS http://127.0.0.1:8000/api/health/
+cbfresh logs --tail 100 backend
+cbfresh exec backend python manage.py check
+```
+
+Rebuild after backend source or dependency changes.
+
+```bash
+cbfresh stop backend
+cbfresh build backend
+cbfresh up --no-build --pull never -d --wait
+```
+
+Use `cbfresh stop` when finished. The database and media volumes persist. For the Expo and optional worker sections below, use `cbfresh` and the corresponding `.fresh` configuration files when working with the active project.
+
+## First-time installation on another development machine
 
 Create the two private files on a fresh setup. Generate a separate value for each of the five blank secrets in `.env.compose` with `openssl rand -hex 32`. Keep both files private and retain them for the lifetime of the development database.
 

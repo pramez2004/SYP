@@ -44,6 +44,11 @@ web-build/
 
 # IDE
 .vscode/
+
+# Local CB-INT-002C qualification and owner inventory evidence
+/docs/tasks/CB-INT-002C-O5-integrated-linux.md
+/docs/tasks/CB-INT-002C-O6A-owner-inventory.md
+/docs/tasks/CB-INT-002C-O6A-owner-inventory.py
 .idea/
 *.sublime-*
 
