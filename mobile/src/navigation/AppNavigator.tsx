@@ -1,3 +1,4 @@
+import { canShop } from '../utils/shopping';
 import React, { useCallback, useMemo } from 'react';
 import { ActivityIndicator, PixelRatio, StyleSheet, Text, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -81,6 +82,7 @@ export type AppStackParamList = {
   ShopDetail: { shopId: number };
   ProductDetail: { productId: number };
   Cart: undefined;
+  PersonalPurchases: { justPlacedCount?: number } | undefined;
   GlobalSearch: undefined;
   CelebrationPlanner:
     | {
@@ -98,7 +100,7 @@ export type AppStackParamList = {
       }
     | undefined;
   SellerOrders: undefined;
-  OrderTracking: { orderId: number };
+  OrderTracking: { orderId: number; personal?: boolean };
   MyShop: undefined;
   MyProducts: undefined;
   AdminDashboard: undefined;
@@ -275,7 +277,7 @@ function MainTabNavigator() {
 }
 
 export default function AppNavigator() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { user, isAuthenticated, isLoading } = useAuth();
   const { t } = useLanguage();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -389,11 +391,16 @@ export default function AppNavigator() {
           component={ProductDetailScreen}
           options={{ title: t.marketplace.productDetailTitle }}
         />
-        <AppStack.Screen
-          name="Cart"
-          component={CartScreen}
-          options={{ title: t.cart.title }}
-        />
+        {canShop(user?.role) && (
+          <AppStack.Group>
+            <AppStack.Screen name="Cart" component={CartScreen} options={{ title: t.cart.title }} />
+            <AppStack.Screen
+              name="PersonalPurchases"
+              component={OrdersScreen}
+              options={{ title: t.orders.personalPurchases }}
+            />
+          </AppStack.Group>
+        )}
         <AppStack.Screen
           name="GlobalSearch"
           component={GlobalSearchScreen}

@@ -9,6 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useAuth } from '../context/AuthContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
 import {
@@ -78,7 +79,9 @@ export default function OrdersScreen({ navigation, route }: any) {
     payOnDelivery: t.orders.payOnDeliveryBadge,
   };
 
-  const orderParams = { status: selectedStatus ?? undefined };
+  const { user } = useAuth();
+  const personal = user?.role !== 'admin';
+  const orderParams = { scope: personal ? 'personal' : undefined, status: selectedStatus ?? undefined };
   const list = usePagedCollection<OrderDetail>(API_ENDPOINTS.ORDERS, orderParams, {
     protected: true,
     refreshOnFocus: true,
@@ -203,10 +206,10 @@ export default function OrdersScreen({ navigation, route }: any) {
   if (loading) {
     return (
       <View style={styles.container}>
-        <ScreenHeader
+        {route?.name !== 'PersonalPurchases' && <ScreenHeader
           title={t.orders.title}
           rightAccessory={<ProfileAvatarButton />}
-        />
+        />}
         <View
           style={styles.skeletonWrap}
           accessible
@@ -223,10 +226,10 @@ export default function OrdersScreen({ navigation, route }: any) {
 
   return (
     <View style={styles.container}>
-      <ScreenHeader
+      {route?.name !== 'PersonalPurchases' && <ScreenHeader
         title={t.orders.title}
         rightAccessory={<ProfileAvatarButton />}
-      />
+      />}
 
       <FlatList
         data={errorMessage ? [] : orders}
@@ -354,7 +357,7 @@ export default function OrdersScreen({ navigation, route }: any) {
                   <Button
                     title={t.delivery.trackOrder}
                     onPress={() =>
-                      navigation.navigate('OrderTracking', { orderId: item.id })
+                      navigation.navigate('OrderTracking', { orderId: item.id, personal })
                     }
                     variant="secondary"
                     fullWidth

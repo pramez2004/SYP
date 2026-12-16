@@ -62,7 +62,7 @@ function storedCheckout() {
 
 const extracted = new Set([
   'checkoutError', 'requireMatchingCheckout', 'checkoutPayment', 'rememberCheckoutResult',
-  'finishCheckoutIntent', 'submitCheckoutIntent', 'checkCheckoutStatus',
+  'openPurchases', 'finishCheckoutIntent', 'submitCheckoutIntent', 'checkCheckoutStatus',
   'discardCheckoutIntent', 'continueCheckoutPayment',
 ]);
 const tree = ts.createSourceFile('CartScreen.tsx', source('screens/CartScreen.tsx'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -76,7 +76,7 @@ assert.equal(functions.length, extracted.size);
 const program = new vm.Script(js(`${functions.join('\n')}\n({ ${[...extracted].join(', ')} });`));
 
 async function cartHarness({
-  stored = storedCheckout(), user = 9, session = 12, checkoutCart = async () => reply('not_applicable'),
+  stored = storedCheckout(), role = 'customer', user = 9, session = 12, checkoutCart = async () => reply('not_applicable'),
   getCheckout = async () => { throw httpError(404); }, discardCheckout = async () => ({ code: 'checkout_abandoned' }),
   initializeCheckoutPayment = async () => ({ payment_state: 'ready' }),
   records = [],
@@ -88,7 +88,7 @@ async function cartHarness({
   const code = program.runInNewContext({
     ...stored.api,
     ...load('utils/paymentRecovery.ts'),
-    user: { id: user }, authSession: session,
+    user: { id: user, role }, authSession: session,
     checkoutJournalRef, paymentStorageState: 'ready', checkoutStorageError: false,
     cartRevisionRef: { current: revision }, confirmedCheckoutForm: { current: null },
     paymentRecordsRef: { current: records }, confirmedReceiptsRef: { current: new Set() },
@@ -126,7 +126,7 @@ async function cartHarness({
     setPaymentModalNotice: (notice) => events.notice.push(notice),
     openKhaltiPayment: async (payment) => events.open.push(payment.transactionUuid),
     Linking: { openURL: async (url) => events.open.push(url) },
-    navigation: { navigate: (...args) => events.nav.push(args) },
+    navigation: { replace: (...args) => events.nav.push(args), navigate: (...args) => events.nav.push(args) },
   });
   return { ...code, events, stored, records, checkoutJournalRef, invalidate: () => { current = false; } };
 }
@@ -434,4 +434,55 @@ test('same-session refresh retries with the new bearer once and session clearing
   assert.equal(run.logout[0].config.headers.Authorization, 'Bearer refreshed-account-a');
   await run.api.default({ url: '/profile/' });
   assert.equal(run.sent.at(-1), undefined);
+});
+
+test('COD confirmation opens personal receipts and preserves the customer tab', async () => {
+  const { canShop } = load('utils/shopping.ts');
+  assert.equal(canShop('admin'), false);
+  assert.equal(canShop(undefined), false);
+  for (const role of ['customer', 'seller', 'delivery', 'pandit']) {
+    assert.equal(canShop(role), true);
+    const run = await cartHarness({ role });
+    await run.submitCheckoutIntent(intent, payload);
+    const [[route, params]] = run.events.nav;
+    if (role === 'customer') {
+      assert.equal(route, 'MainTabs');
+      assert.equal(params.screen, 'OrdersTab');
+      assert.equal(params.params.justPlacedCount, 1);
+    } else {
+      assert.equal(route, 'PersonalPurchases');
+      assert.equal(params.justPlacedCount, 1);
+    }
+  }
+});
+
+test('marketplace stays available alongside each role’s original orders tab in both locales', () => {
+  const file = ts.createSourceFile('AppNavigator.tsx', source('navigation/AppNavigator.tsx'),
+    ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const tabs = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === 'MainTabNavigator');
+  const program = new vm.Script(ts.transpileModule(tabs.getText(file) + '\nMainTabNavigator();', {
+    compilerOptions: { ...compilerOptions, jsx: ts.JsxEmit.React },
+  }).outputText);
+  const theme = load('constants/theme.ts', { 'react-native': { Easing: { bezier() {} } } });
+  const dashboards = {
+    customer: 'OrdersScreen', seller: 'SellerOrdersScreen',
+    delivery: 'RiderDashboardScreen', pandit: 'PanditDashboardScreen',
+  };
+  for (const locale of ['en', 'ne']) {
+    const t = load('i18n/' + locale + '.ts')[locale];
+    for (const colors of Object.values(theme.THEMES)) {
+      for (const [role, dashboard] of Object.entries(dashboards)) {
+        const screens = program.runInNewContext({
+          ...theme, TAB_LABEL_MAX_SCALE: 1.3, PixelRatio: { getFontScale: () => 1 },
+          React: { createElement: (_, props, ...children) => children.length ? children : props },
+          Tab: {}, HomeScreen: 'home', CalendarScreen: 'calendar', MarketplaceScreen: 'market',
+          ...Object.fromEntries(Object.values(dashboards).map(name => [name, name])),
+          useSafeAreaInsets: () => ({ bottom: 0 }), useMemo: () => ({}),
+          useAuth: () => ({ user: { role } }), useTheme: () => ({ colors }), useLanguage: () => ({ t }),
+        });
+        assert.equal(screens.find(s => s.name === 'MarketplaceTab').component, 'market');
+        assert.equal(screens.find(s => s.name === 'OrdersTab').component, dashboard);
+      }
+    }
+  }
 });

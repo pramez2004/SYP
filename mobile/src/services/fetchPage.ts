@@ -77,7 +77,11 @@ export async function fetchOrderDetailPage(
   request: PageRequest,
 ): Promise<ListPage<OrderDetail>> {
   const response = await fetchPage<OrderSummary>(endpoint, params, request);
-  const scope = { authSession: request.authSession, signal: request.signal };
+  const scope = {
+    authSession: request.authSession,
+    signal: request.signal,
+    ...(params.scope === 'personal' ? { params: { scope: 'personal' as const } } : {}),
+  };
   const unique = new Set(response.results.map((order) => order.id));
   const results = await Promise.all([...unique].map((id) => getOrderDetail(id, scope)));
   return { ...response, results };

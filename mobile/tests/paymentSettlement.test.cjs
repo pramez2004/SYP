@@ -12,7 +12,7 @@ const ts = createRequire(path.join(mobile, 'package.json'))('typescript');
 const screen = path.join(mobile, 'src/screens/CartScreen.tsx');
 const source = ts.createSourceFile(screen, fs.readFileSync(screen, 'utf8'),
   ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const names = new Set(['verifyActivePayment', 'finishPayment', 'openKhaltiPayment']);
+const names = new Set(['openPurchases', 'verifyActivePayment', 'finishPayment', 'openKhaltiPayment']);
 const functions = [];
 function visit(node) {
   if (ts.isFunctionDeclaration(node) && names.has(node.name?.text)) {
@@ -43,7 +43,7 @@ const settled = {
   amount: '700.01', gateway_ref_id: 'fixture-reference', orders: [paidOrder],
 };
 
-function fixture({ response = settled, verifiedOnScreen = false, failure, stale = false, gateway } = {}) {
+function fixture({ role = 'customer', response = settled, verifiedOnScreen = false, failure, stale = false, gateway } = {}) {
   const payment = { transactionUuid: attempt, restriction: held, verifiedState: 'unknown',
     receiptConfirmed: verifiedOnScreen, gateway };
   const records = [{ transactionUuid: attempt, restriction: held }, other];
@@ -53,7 +53,7 @@ function fixture({ response = settled, verifiedOnScreen = false, failure, stale 
   const effects = { notices: [], alerts: [], navigation: [], writes: [], links: [] };
 
   const app = screenProgram.runInNewContext({
-    ...recovery,
+    ...recovery, user: { role },
     activePaymentRef: active, paymentRecordsRef: stored, confirmedReceiptsRef: { current: confirmed },
     verifyPayment: async (id) => {
       assert.equal(id, attempt);
@@ -73,7 +73,7 @@ function fixture({ response = settled, verifiedOnScreen = false, failure, stale 
     displayPayment: (value) => { active.current = value; },
     loadCart: () => {},
     Alert: { alert: (...args) => effects.alerts.push(args) },
-    navigation: { navigate: (...args) => effects.navigation.push(args) },
+    navigation: { replace: (...args) => effects.navigation.push(args), navigate: (...args) => effects.navigation.push(args) },
     Linking: { openURL: (url) => effects.links.push(url) },
     getPaymentMethodLabel: (method) => method,
     reportReceiptStatusProblem: (copy) => effects.notices.push(copy),
@@ -157,5 +157,13 @@ test('malformed or mismatched settlement cannot clear a held receipt', async () 
     assert.equal(run.confirmed.has(attempt), true);
     assert.deepEqual(run.effects.writes, []);
     assert.deepEqual(run.effects.navigation, []);
+  }
+});
+
+test('verified wallet settlement takes each professional role to personal purchases', async () => {
+  for (const role of ['seller', 'delivery', 'pandit']) {
+    const run = fixture({ role });
+    await run.verify();
+    assert.equal(run.effects.navigation[0][0], 'PersonalPurchases');
   }
 });

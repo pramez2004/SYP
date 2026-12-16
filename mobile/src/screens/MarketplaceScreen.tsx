@@ -1,3 +1,4 @@
+import { canShop } from '../utils/shopping';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
@@ -17,6 +18,7 @@ import {
 } from '../components/marketplace/MarketplaceCards';
 import {
   AppIcon,
+  Button,
   EmptyState,
   ErrorState,
   ProfileAvatarButton,
@@ -64,7 +66,7 @@ export default function MarketplaceScreen({ navigation }: any) {
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
   const activeOnSurfaceTint = isDark ? colors.primary : colors.primaryDark;
-  const isCustomer = user?.role === 'customer';
+  const isBuyer = canShop(user?.role);
 
   const [mode, setMode] = useState<ViewMode>('products');
   const [searchQuery, setSearchQuery] = useState('');
@@ -114,14 +116,14 @@ export default function MarketplaceScreen({ navigation }: any) {
   const categories = categoryList.items;
 
   const loadCartCount = useCallback(async () => {
-    if (!isCustomer) return;
+    if (!isBuyer) return;
     try {
       const cart = await getCart(authSession);
       if (isAuthSessionCurrent(authSession)) setCartCount(cart.item_count);
     } catch {
       // Non-blocking badge refresh.
     }
-  }, [authSession, isCustomer]);
+  }, [authSession, isBuyer]);
 
   useEffect(() => {
     void loadCartCount();
@@ -148,7 +150,7 @@ export default function MarketplaceScreen({ navigation }: any) {
         <AppIcon name="sparkle" size={ICON_SIZES.md} color={colors.secondary} />
       </Pressable>
 
-      <Pressable
+      {isBuyer && <Pressable
         onPress={() => navigation.navigate('Cart')}
         accessibilityRole="button"
         accessibilityLabel={
@@ -171,7 +173,7 @@ export default function MarketplaceScreen({ navigation }: any) {
             </Text>
           </View>
         ) : null}
-      </Pressable>
+      </Pressable>}
 
       <ProfileAvatarButton />
     </View>
@@ -197,7 +199,7 @@ export default function MarketplaceScreen({ navigation }: any) {
   };
 
   const handleQuickAdd = async (product: Product) => {
-    if (!isCustomer || !product.is_available || !product.in_stock || addingProductId !== null) {
+    if (!isBuyer || !product.is_available || !product.in_stock || addingProductId !== null) {
       return;
     }
     setAddingProductId(product.id);
@@ -219,6 +221,14 @@ export default function MarketplaceScreen({ navigation }: any) {
 
   const listHeader = (
     <View style={styles.controlsWrap}>
+      {isBuyer && user?.role !== 'customer' && (
+        <Button
+          title={t.orders.personalPurchases}
+          variant="secondary"
+          icon={<AppIcon name="receipt" size={ICON_SIZES.sm} color={colors.secondary} />}
+          onPress={() => navigation.navigate('PersonalPurchases')}
+        />
+      )}
       {/* Instant Products / Shops Toggle */}
       <View
         style={styles.modeToggleWrap}
@@ -486,7 +496,7 @@ export default function MarketplaceScreen({ navigation }: any) {
               quickAddLabel={t.marketplace.quickAddToCart}
               discountOffTemplate={t.marketplace.discountOff}
               addingToCart={addingProductId === item.id}
-              onQuickAdd={isCustomer ? () => handleQuickAdd(item) : undefined}
+              onQuickAdd={isBuyer ? () => handleQuickAdd(item) : undefined}
               onPress={() => navigation.navigate('ProductDetail', { productId: item.id })}
             />
           )}

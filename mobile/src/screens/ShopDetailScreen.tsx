@@ -1,3 +1,4 @@
+import { canShop } from '../utils/shopping';
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
@@ -54,7 +55,7 @@ export default function ShopDetailScreen({ route, navigation }: any) {
   const { t, language } = useLanguage();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
-  const isCustomer = user?.role === 'customer';
+  const isBuyer = canShop(user?.role);
 
   const [addingProductId, setAddingProductId] = useState<number | null>(null);
   const [cartSuccess, setCartSuccess] = useState('');
@@ -100,7 +101,7 @@ export default function ShopDetailScreen({ route, navigation }: any) {
   };
 
   const handleQuickAdd = async (product: Product) => {
-    if (!isCustomer || !product.is_available || !product.in_stock || addingProductId !== null) {
+    if (!isBuyer || !product.is_available || !product.in_stock || addingProductId !== null) {
       return;
     }
     setAddingProductId(product.id);
@@ -287,7 +288,7 @@ export default function ShopDetailScreen({ route, navigation }: any) {
           quickAddLabel={t.marketplace.quickAddToCart}
           discountOffTemplate={t.marketplace.discountOff}
           addingToCart={addingProductId === item.id}
-          onQuickAdd={isCustomer ? () => handleQuickAdd(item) : undefined}
+          onQuickAdd={isBuyer ? () => handleQuickAdd(item) : undefined}
           onPress={() => navigation.navigate('ProductDetail', { productId: item.id })}
         />
       )}

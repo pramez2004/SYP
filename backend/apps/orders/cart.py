@@ -7,9 +7,26 @@ from uuid import UUID, uuid4
 
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import BasePermission
+
+from apps.authentication.models import User
 
 from apps.marketplace.models import Product, Shop
 from .models import CartItem, CartState
+
+
+BUYER_ROLES = {User.Role.CUSTOMER, User.Role.SELLER, User.Role.DELIVERY, User.Role.PANDIT}
+
+
+class IsBuyer(BasePermission):
+    def has_permission(self, request, view):
+        user = request.user
+        return user.is_authenticated and user.is_active and user.role in BUYER_ROLES
+
+
+def validate_personal_purchase(shop, buyer_id):
+    if shop.owner_id == buyer_id:
+        raise ValidationError({'detail': 'You cannot purchase from your own shop.'})
 
 
 UUID4 = r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'

@@ -9,6 +9,7 @@ from django.utils.crypto import constant_time_compare
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 
 from apps.authentication.models import LocationAccessRevision, User
+from .cart import BUYER_ROLES
 from .lifecycle import OrderConflict, delivery_handoff_eligible, lock_checkout, lock_reservations, payment_holds
 from .models import Order, OrderRiderLocation
 
@@ -51,7 +52,7 @@ def _eligible_accounts(checkout):
     customer = users[order.customer_id]
     rider = users[order.delivery_partner_id]
     order.delivery_partner = rider
-    if not customer.is_active or customer.role != User.Role.CUSTOMER or not delivery_handoff_eligible(order, rider):
+    if not customer.is_active or customer.role not in BUYER_ROLES or not delivery_handoff_eligible(order, rider):
         return None
 
     revisions = {revision.user_id: revision for revision in LocationAccessRevision.objects.filter(user_id__in=ids)}

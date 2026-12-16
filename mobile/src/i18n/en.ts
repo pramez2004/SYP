@@ -556,6 +556,7 @@ export const en = {
       'Could not reach {gateway} right now. Your cart is safe — please retry or switch to eSewa or Cash on Delivery.',
   },
   orders: {
+    personalPurchases: 'Personal purchases',
     title: 'My Orders',
     sellerTitle: 'Incoming Orders',
     sellerSubtitle: 'Manage incoming customer orders for your shop(s)',

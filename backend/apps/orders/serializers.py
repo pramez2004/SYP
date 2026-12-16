@@ -9,7 +9,7 @@ from apps.authentication.models import DeliveryPartnerProfile, User
 from apps.marketplace.serializers import ProductSerializer
 from .models import Order, OrderItem, OrderTrackingEvent, CartItem, OrderRiderLocation
 from .lifecycle import read_actions
-from .cart import advance_cart, cart_revision, lock_cart_products
+from .cart import advance_cart, cart_revision, lock_cart_products, validate_personal_purchase
 from .tracking import rider_tracking_context
 
 NEPAL_MOBILE_REGEX = re.compile(r'^(96|97|98)\d{8}$')
@@ -356,6 +356,7 @@ class CartItemCreateSerializer(serializers.ModelSerializer):
         product = lock_cart_products([product_id]).get(product_id)
         if product is None:
             raise serializers.ValidationError({'product': 'This product is no longer available.'})
+        validate_personal_purchase(product.shop, self.context['cart'].customer_id)
         _validate_cart_product_and_stock(product, attrs['quantity'])
         attrs['product'] = product
         return attrs
@@ -389,6 +390,7 @@ class CartItemUpdateSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         cart_item = self.context['cart_item']
+        validate_personal_purchase(cart_item.product.shop, cart_item.user_id)
         _validate_cart_product_and_stock(cart_item.product, attrs['quantity'])
         return attrs
 

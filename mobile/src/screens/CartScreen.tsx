@@ -513,10 +513,15 @@ function CartForAccount({ navigation }: { navigation: any }) {
       t.cart.paymentSuccessTitle,
       t.cart.paymentSuccessMessage.replace('{gateway}', payment.gateway ? getPaymentMethodLabel(payment.gateway) : ''),
     );
-    navigation.navigate('MainTabs', {
-      screen: 'OrdersTab',
-      params: { justPlacedCount: payment.orderCount ?? 0 },
-    });
+    openPurchases(payment.orderCount ?? 0);
+  }
+
+  function openPurchases(justPlacedCount?: number) {
+    if (user?.role === 'customer') {
+      navigation.navigate('MainTabs', { screen: 'OrdersTab', params: { justPlacedCount } });
+    } else {
+      navigation.replace('PersonalPurchases', { justPlacedCount });
+    }
   }
 
   function reportPaymentError(error: unknown) {
@@ -747,10 +752,7 @@ function CartForAccount({ navigation }: { navigation: any }) {
       const response = requireMatchingCheckout(await checkoutCart(intent, payload, authSession), intent.key);
       await finishCheckoutIntent(intent, response, operation.isCurrent);
       if (operation.isCurrent() && response.payment_method === 'cod') {
-        navigation.navigate('MainTabs', {
-          screen: 'OrdersTab',
-          params: { justPlacedCount: response.orders.length },
-        });
+        openPurchases(response.orders.length);
       }
     } catch (error) {
       if (!operation.isCurrent()) return;
@@ -1067,7 +1069,7 @@ function CartForAccount({ navigation }: { navigation: any }) {
   const viewPaymentOrders = () => {
     if (operationRef.current) return;
     displayPayment(null);
-    navigation.navigate('MainTabs', { screen: 'OrdersTab' });
+    openPurchases();
   };
 
   const focusCheckoutRecovery = () => {

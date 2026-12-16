@@ -35,7 +35,7 @@ from apps.festivals.models import Festival
 from apps.marketplace.models import Product, Shop
 from apps.pandits.booking_lifecycle import booking_value_summary
 from apps.pandits.models import PanditBooking, PanditProfile
-from .cart import advance_cart, cart_items, checkout_key, lock_cart, lock_cart_products
+from .cart import BUYER_ROLES, IsBuyer, advance_cart, cart_items, checkout_key, lock_cart, lock_cart_products
 from .checkout import ESEWA_BRIDGE_KEY, abandon_checkout, checkout_abandoned, submit_checkout
 from .models import (
     KHALTI_PIDX_CONSTRAINT,
@@ -534,7 +534,7 @@ class PrivateCheckoutResponse:
 
 @method_decorator(transaction.non_atomic_requests, name='dispatch')
 class CartViewSet(PrivateCheckoutResponse, viewsets.GenericViewSet):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsBuyer]
     lookup_value_regex = r'[0-9]+'
 
     def get_throttles(self):
@@ -688,7 +688,7 @@ def _owned_checkout(request, key):
 
 
 class CheckoutIntentView(PrivateCheckoutResponse, APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsBuyer]
 
     def get(self, request, key):
         return _checkout_result(request, _owned_checkout(request, key))
@@ -696,7 +696,7 @@ class CheckoutIntentView(PrivateCheckoutResponse, APIView):
 
 @method_decorator(transaction.non_atomic_requests, name='dispatch')
 class CheckoutAbandonView(PrivateCheckoutResponse, APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsBuyer]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'checkout_submit'
 
@@ -768,7 +768,7 @@ def _finish_initialization(original, bindings, *, session=None, outcome=None):
 
 @method_decorator(transaction.non_atomic_requests, name='dispatch')
 class CheckoutInitializeView(PrivateCheckoutResponse, APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsBuyer]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'payment_init'
 
@@ -832,6 +832,14 @@ class CheckoutInitializeView(PrivateCheckoutResponse, APIView):
                 return _initialization_status('uncertain')
 
 
+def personal_scope(request, user):
+    if request.query_params.get('scope') != 'personal':
+        return False
+    if not user.is_active or user.role not in BUYER_ROLES:
+        raise PermissionDenied('A buyer account is required.')
+    return True
+
+
 class OrderViewSet(PrivateCheckoutResponse, viewsets.ReadOnlyModelViewSet):
     """
     GET  /api/orders/                     — List scoped orders (?status=, ?shop=)
@@ -865,6 +873,9 @@ class OrderViewSet(PrivateCheckoutResponse, viewsets.ReadOnlyModelViewSet):
 
         if self.action in ('update_status', 'cancel', 'complete_pickup'):
             return base_qs.order_by('-placed_at', '-id')
+
+        if self.action in ('list', 'retrieve') and personal_scope(self.request, user):
+            return self._apply_filters(base_qs.filter(customer=user))
 
         if getattr(user, 'role', '') == 'admin' or user.is_staff:
             return self._apply_filters(base_qs)
@@ -1045,7 +1056,7 @@ class OrderViewSet(PrivateCheckoutResponse, viewsets.ReadOnlyModelViewSet):
             create_tracking_event(order, *STATUS_EVENT_METADATA[target], actor=request.user)
         return Response(OrderDetailSerializer(order, context={'request': request}).data)
 
-    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
+    @action(detail=True, methods=['post'], permission_classes=[IsBuyer])
     def cancel(self, request, pk=None):
         order_ref = self.get_object()
         with transaction.atomic():
@@ -1366,7 +1377,7 @@ class PaymentVerifyView(PrivateCheckoutResponse, APIView):
     Authenticated owner endpoint performing server-to-server payment confirmation.
     """
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsBuyer]
 
     def post(self, request, transaction_uuid):
         try:
@@ -1449,7 +1460,7 @@ def _resume_closed_state(tx):
 class PaymentResumeView(APIView):
     """Release an existing Khalti URL only after a fresh unpaid eligibility check."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsBuyer]
 
     @method_decorator(never_cache)
     def post(self, request, transaction_uuid):
@@ -1512,7 +1523,7 @@ class PaymentCancelView(APIView):
     Authenticated owner cancels an unpaid payment session and restores stock atomically.
     """
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsBuyer]
 
     def post(self, request, transaction_uuid):
         try:
@@ -1932,13 +1943,16 @@ class OrderTrackingView(APIView):
         user = User.objects.filter(pk=request.user.pk, is_active=True).first()
         if user is None:
             raise PermissionDenied('An active account is required.')
-        scope = Q(customer=user)
+        personal = personal_scope(request, user)
+        scope = Q(customer=user) if user.role in BUYER_ROLES else Q(pk__in=[])
         if user.role == User.Role.SELLER:
             scope |= Q(shop__owner=user)
         if user.role == User.Role.DELIVERY:
             scope |= Q(delivery_partner=user)
         qs = Order.objects.select_related('shop', 'delivery_partner', 'delivery_partner__delivery_profile')
-        if not ((user.is_staff or user.role == User.Role.ADMIN) and user.has_perm('orders.view_order')):
+        if personal:
+            qs = qs.filter(customer=user)
+        elif not ((user.is_staff or user.role == User.Role.ADMIN) and user.has_perm('orders.view_order')):
             qs = qs.filter(scope)
         order = qs.filter(pk=pk).first()
         if order is None:
@@ -1946,7 +1960,7 @@ class OrderTrackingView(APIView):
 
         location = None
         tracking_state, server_time = metadata_tracking_state(order), timezone.now()
-        if order.customer_id == user.pk and user.role == User.Role.CUSTOMER:
+        if order.customer_id == user.pk and user.role in BUYER_ROLES:
             order, tracking_state, location, server_time = read_customer_location(order.pk, user.pk)
             user = User.objects.filter(pk=user.pk, is_active=True).first()
             if user is None:
@@ -1954,7 +1968,8 @@ class OrderTrackingView(APIView):
 
         actions, action_hold = read_actions(order, user)
         can_view_otp = (
-            action_hold is None and order.customer_id == user.pk and order.customer_id != order.delivery_partner_id
+            action_hold is None and user.role in BUYER_ROLES
+            and order.customer_id == user.pk and order.customer_id != order.delivery_partner_id
             and order.fulfillment_type == Order.FulfillmentType.DELIVERY
             and order.status in {Order.Status.PACKED, Order.Status.OUT_FOR_DELIVERY}
             and order.delivery_partner is not None and order.delivery_partner.is_active

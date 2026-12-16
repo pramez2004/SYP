@@ -6,6 +6,7 @@ from django.db import transaction
 from rest_framework.exceptions import APIException, ValidationError
 
 from .cart import advance_cart, canonical_digest, cart_items, cart_revision, lock_cart, lock_cart_products, revision_identity
+from .cart import validate_personal_purchase
 from .models import CartItem, Checkout, Order, OrderItem, OrderTrackingEvent, PaymentTransaction
 from .payments import PaymentConfigurationError, PaymentGatewayError, generate_transaction_uuid, validate_khalti_initiation
 
@@ -42,6 +43,7 @@ def _checkout_quote(items, fields):
     for item in items:
         product = item.product
         shop = product.shop
+        validate_personal_purchase(shop, item.user_id)
         if not shop.is_active or not shop.is_verified:
             raise ValidationError({'detail': f'Shop "{shop.name}" is currently inactive or not verified.'})
         if (

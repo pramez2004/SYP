@@ -1,3 +1,5 @@
+import { useAuth } from '../context/AuthContext';
+import { canShop } from '../utils/shopping';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
   Pressable,
@@ -51,6 +53,8 @@ import {
 
 export default function ProductDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
+  const { user } = useAuth();
+  const isBuyer = canShop(user?.role);
   const { productId } = route.params;
   const { t, language } = useLanguage();
   const { colors, isDark } = useTheme();
@@ -69,7 +73,7 @@ export default function ProductDetailScreen({ route, navigation }: any) {
 
   useLayoutEffect(() => {
     navigation.setOptions({
-      headerRight: () => (
+      headerRight: () => isBuyer ? (
         <Pressable
           onPress={() => navigation.navigate('Cart')}
           accessibilityRole="button"
@@ -81,9 +85,10 @@ export default function ProductDetailScreen({ route, navigation }: any) {
         >
           <AppIcon name="cart" size={ICON_SIZES.md} color={colors.primary} />
         </Pressable>
-      ),
+      ) : null,
     });
   }, [
+    isBuyer,
     colors.primary,
     navigation,
     styles.headerCartBtn,
@@ -359,7 +364,7 @@ export default function ProductDetailScreen({ route, navigation }: any) {
       </Card>
 
       {/* Quantity Stepper & Add to Cart Card */}
-      <Card variant="default" padding="lg" style={styles.sectionCard}>
+      {isBuyer && <Card variant="default" padding="lg" style={styles.sectionCard}>
         <FeedbackBanner message={cartError} variant="error" />
         <FeedbackBanner message={cartSuccess} variant="success" />
 
@@ -441,7 +446,7 @@ export default function ProductDetailScreen({ route, navigation }: any) {
             />
           </View>
         ) : null}
-      </Card>
+      </Card>}
 
       {/* Description Card (omitted cleanly when empty) */}
       {description ? (
@@ -484,7 +489,7 @@ export default function ProductDetailScreen({ route, navigation }: any) {
         </View>
       </Card>
 
-      <FrequentlyBoughtTogetherStrip
+      {isBuyer && <FrequentlyBoughtTogetherStrip
         products={recommendations}
         language={language}
         title={t.ai.frequentlyBoughtTitle}
@@ -494,7 +499,7 @@ export default function ProductDetailScreen({ route, navigation }: any) {
         addingProductId={addingRecId}
         onPressProduct={(id) => navigation.navigate('ProductDetail', { productId: id })}
         onAddProduct={handleAddRecommendation}
-      />
+      />}
     </ScrollView>
   );
 }

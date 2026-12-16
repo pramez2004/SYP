@@ -597,3 +597,19 @@ test('mutation refresh supersedes an older first page in the current filter with
   assert.equal(h.calls.length, 6);
   h.unmount();
 });
+
+test('personal order scope survives pagination and receipt enrichment', async () => {
+  const params = { scope: 'personal', status: 'packed' };
+  const { fetchOrderDetailPage } = reader({
+    get: async (_, config) => {
+      assert.equal(config.params.scope, 'personal');
+      return { data: page(25, rows(1), next(orderEndpoint, 2, params)) };
+    },
+  }, async (id, config) => {
+    assert.equal(config.params.scope, 'personal');
+    return { id };
+  });
+  const result = await fetchOrderDetailPage(orderEndpoint, params, request());
+  assert.equal(result.nextPage, 2);
+  assert.deepEqual(ids(result.results), [1]);
+});

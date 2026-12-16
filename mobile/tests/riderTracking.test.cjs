@@ -163,13 +163,13 @@ const fixture = (id = 7, more = {}) => ({
   ...more,
 });
 
-function buyerHarness() {
+function buyerHarness(role = 'customer', personal) {
   const host = hookHost();
   const timer = clock();
   const requests = [];
   const phoneUrls = [];
   const AppState = appState();
-  const auth = { user: { id: 31, role: 'customer' }, authSession: 3 };
+  const auth = { user: { id: 31, role }, authSession: 3 };
   let currentSession = 3;
   let focused = true;
   const ui = Object.fromEntries(['AppIcon', 'Button', 'Card', 'EmptyState', 'ErrorState', 'SkeletonCard'].map((key) => [key, key]));
@@ -205,7 +205,7 @@ function buyerHarness() {
     '../utils/bsCalendar': { toNepaliDigits: String },
     '../utils/errorMessages': { extractReadableError: (_error, fallback) => fallback },
   }, timer).default;
-  const wrapper = (orderId = 7) => screen({ route: { params: { orderId } } });
+  const wrapper = (orderId = 7) => screen({ route: { params: { orderId, personal } } });
   const view = wrapper();
   const hasMarker = (tree) => Boolean(find(tree, (node) => node.type === markerType));
   const render = () => host.render(view.type, view.props);
@@ -705,4 +705,21 @@ test('an authoritative missing assignment or request failure ends the current sh
     assert.equal(rider.posts[0].scope.signal.aborted, true);
     rider.unmount();
   }
+});
+
+test('professional purchase tracking uses buyer scope and the seller work view stays separate', async () => {
+  for (const role of ['seller', 'delivery', 'pandit']) {
+    const buyer = buyerHarness(role, true);
+    assert.equal(buyer.requests[0].scope.params.scope, 'personal');
+    buyer.requests[0].resolve(fixture());
+    await flush();
+    assert.equal(buyer.hasMarker(buyer.render()), true);
+    buyer.unmount();
+  }
+  const seller = buyerHarness('seller');
+  assert.equal(seller.requests[0].scope.params, undefined);
+  seller.requests[0].resolve(fixture());
+  await flush();
+  assert.equal(seller.hasMarker(seller.render()), false);
+  seller.unmount();
 });

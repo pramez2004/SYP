@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.authentication.permissions import IsAdminUser
-from apps.orders.cart import advance_cart, cart_items, lock_cart, lock_cart_products
+from apps.orders.cart import IsBuyer, advance_cart, cart_items, lock_cart, lock_cart_products
 from apps.orders.models import CartItem
 from apps.orders.serializers import serialize_cart
 from config.list_queries import StableOrderingFilter, filter_global_search, global_search_tokens
@@ -615,7 +615,7 @@ class TrackedCelebrationAddPackageToCartView(APIView):
     and available stock) into the authenticated user's Cart.
     """
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsBuyer]
 
     def post(self, request, pk):
         celebration = get_object_or_404(TrackedCelebration, pk=pk, user=request.user)
@@ -676,6 +676,7 @@ class TrackedCelebrationAddPackageToCartView(APIView):
                 if (
                     not product.is_available
                     or not product.shop
+                    or product.shop.owner_id == request.user.pk
                     or not product.shop.is_active
                     or not product.shop.is_verified
                 ):

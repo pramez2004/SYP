@@ -88,7 +88,7 @@ function readMarker(data: OrderTrackingResponse, requestStartedAt: number): Ride
   };
 }
 
-export default function OrderTrackingScreen({ route }: { route: { params: { orderId: number } } }) {
+export default function OrderTrackingScreen({ route }: { route: { params: { orderId: number; personal?: boolean } } }) {
   const orderId = route.params?.orderId;
   const isFocused = useIsFocused();
   const isForeground = useTrackingForeground();
@@ -98,18 +98,18 @@ export default function OrderTrackingScreen({ route }: { route: { params: { orde
 
   return (
     <OrderTrackingContent
-      key={JSON.stringify([authSession, user.id, user.role, orderId])}
+      key={JSON.stringify([authSession, user.id, user.role, orderId, route.params.personal])}
       authSession={authSession}
       orderId={orderId}
-      isCustomer={user.role === 'customer'}
+      isBuyerView={route.params.personal === true || user.role === 'customer'}
     />
   );
 }
 
-function OrderTrackingContent({ orderId, authSession, isCustomer }: {
+function OrderTrackingContent({ orderId, authSession, isBuyerView }: {
   orderId: number;
   authSession: number;
-  isCustomer: boolean;
+  isBuyerView: boolean;
 }) {
   const insets = useSafeAreaInsets();
   const { t, language } = useLanguage();
@@ -151,7 +151,10 @@ function OrderTrackingContent({ orderId, authSession, isCustomer }: {
         && trackingRequest.current === controller && isAuthSessionCurrent(authSession)
         && AppState.currentState === 'active';
       try {
-        const data = await fetchOrderTracking(orderId, { authSession, signal: controller.signal });
+        const data = await fetchOrderTracking(orderId, {
+          authSession, signal: controller.signal,
+          params: isBuyerView ? { scope: 'personal' } : undefined,
+        });
         if (!isCurrent()) return;
         if (data.order_id !== orderId) {
           setTracking(null);
@@ -161,7 +164,7 @@ function OrderTrackingContent({ orderId, authSession, isCustomer }: {
         }
 
         const { location: _location, ...metadata } = data;
-        const nextMarker = isCustomer ? readMarker(data, startedAt) : null;
+        const nextMarker = isBuyerView ? readMarker(data, startedAt) : null;
         if (nextMarker) {
           if (lastDeadline.current?.identity === nextMarker.identity) {
             nextMarker.deadline = Math.min(nextMarker.deadline, lastDeadline.current.deadline);
@@ -196,7 +199,7 @@ function OrderTrackingContent({ orderId, authSession, isCustomer }: {
         }
       }
     },
-    [authSession, isCustomer, orderId, t.common.loadFailed, t.common.networkError],
+    [authSession, isBuyerView, orderId, t.common.loadFailed, t.common.networkError],
   );
 
   useLayoutEffect(() => {
@@ -224,7 +227,7 @@ function OrderTrackingContent({ orderId, authSession, isCustomer }: {
   const currentStatus = tracking?.status;
   const beforePickup = currentStatus !== undefined && PRE_PICKUP_STATUSES.includes(currentStatus);
   const trackingState = tracking?.tracking_state;
-  const trackingEligible = isCustomer && tracking?.fulfillment_type === 'delivery'
+  const trackingEligible = isBuyerView && tracking?.fulfillment_type === 'delivery'
     && currentStatus === 'out_for_delivery' && !tracking.action_hold && !tracking.delivered_at
     && (trackingState === 'live' || trackingState === 'stale' || trackingState === 'unavailable');
   const pollInterval = trackingEligible ? GPS_POLL_INTERVAL_MS : beforePickup ? ACTIVE_POLL_INTERVAL_MS : null;
@@ -511,7 +514,7 @@ function OrderTrackingContent({ orderId, authSession, isCustomer }: {
           shopLocation={tracking.shop_location}
           source={visibleMarker.source}
         />
-      ) : isCustomer && tracking.fulfillment_type === 'delivery' ? (
+      ) : isBuyerView && tracking.fulfillment_type === 'delivery' ? (
         <Card variant="default" padding="md" style={styles.sectionCard}>
           <Text accessibilityLiveRegion="polite" style={styles.infoNoteText}>{locationStatus}</Text>
         </Card>

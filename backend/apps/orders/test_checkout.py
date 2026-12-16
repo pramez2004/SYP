@@ -509,3 +509,52 @@ class KhaltiInitiationTests(CheckoutFixtures, APITransactionTestCase):
         self.assertEqual(error.exception.__cause__.code, 302)
         factory.assert_called_once()
         opener.open.assert_called_once()
+
+
+class PersonalShoppingTests(CheckoutFixtures, APITestCase):
+    def test_personal_receipts_are_owner_only_and_separate_from_work(self):
+        url = reverse('orders:order-list')
+        personal = {'scope': 'personal'}
+        for role in ('customer', 'seller', 'delivery', 'pandit'):
+            with self.subTest(role=role):
+                buyer = get_user_model().objects.create_user(
+                    username=role, email=f'{role}@example.invalid', role=role,
+                )
+                client = self.actor_client(buyer)
+                self.assertEqual(client.post(self.cart_url(), {'product': self.product.pk}).status_code, 201)
+                review = self.review(client)
+                receipt = self.submit(review, client=client)
+                self.assertEqual(receipt.status_code, 201, receipt.data)
+                pk = receipt.data['orders'][0]['id']
+                detail = reverse('orders:order-detail', args=[pk])
+                self.assertEqual([row['id'] for row in client.get(url, personal).data['results']], [pk])
+                self.assertEqual(client.get(detail, personal).data['items'][0]['quantity'], 1)
+                for actor in (self.other, self.seller):
+                    foreign = self.actor_client(actor)
+                    self.assertEqual(foreign.get(detail, personal).status_code, 404)
+                    self.assertEqual(foreign.get(url, personal).data['count'], 0)
+                    self.assertEqual(foreign.get(self.intent_url(review)).status_code, 404)
+                if role in ('seller', 'delivery'):
+                    self.assertEqual(client.get(url).data['count'], 0)
+                    self.assertEqual(client.get(detail).status_code, 404)
+                self.assertEqual(client.post(reverse('orders:order-update-status', args=[pk]),
+                                             {'status': 'confirmed'}).status_code, 403)
+                self.assertEqual(self.actor_client(self.other).post(
+                    reverse('orders:order-cancel', args=[pk])).status_code, 403)
+                self.assertEqual(client.post(reverse('orders:order-cancel', args=[pk])).status_code, 200)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock, 10)
+
+    def test_admin_and_self_sale_are_rejected_before_reservation(self):
+        admin = get_user_model().objects.create_user(username='admin', email='admin@example.invalid', role='admin')
+        denied = self.actor_client(admin)
+        self.assertEqual(denied.get(self.cart_url()).status_code, 403)
+        self.assertEqual(denied.get(reverse('orders:order-list'), {'scope': 'personal'}).status_code, 403)
+        seller = self.actor_client(self.seller)
+        self.assertEqual(seller.post(self.cart_url(), {'product': self.product.pk}).status_code, 400)
+        self.cart_item(actor=self.seller)
+        review = self.review(seller)
+        for route in ('cart-checkout', 'checkout-alias'):
+            self.assertEqual(self.submit(review, client=denied, route=route).status_code, 403)
+            self.assertEqual(self.submit(review, client=seller, route=route).status_code, 400)
+        self.assert_counts(0, 0, 0, 10)

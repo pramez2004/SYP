@@ -469,3 +469,26 @@ class OrderRiderPrivacyTests(TrackingFixtures, APITestCase):
         self.assertEqual(self.assign(order, self.rider).status_code, 400)
         self.assertEqual(self.assign(order, self.replacement).status_code, 200)
         self.assertFalse(OrderRiderLocation.objects.exists())
+
+
+class PersonalTrackingTests(TrackingFixtures, APITestCase):
+    def test_personal_tracking_is_distinct_from_work(self):
+        for buyer in (self.buyer, self.other_seller, self.replacement, self.pandit):
+            with self.subTest(role=buyer.role):
+                order, context = self.in_transit(order=self.order(buyer=buyer))
+                self.assertEqual(self.sample(order, context).status_code, 200)
+                url = reverse('orders:order-tracking', args=[order.pk])
+                personal = {'scope': 'personal'}
+                live = api_client_with_actor(buyer).get(url, personal)
+                self.assertEqual(live.data['tracking_state'], 'live')
+                self.assertEqual(live.data['delivery_otp'], order.delivery_otp)
+                for actor in (self.seller, self.rider, self.other_buyer):
+                    client = api_client_with_actor(actor)
+                    self.assertEqual(client.get(url, personal).status_code, 404)
+                    self.assertEqual(client.get(reverse('orders:order-detail', args=[order.pk]), personal).status_code, 404)
+                    if actor != self.other_buyer:
+                        work = client.get(url)
+                        self.assertIsNone(work.data['delivery_otp'])
+                        self.assertNotIn('location', work.data)
+                if buyer == self.replacement:
+                    self.assertEqual(api_client_with_actor(buyer).get(reverse('orders:rider-deliveries')).data, [])

@@ -169,6 +169,7 @@ export async function assignRider(
 }
 
 interface OrderRequestScope {
+  params?: { scope: 'personal' };
   authSession: number;
   signal?: AbortSignal;
 }
