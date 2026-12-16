@@ -4,7 +4,7 @@ Run these commands from the root of the authoritative `main` checkout. The quali
 
 ## Active development environment
 
-The active project on the development Mac is `chaadbaad-dev19-fresh`. Django listens at `http://127.0.0.1:8000` and connects to PostgreSQL on the internal Compose network. The 56 migrations and development seeds are already applied. This project uses the existing private `deploy/dev/.env.compose.fresh` and `deploy/dev/.env.runtime.fresh` files. [CB-INT-002C closure](../tasks/CB-INT-002C-fresh-development-closure.md)
+Run the development backend through Docker Compose. On the development Mac, `chaadbaad-dev19-fresh` runs one Django backend at `http://127.0.0.1:8000` and one PostgreSQL 19 database on its internal network. The 56 migrations and development seeds are already applied. This project uses the private `deploy/dev/.env.compose.fresh` and `deploy/dev/.env.runtime.fresh` files. The old Docker PostgreSQL 16 database and native Homebrew PostgreSQL 19 service, installation and data directory were retired. The PostgreSQL 16 CI image remains available for isolated verification. [Cleanup closure](../tasks/CB-ENV-002-development-environment-cleanup.md)
 
 From the repository root, define this function in each terminal session.
 
@@ -33,6 +33,16 @@ cbfresh up --no-build --pull never -d --wait
 ```
 
 Use `cbfresh stop` when finished. The database and media volumes persist. For the Expo and optional worker sections below, use `cbfresh` and the corresponding `.fresh` configuration files when working with the active project.
+
+Run Django management commands with `cbfresh exec backend python manage.py <command>`. Use the PostgreSQL clients bundled with the Compose database service. These version checks require no database credentials.
+
+```bash
+cbfresh exec -T db psql --version
+cbfresh exec -T db pg_dump --version
+cbfresh exec -T db pg_restore --version
+```
+
+On the development Mac, the ignored `backend/.env` uses `DB_HOST=host-db-disabled.invalid` to prevent accidental local PostgreSQL connections when running Django directly on the host. The isolated SQLite test profile remains available.
 
 ## First-time installation on another development machine
 
@@ -78,6 +88,8 @@ Run `cbdev up -d --wait` to start with the existing image and volumes. After pul
 
 ## Expo and LAN
 
+Expo Go integration with the Docker backend was verified on the iOS simulator and a physical Android device. Both rendered the seeded Home screen and restored authentication after relaunch. The Android follow-up also verified logout and a signed-out relaunch. [Mobile integration closure](../tasks/CB-INT-003-mobile-application-integration.md#closure)
+
 By default, Django is published on host loopback. Use `http://localhost:8000` on the iOS simulator or `http://10.0.2.2:8000` on the Android emulator. For Expo Go on a physical phone, put the phone and host on a trusted Wi-Fi network. Set `CB_API_BIND` to the host's specific LAN IPv4 address in `.env.compose`, then run `cbdev up -d --wait`. Compose publishes Django on that address and includes it in `ALLOWED_HOSTS`. Allow only that API port on the intended LAN and use synthetic accounts. PostgreSQL stays on the internal Compose network with no published port.
 
 In `mobile/`, run `npm ci`, copy `.env.example` to `.env` if needed, and set `EXPO_PUBLIC_API_URL` to the matching API URL including the configured port. Start Metro with `npx expo start -c`. On a phone, open the API health URL in the browser before logging in through Expo Go. Restore the loopback bind and re-run `cbdev up -d --wait` after the LAN session. `npx tsc --noEmit` checks TypeScript. Expo Go uses the existing AsyncStorage `2.2.0` pin. [Mobile verification](../sprint-2-mobile-test.md)
@@ -97,4 +109,4 @@ The worker runs the matching backend image and database role. A missing safe mai
 
 Use the guarded in-memory SQLite profile for everyday Django tests, for example `python -E -B manage.py test --noinput` from `backend/` with the existing dependencies installed. PostgreSQL CI uses a separately provisioned, disposable PostgreSQL 16 cluster. Keep the persistent Compose development database out of both test procedures. [Testing standards](testing-standards.md#isolated-backend-verification)
 
-The fresh installation creates an empty database with `C` collation and UTF-8 encoding. Historical data needs its own authorized isolated rehearsal, collation validation and coordinated backup before cutover. Keep existing environments in place until the cutover and retirement decisions are approved. [Historical cutover plan](historical-data-cutover.md)
+The fresh installation creates an empty database with `C` collation and UTF-8 encoding. The historical cutover plan is retained as engineering evidence. The Product Owner approved retiring the disposable legacy development databases. Retained qualification resources and archives remain under their existing retention terms. [Historical cutover plan](historical-data-cutover.md)
