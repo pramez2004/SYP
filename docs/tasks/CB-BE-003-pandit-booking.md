@@ -1,0 +1,13 @@
+# CB-BE-003 — Pandit discovery, booking expiry and availability
+
+2026-12-17 · High-risk · Technical Lead /root coordinating backend and mobile implementation on main at aa8fd2043e4c2dcfafe6797e9d0e06d597579947. Product Owner assigned development for the three Pandit findings in CB-INT-004. Available slot acquired 10:43 Nepal time for this record, backend/apps/pandits, mobile Pandit screens, service, types, locales and tests. Preserve existing qualification scripts and INT-002C evidence. Live manifest, capture, release, reviews, checklist and acceptance stay in the task thread outside this record.
+
+## Design and pre-implementation checks
+
+- Public lists, recommendations and direct profiles require active Pandit ownership, verification, open intake and at least one positive fee. Enforce the selected fee in intake. Keep owner management and scoped customer, assigned Pandit and admin booking reads independent. Test stale links, account and profile changes, outsiders and retry keys.
+- Derive expired at or after the exact scheduled start for unpaid, unprotected canonical requested rows. This is the existing acceptance cutoff. Chat alone does not accept. Store the original status for audit and retries. Use the same instant for grouped history, lifecycle, actions and pending totals. Test just before, at and after Nepal midnight across zones. Leave undated legacy records, paid claims and operator holds alone.
+- Accepted consultations retain the earlier of 24 hours and start with existing review protection. Confirmed appointments remain until explicit transitions, including service declaration and acknowledgement. Completed, declined and cancelled remain historical. Preserve settlement, commission and dakshina. No schema change, background writer or external calls.
+- Reuse customer-only interval GET. Show only advisory availability, never conflicting party data. Requests do not reserve. Locked acceptance and confirmation remain authoritative. Test adjacency, concurrent acceptance, expired holds and confirmed conflicts on disposable PostgreSQL.
+- In PanditDetail explain Nepal time and availability before explicit submit with retry and stale-response protection. In PanditBookingDetail explain expiry and offer the customer a fresh profile or directory route. Never submit on navigation. Use existing Button, theme tokens and localized labels. Check both languages, accessibility states, device limitations and dependency pin. Rollback restores previous read and display behavior without data repair.
+
+Independent QA, Security and Code Review required on one capture before Product Owner acceptance. Commit, push and release unauthorized.

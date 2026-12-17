@@ -17,6 +17,7 @@ from .booking_lifecycle import (
     create_booking,
     create_booking_message,
     create_booking_review,
+    discoverable_pandits,
     interval_available,
     transition_booking,
     update_profile_intake,
@@ -126,7 +127,7 @@ class PanditListView(APIView):
         params = request.query_params
         paginator = OptionalPageNumberPagination()
         tokens = global_search_tokens(request)
-        qs = PanditProfile.objects.filter(is_verified=True).prefetch_related('specialties')
+        qs = discoverable_pandits().prefetch_related('specialties')
 
         tradition = params.get('tradition')
         if tradition and tradition.strip():
@@ -199,7 +200,7 @@ class RecommendedPanditsView(APIView):
         lng = _parse_float_param(params.get('lng'))
 
         pandits = list(
-            PanditProfile.objects.filter(is_verified=True, is_available=True)
+            discoverable_pandits()
             .prefetch_related('specialties')
         )
         ranked = rank_pandits(
@@ -221,7 +222,7 @@ class PanditDetailView(APIView):
 
     def get(self, request, pk):
         pandit = get_object_or_404(
-            PanditProfile.objects.filter(is_verified=True).select_related('user')
+            discoverable_pandits().select_related('user')
             .prefetch_related('specialties', 'reviews__customer'),
             pk=pk,
         )

@@ -10,6 +10,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { isAxiosError } from 'axios';
 import { uuid } from 'expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedbackBanner } from '../components/auth/AuthChrome';
@@ -42,6 +43,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { isAuthSessionCurrent } from '../services/apiClient';
 import {
+  checkPanditInterval,
   createPanditBooking,
   fetchPanditDetail,
   isValidKathmanduBookingInterval,
@@ -102,6 +104,44 @@ function PanditDetailContent({ route, navigation }: any) {
   const requestRef = useRef<{ body: string; key: string } | null>(null);
   const submittingRef = useRef(false);
 
+  const eligible = user?.role === 'customer' && pandit?.is_verified && pandit.is_available;
+  const canRequest = (type: PanditBookingType) => Boolean(eligible && pandit &&
+    Number(type === 'consultation' ? pandit.consultation_fee : pandit.ceremony_base_fee) > 0);
+  const day = preferredDateAd.trim();
+  const from = startTime.trim();
+  const until = endTime.trim();
+  const valid = isValidKathmanduBookingInterval(day, from, until);
+  const [attempt, retry] = useState(0);
+  const intervalKey = JSON.stringify([day, from, until, attempt, modalVisible]);
+  const [check, setCheck] = useState<{
+    key: string; result: 'open' | 'busy' | 'failed' | 'closed';
+  }>();
+  const availability = check?.key === intervalKey ? check.result : 'checking';
+
+  useEffect(() => {
+    setCheck(undefined);
+    if (!eligible || !modalVisible || !valid) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const result = await checkPanditInterval(panditId, {
+          preferred_date_ad: day, start_time: from, end_time: until,
+        }, authSession, controller.signal);
+        if (!controller.signal.aborted && isAuthSessionCurrent(authSession)) {
+          setCheck({ key: intervalKey, result });
+        }
+      } catch (error) {
+        if (!controller.signal.aborted && isAuthSessionCurrent(authSession)) {
+          setCheck({ key: intervalKey, result: isAxiosError(error) && error.response?.status === 404 ? 'closed' : 'failed' });
+        }
+      }
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [authSession, day, eligible, from, intervalKey, modalVisible, panditId, until, valid]);
+
   const loadData = useCallback(async () => {
     setErrorMessage('');
     try {
@@ -111,13 +151,15 @@ function PanditDetailContent({ route, navigation }: any) {
     } catch (error) {
       if (!isAuthSessionCurrent(authSession)) return;
       setErrorMessage(
-        extractReadableError(error, t.common.loadFailed, t.common.networkError),
+        isAxiosError(error) && error.response?.status === 404
+          ? t.pandits.closed
+          : extractReadableError(error, t.common.loadFailed, t.common.networkError),
       );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [authSession, panditId, t.common.loadFailed, t.common.networkError]);
+  }, [authSession, panditId, t.common.loadFailed, t.common.networkError, t.pandits.closed]);
 
   useEffect(() => {
     loadData();
@@ -130,6 +172,7 @@ function PanditDetailContent({ route, navigation }: any) {
   };
 
   const openBookingModal = (type: PanditBookingType) => {
+    if (!canRequest(type)) return;
     setBookingType(type);
     if (type === 'consultation') {
       setServiceMode('online');
@@ -145,6 +188,7 @@ function PanditDetailContent({ route, navigation }: any) {
 
   const handleSubmitBooking = async () => {
     if (!pandit || user?.role !== 'customer' || submittingRef.current || !isAuthSessionCurrent(authSession)) return;
+    if (!canRequest(bookingType) || availability !== 'open') return;
     const cleanDate = preferredDateAd.trim();
     const start = startTime.trim();
     const end = endTime.trim();
@@ -220,6 +264,7 @@ function PanditDetailContent({ route, navigation }: any) {
           onRetry={loadData}
           retrying={refreshing}
         />
+        <Button title={t.pandits.findAnother} onPress={() => navigation.navigate('Pandits')} />
       </View>
     );
   }
@@ -457,22 +502,32 @@ function PanditDetailContent({ route, navigation }: any) {
           { paddingBottom: Math.max(insets.bottom, SPACING.sm) },
         ]}
       >
-        <View style={styles.footerBtnHalf}>
-          <Button
-            title={t.pandits.requestConsultation}
-            onPress={() => openBookingModal('consultation')}
-            variant="secondary"
-            fullWidth
-          />
-        </View>
-        <View style={styles.footerBtnHalf}>
-          <Button
-            title={t.pandits.bookCeremony}
-            onPress={() => openBookingModal('ceremony')}
-            variant="primary"
-            fullWidth
-          />
-        </View>
+        {!eligible ? (
+          <Text style={styles.fieldLabel}>
+            {user?.role === 'customer' ? t.pandits.closed : t.pandits.customerOnly}
+          </Text>
+        ) : (
+          <>
+            <View style={styles.footerBtnHalf}>
+              <Button
+                title={t.pandits.requestConsultation}
+                disabled={!canRequest('consultation')}
+                onPress={() => openBookingModal('consultation')}
+                variant="secondary"
+                fullWidth
+              />
+            </View>
+            <View style={styles.footerBtnHalf}>
+              <Button
+                title={t.pandits.bookCeremony}
+                disabled={!canRequest('ceremony')}
+                onPress={() => openBookingModal('ceremony')}
+                variant="primary"
+                fullWidth
+              />
+            </View>
+          </>
+        )}
       </View>
 
       {/* Booking Request Modal */}
@@ -522,6 +577,9 @@ function PanditDetailContent({ route, navigation }: any) {
                   return (
                     <Pressable
                       key={type}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active, disabled: submitting || !canRequest(type) }}
+                      disabled={submitting || !canRequest(type)}
                       onPress={() => setBookingType(type)}
                       style={[styles.optionPill, active && styles.optionPillActive]}
                     >
@@ -656,6 +714,13 @@ function PanditDetailContent({ route, navigation }: any) {
                 editable={!submitting}
               />
 
+              <Text style={styles.fieldLabel} accessibilityLiveRegion="polite">
+                {!valid ? t.pandits.invalidInterval : t.pandits.interval[availability]}
+              </Text>
+              {valid && availability !== 'checking' && availability !== 'open' && (
+                <Button title={t.common.retry} variant="secondary" onPress={() => retry(n => n + 1)} />
+              )}
+
               {/* City */}
               <Text style={styles.fieldLabel}>{t.pandits.cityLabel}</Text>
               <View style={styles.optionsRow}>
@@ -724,7 +789,7 @@ function PanditDetailContent({ route, navigation }: any) {
                 variant="primary"
                 fullWidth
                 loading={submitting}
-                disabled={submitting}
+                disabled={submitting || !valid || availability !== 'open' || !canRequest(bookingType)}
               />
             </ScrollView>
           </View>

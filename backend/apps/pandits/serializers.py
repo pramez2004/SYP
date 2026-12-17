@@ -6,7 +6,7 @@ from rest_framework import serializers
 
 from apps.festivals.models import Festival, LifeRitual
 
-from .booking_lifecycle import allowed_actions, lifecycle_state, nepal_interval, requires_review
+from .booking_lifecycle import allowed_actions, discoverable_pandits, lifecycle_state, nepal_interval, requires_review
 from .models import BookingMessage, PanditBooking, PanditProfile, PanditReview
 
 
@@ -268,11 +268,20 @@ class PanditBookingListSerializer(serializers.ModelSerializer):
 
 
 class PanditBookingDetailSerializer(PanditBookingListSerializer):
+    can_rebook = serializers.SerializerMethodField()
     messages = BookingMessageSerializer(many=True, read_only=True)
     review = PanditReviewSerializer(read_only=True)
 
+    def get_can_rebook(self, obj):
+        request = self.context.get('request')
+        return bool(
+            request and request.user.role == 'customer' and request.user.pk == obj.customer_id
+            and not requires_review(obj) and self.get_lifecycle_state(obj) == 'expired'
+            and discoverable_pandits().filter(pk=obj.pandit_id).exists()
+        )
+
     class Meta(PanditBookingListSerializer.Meta):
-        fields = [*PanditBookingListSerializer.Meta.fields, 'messages', 'review']
+        fields = [*PanditBookingListSerializer.Meta.fields, 'messages', 'review', 'can_rebook']
 
 
 class StrictBookingInput:

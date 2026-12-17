@@ -456,6 +456,70 @@ class PanditMediationBackendTests(APITestCase):
         self.client.force_authenticate(actor)
         return self.client.post(reverse(f'pandits:booking-{action}', args=[booking_id]), data or {}, format='json')
 
+    def test_discovery_and_history_when_intake_closes(self):
+        booking = self.request_appointment()
+        pk = booking.data['id']
+        self.act('cancel', pk, self.customer)
+        profile = self.pandit_damak
+        detail = reverse('pandits:pandit-detail', args=[profile.pk])
+        history = reverse('pandits:booking-list-create')
+        record = reverse('pandits:booking-detail', args=[pk])
+        for target, field, value in (
+            (profile, 'is_available', False), (profile, 'is_verified', False),
+            (self.pandit_user_damak, 'is_active', False),
+            (self.pandit_user_damak, 'role', User.Role.CUSTOMER),
+        ):
+            original = getattr(target, field)
+            setattr(target, field, value)
+            target.save(update_fields=[field])
+            self.client.force_authenticate(self.customer)
+            for route in ('pandit-list', 'pandit-recommended'):
+                rows = self.client.get(reverse('pandits:' + route)).data
+                self.assertNotIn(profile.pk, [row['id'] for row in rows])
+            self.assertEqual(self.client.get(detail).status_code, 404)
+            self.assertEqual(self.request_appointment().status_code, 400)
+            self.assertEqual(self.client.get(record).data['id'], pk)
+            self.assertEqual(self.client.get(history, {'group': 'history'}).data[0]['id'], pk)
+            self.client.force_authenticate(self.admin)
+            self.assertEqual(self.client.get(record).status_code, 200)
+            self.client.force_authenticate(self.other_customer)
+            self.assertEqual(self.client.get(record).status_code, 403)
+            self.assertEqual(self.client.get(history).data, [])
+            setattr(target, field, original)
+            target.save(update_fields=[field])
+
+    def test_unanswered_request_expires_at_nepal_start_for_both_parties(self):
+        key = str(uuid4())
+        day = timezone.localdate() + timedelta(days=3)
+        args = dict(request_key=key, day=day, start_time='00:00', end_time='00:30')
+        pk = self.request_appointment(**args).data['id']
+        start = datetime.combine(day, time.min, tzinfo=NEPAL)
+        listing = reverse('pandits:booking-list-create')
+        detail = reverse('pandits:booking-detail', args=[pk])
+        for delta in (timedelta(microseconds=-1), timedelta(), timedelta(days=1)):
+            expired = delta >= timedelta()
+            with timezone.override('America/New_York'), patch('django.utils.timezone.now', return_value=start + delta):
+                for actor in (self.customer, self.pandit_user_damak):
+                    self.client.force_authenticate(actor)
+                    for group, included in (('history', expired), ('active', not expired)):
+                        rows = self.client.get(listing, {'group': group}).data
+                        self.assertEqual([row['id'] for row in rows], [pk] if included else [])
+                    data = self.client.get(detail).data
+                    self.assertEqual(data['lifecycle_state'], 'expired' if expired else 'requested')
+                    self.assertEqual(data['can_rebook'], expired and actor == self.customer)
+                    self.assertEqual(bool(data['allowed_actions']), not expired)
+                summary = self.client.get(reverse('pandits:pandit-my-profile')).data['earnings_summary']
+                self.assertEqual(summary['pending_bookings'], int(not expired))
+                if expired:
+                    result = self.act('propose', pk, self.pandit_user_damak)
+                    self.assertEqual(result.data['code'], 'booking_request_expired')
+                    self.assertEqual(self.request_appointment(**args).data['id'], pk)
+        self.assertEqual(PanditBooking.objects.get().status, 'requested')
+        PanditBooking.objects.filter(pk=pk).update(review_required_at=start - timedelta(hours=1))
+        with patch('django.utils.timezone.now', return_value=start):
+            self.assertTrue(self.client.get(detail).data['review_required'])
+            self.assertEqual(self.client.get(listing, {'group': 'history'}).data, [])
+
     def test_intervals_validate_nepal_wall_time_and_reject_invalid_input(self):
         tokyo = 'Asia/Tokyo'
         with timezone.override(tokyo):

@@ -1007,6 +1007,7 @@ export interface PanditBookingSummary {
 }
 
 export interface PanditBookingDetail extends PanditBookingSummary {
+  can_rebook?: boolean;
   messages: BookingMessage[];
   review: PanditReview | null;
 }

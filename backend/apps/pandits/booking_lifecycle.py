@@ -51,9 +51,16 @@ def _active_hold(now):
     )
 
 
+def _expired_requests(now):
+    return Q(
+        status=Status.REQUESTED, scheduled_start_at__lte=now,
+        is_paid=False, review_required_at__isnull=True,
+    )
+
+
 def booking_history_filter(now):
     """Match terminal dashboard rows, including canonical consultation expiry."""
-    return Q(status__in=(Status.COMPLETED, Status.CANCELLED, Status.DECLINED)) | (
+    return _expired_requests(now) | Q(status__in=(Status.COMPLETED, Status.CANCELLED, Status.DECLINED)) | (
         Q(status=Status.CONSULTED, scheduled_start_at__isnull=False) & ~_active_hold(now)
     )
 
@@ -91,6 +98,11 @@ def requires_review(booking):
 def lifecycle_state(booking, now):
     if booking.scheduled_start_at is None:
         return booking.status
+    if (
+        booking.status == Status.REQUESTED and booking.scheduled_start_at <= now
+        and not booking.is_paid and not requires_review(booking)
+    ):
+        return 'expired'
     if booking.status == Status.CONSULTED:
         if booking.hold_expires_at <= now and (
             booking.review_required_at is None or booking.review_required_at >= booking.hold_expires_at
@@ -110,6 +122,13 @@ def _party_role(booking, pandit, actor):
     if actor.role == User.Role.PANDIT and pandit.user_id == actor.pk:
         return User.Role.PANDIT
     return None
+
+
+def discoverable_pandits():
+    return PanditProfile.objects.filter(
+        Q(consultation_fee__gt=0) | Q(ceremony_base_fee__gt=0),
+        user__is_active=True, user__role=User.Role.PANDIT, is_verified=True, is_available=True,
+    )
 
 
 def _pandit_open(pandit, owner):
@@ -293,6 +312,8 @@ def transition_booking(actor_id, booking_id, action, data):
         return booking
     if action not in allowed_actions(booking, pandit, actor, now, pandit_owner=owner):
         if lifecycle_state(booking, now) == 'expired':
+            if booking.status == Status.REQUESTED:
+                raise BookingConflict('booking_request_expired', 'The requested start time has passed.')
             raise BookingConflict('booking_hold_expired', 'The confirmation hold has expired.')
         raise BookingConflict('booking_transition_unavailable', 'This action is unavailable at the current booking stage.')
 
@@ -371,7 +392,9 @@ def booking_value_summary(bookings):
     now = timezone.now()
     totals = bookings.aggregate(
         total_bookings=Count('id'),
-        pending_bookings=Count('id', filter=canonical & (Q(status=Status.REQUESTED) | _active_hold(now))),
+        pending_bookings=Count(
+            'id', filter=canonical & ((Q(status=Status.REQUESTED) & ~_expired_requests(now)) | _active_hold(now)),
+        ),
         confirmed_bookings=Count('id', filter=canonical & Q(status=Status.CONFIRMED)),
         completed_bookings=Count('id', filter=completed),
         legacy_completed_bookings=Count('id', filter=Q(scheduled_start_at__isnull=True, status=Status.COMPLETED)),

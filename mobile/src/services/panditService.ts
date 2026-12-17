@@ -53,6 +53,20 @@ export async function fetchPanditDetail(id: number, authSession?: number): Promi
   return data;
 }
 
+export async function checkPanditInterval(
+  id: number,
+  params: Pick<PanditBookingCreatePayload, 'preferred_date_ad' | 'start_time' | 'end_time'>,
+  authSession: number,
+  signal: AbortSignal,
+) {
+  const { data } = await apiClient.get<PanditDetail & { interval_available?: boolean }>(
+    API_ENDPOINTS.panditDetail(id), { authSession, params, signal },
+  );
+  if (!data.is_available || !data.is_verified) return 'closed';
+  if (typeof data.interval_available !== 'boolean') throw new Error('Missing availability');
+  return data.interval_available ? 'open' : 'busy';
+}
+
 export async function fetchMyPanditProfile(authSession: number, signal?: AbortSignal): Promise<PanditMyProfile> {
   const { data } = await apiClient.get<PanditMyProfile>(
     API_ENDPOINTS.PANDITS_MY_PROFILE, { authSession, signal },

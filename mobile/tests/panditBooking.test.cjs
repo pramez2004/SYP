@@ -17,11 +17,12 @@ const compile = (text) => ts.transpileModule(text, {
 const plain = (data) => JSON.parse(JSON.stringify(data));
 const key = '90ad0163-d7e8-4c44-a2fc-ab846566a934';
 
-function createService() {
+function createService(availability = true) {
   const exports = {};
   const calls = [];
   const actionPath = (action) => (id) => `/bookings/${id}/${action}/`;
   const endpoints = {
+    panditDetail: (id) => `/pandits/${id}/`,
     PANDIT_BOOKINGS: '/bookings/',
     panditBookingPropose: actionPath('propose'),
     panditBookingConfirm: actionPath('confirm'),
@@ -31,6 +32,10 @@ function createService() {
     panditBookingDecline: actionPath('decline'),
   };
   const client = {
+    async get(url, options) {
+      calls.push({ url, options });
+      return { data: { is_available: true, is_verified: true, interval_available: availability } };
+    },
     async post(url, body, options) {
       calls.push({ url, body, options });
       return { data: { id: 42 } };
@@ -113,12 +118,35 @@ function screenHandler(file, name) {
   return new vm.Script(compile(`(${handler})`));
 }
 
-function requestHarness(submit) {
+test('availability checks send only the selected interval, session and abort signal', async () => {
+  const params = { preferred_date_ad: '2027-04-14', start_time: '07:30', end_time: '08:30' };
+  const signal = new AbortController().signal;
+  for (const flag of [true, false, null]) {
+    const { service, calls } = createService(flag);
+    const result = service.checkPanditInterval(4, params, 16, signal);
+    if (flag === null) await assert.rejects(result);
+    else assert.equal(await result, flag ? 'open' : 'busy');
+    assert.deepEqual(plain(calls), [{ url: '/pandits/4/', options: { authSession: 16, params, signal: {} } }]);
+    assert.equal(calls[0].options.signal, signal);
+  }
+});
+
+test('pending, failed, conflicting or closed intervals never submit a booking', async () => {
+  for (const state of ['checking', 'failed', 'busy', 'closed']) {
+    const ui = requestHarness(() => ({ id: 42 }), state);
+    await ui.handler();
+    assert.equal(ui.calls.length, 0);
+    assert.equal(ui.identities(), 0);
+  }
+});
+
+function requestHarness(submit, availability = 'open') {
   let current = true;
   let identities = 0;
   const calls = [];
   const navigation = [];
   const context = {
+    availability, canRequest: () => true,
     pandit: { id: 4 }, user: { role: 'customer' }, authSession: 16, preferredDateAd: '2027-04-14',
     startTime: '07:30', endTime: '08:30', city: 'Kathmandu',
     address: '', customerPhone: '', notes: '', customRitualName: '',
@@ -222,4 +250,26 @@ test('both dashboards render unavailable for unverified collections and actual p
   const detail = source('screens/PanditBookingDetailScreen.tsx');
   assert.match(detail, /financial_status === 'unverified_legacy'[\s\S]*unverifiedLegacyPayment[\s\S]*bookingOnlyPaymentNote/);
   assert.doesNotMatch(detail, /booking\.(is_paid|payment_method|advance_amount)|choosePayment|payKhalti|payEsewa/);
+});
+
+test('rebooking only navigates, falls back to discovery and requires the expired booking owner', () => {
+  const navigations = [];
+  const record = (...args) => navigations.push(args);
+  const booking = { can_rebook: true, pandit_summary: { id: 7 }, life_ritual: 3 };
+  const context = {
+    booking, authSession: 16, isAuthSessionCurrent: (id) => id === 16,
+    isCustomerOwner: true, displayState: 'expired', navigation: { navigate: record, push: record },
+  };
+  const start = screenHandler('screens/PanditBookingDetailScreen.tsx', 'startRebooking').runInNewContext(context);
+  start();
+  booking.can_rebook = false;
+  start();
+  context.isCustomerOwner = false;
+  start();
+  context.isCustomerOwner = true;
+  context.displayState = 'confirmed';
+  start();
+  assert.deepEqual(plain(navigations), [
+    ['PanditDetail', { panditId: 7, preselectedRitualId: 3 }], ['Pandits'],
+  ]);
 });

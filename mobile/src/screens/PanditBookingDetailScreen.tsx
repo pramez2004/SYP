@@ -306,6 +306,17 @@ function PanditBookingDetailContent({ route, navigation }: any) {
   const isPanditUser = user?.role === 'pandit';
   const isCustomerOwner = user?.role === 'customer' && user.id === booking.customer;
   const displayState = getPanditBookingDisplayState(booking);
+  const startRebooking = () => {
+    if (!isCustomerOwner || displayState !== 'expired' || !isAuthSessionCurrent(authSession)) return;
+    if (!booking.can_rebook) {
+      navigation.navigate('Pandits');
+      return;
+    }
+    navigation.push('PanditDetail', {
+      panditId: booking.pandit_summary.id,
+      preselectedRitualId: booking.life_ritual ?? undefined,
+    });
+  };
   const statusStyle = getPanditBookingStatusStyle(
     displayState === 'expired' ? 'declined' : displayState === 'review' ? 'requested' : booking.status,
     colors,
@@ -433,7 +444,18 @@ function PanditBookingDetailContent({ route, navigation }: any) {
             </Text>
           ) : null}
           {displayState === 'expired' ? (
-            <Text style={styles.saitPendingText}>{t.pandits.expiredNote}</Text>
+            <>
+              <Text style={styles.saitPendingText}>
+                {booking.status === 'requested' ? t.pandits.unansweredNote : t.pandits.expiredNote}
+              </Text>
+              {isCustomerOwner && (
+                <Button
+                  title={booking.can_rebook ? t.pandits.rebook : t.pandits.findAnother}
+                  onPress={startRebooking}
+                  fullWidth
+                />
+              )}
+            </>
           ) : null}
           {displayState === 'review' ? (
             <Text style={styles.saitPendingText}>{t.pandits.reviewRequiredNote}</Text>
