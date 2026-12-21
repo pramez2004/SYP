@@ -23,6 +23,7 @@ from apps.marketplace.models import Category, Product, Shop
 from apps.orders.models import (
     CartItem, Order, OrderItem, OrderTrackingEvent, PaymentReconciliationReceipt, PaymentTransaction,
 )
+from apps.pandits.models import PanditProfile
 from apps.orders.payments import (
     KHALTI_SESSION_KEY,
     PaymentGatewayError,
@@ -751,6 +752,40 @@ class OrdersAPITests(ReviewedCheckoutRequests, APITestCase):
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res.data, {'status': 'ok', 'service': 'chaad-baad-api'})
 
+    def test_admin_summary_counts_registered_roles_independently_of_activity(self):
+        def account(name, role, active=True):
+            return User.objects.create_user(
+                username=name, email=f'{name}@example.test', role=role, is_active=active,
+            )
+
+        rider = account('rider', User.Role.DELIVERY)
+        account('inactive-rider', User.Role.DELIVERY, active=False)
+        pandit = account('pandit', User.Role.PANDIT)
+        account('second-pandit', User.Role.PANDIT)
+        account('inactive-pandit', User.Role.PANDIT, active=False)
+        account('second-admin', User.Role.ADMIN)
+        DeliveryPartnerProfile.objects.create(user=rider, city='Damak', is_available=False)
+        PanditProfile.objects.create(
+            user=pandit, display_name='Test Pandit', city='Damak', is_verified=False, is_available=False,
+        )
+        for shopper in (self.seller1, rider, pandit):
+            CartItem.objects.create(user=shopper, product=self.prod2, quantity=1)
+
+        url = reverse('orders:order-admin-summary')
+        for professional in (rider, pandit):
+            self.client.force_authenticate(user=professional)
+            self.assertEqual(self.client.get(url).status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        users = response.data['users']
+        self.assertEqual(users, {
+            'total': 11, 'customers': 2, 'sellers': 2, 'riders': 2, 'pandits': 3, 'admins': 2, 'active': 9,
+        })
+        roles = ('customers', 'sellers', 'riders', 'pandits', 'admins')
+        self.assertEqual(sum(users[key] for key in roles), users['total'])
+
     def test_admin_summary_rbac_empty_and_populated_aggregates(self):
         """
         GET /api/orders/admin-summary/ restricts non-admins (401/403), handles empty
@@ -882,7 +917,7 @@ class OrdersAPITests(ReviewedCheckoutRequests, APITestCase):
 
         self.assertEqual(
             data['users'],
-            {'total': 5, 'customers': 2, 'sellers': 2, 'admins': 1, 'active': 5},
+            {'total': 5, 'customers': 2, 'sellers': 2, 'riders': 0, 'pandits': 0, 'admins': 1, 'active': 5},
         )
         self.assertEqual(
             data['shops'],

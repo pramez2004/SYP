@@ -908,6 +908,8 @@ class OrderViewSet(PrivateCheckoutResponse, viewsets.ReadOnlyModelViewSet):
             total=Count('id'),
             customers=Count('id', filter=Q(role=User.Role.CUSTOMER)),
             sellers=Count('id', filter=Q(role=User.Role.SELLER)),
+            riders=Count('id', filter=Q(role=User.Role.DELIVERY)),
+            pandits=Count('id', filter=Q(role=User.Role.PANDIT)),
             admins=Count('id', filter=Q(role=User.Role.ADMIN)),
             active=Count('id', filter=Q(is_active=True)),
         )

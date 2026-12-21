@@ -35,6 +35,7 @@ import { useTheme } from '../context/ThemeContext';
 import { isAuthSessionCurrent } from '../services/apiClient';
 import { getAdminSummary } from '../services/adminService';
 import { AdminSummaryResponse, OrderStatus } from '../types/api';
+import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR } from '../utils/marketplaceUtils';
 
@@ -110,10 +111,14 @@ function AdminDashboardContent({ navigation }: any) {
     );
   }
 
-  const usersSubtitle = t.admin.usersBreakdown
-    .replace('{customers}', String(summary.users.customers))
-    .replace('{sellers}', String(summary.users.sellers))
-    .replace('{admins}', String(summary.users.admins));
+  const formatCount = (count: number) => language === 'ne' ? toNepaliDigits(count) : String(count);
+  const roleCounts = [
+    [t.auth.customer, summary.users.customers],
+    [t.auth.seller, summary.users.sellers],
+    [t.admin.deliveryRider, summary.users.riders],
+    [t.auth.pandit, summary.users.pandits],
+    [t.admin.administrator, summary.users.admins],
+  ] as const;
 
   const shopsSubtitle = t.admin.shopsBreakdown
     .replace('{verified}', String(summary.shops.verified))
@@ -164,8 +169,12 @@ function AdminDashboardContent({ navigation }: any) {
             <AppIcon name="users" size={ICON_SIZES.sm} color={colors.secondary} />
             <Text style={styles.kpiTitle}>{t.admin.kpiUsers}</Text>
           </View>
-          <Text style={styles.kpiValue}>{summary.users.total}</Text>
-          <Text style={styles.kpiMeta}>{usersSubtitle}</Text>
+          <Text style={styles.kpiValue}>{formatCount(summary.users.total)}</Text>
+          {roleCounts.map(([label, count]) => (
+            <Text key={label} style={styles.kpiMeta}>
+              {label}: {count == null ? t.pandits.unavailableValue : formatCount(count)}
+            </Text>
+          ))}
         </Card>
 
         <Card

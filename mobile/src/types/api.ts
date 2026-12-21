@@ -602,6 +602,8 @@ export interface AdminSummaryResponse {
     total: number;
     customers: number;
     sellers: number;
+    riders?: number;
+    pandits?: number;
     admins: number;
     active: number;
   };
