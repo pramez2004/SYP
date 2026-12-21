@@ -96,7 +96,7 @@ function screen(name, states, injected = {}) {
     start() {}, stop() {}, startIndoorSimulation() {}, simulationEnabled: true,
   };
   const deps = {
-    react, 'react-native': injected.alert ? new Proxy(native, {
+    react, axios: { isAxiosError: (error) => Boolean(error?.response) }, 'react-native': injected.alert ? new Proxy(native, {
       get: (target, key) => key === 'Alert' ? { alert: injected.alert } : Reflect.get(target, key),
     }) : native,
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },

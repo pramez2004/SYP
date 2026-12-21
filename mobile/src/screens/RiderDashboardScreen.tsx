@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios';
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
@@ -67,7 +68,15 @@ import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR, localizeCity } from '../utils/marketplaceUtils';
 
+const ASSIGNMENT_REFRESH_MS = 30_000;
+const MAX_ASSIGNMENT_REFRESH_MS = 120_000;
+
 type RiderFilterTab = 'active' | 'completed';
+
+function isTemporaryRefreshFailure(error: unknown) {
+  const status = isAxiosError(error) ? error.response?.status : undefined;
+  return status === undefined || status >= 500 || status === 429;
+}
 
 export default function RiderDashboardScreen() {
   const isFocused = useIsFocused();
@@ -88,7 +97,8 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
   const [profile, setProfile] = useState<RiderProfile | null>(null);
   const [deliveries, setDeliveries] = useState<RiderDeliveryOrder[]>([]);
   const lifetime = useRef<AbortController | null>(null);
-  const deliveryRequest = useRef<AbortController | null>(null);
+  const deliveryRequest = useRef<{ controller: AbortController; idle: boolean } | null>(null);
+  const lastDeliveryRequest = useRef(-Infinity);
   const checkpointRequest = useRef<AbortController | null>(null);
   const loadGeneration = useRef(0);
   const [activeTab, setActiveTab] = useState<RiderFilterTab>('active');
@@ -97,6 +107,7 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
   const [togglingAvailability, setTogglingAvailability] = useState(false);
   const [busyOrderId, setBusyOrderId] = useState<number | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [loadRetry, setLoadRetry] = useState<{ delay: number } | null>(null);
   const [actionFeedback, setActionFeedback] = useState('');
   const [actionError, setActionError] = useState('');
 
@@ -155,17 +166,21 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
     return { authSession, signal };
   }, [authSession]);
 
-  const refreshDeliveries = useCallback(async (signal?: AbortSignal): Promise<DeliveryRefreshResult> => {
+  const refreshDeliveries = useCallback(async (signal?: AbortSignal, idle = false): Promise<DeliveryRefreshResult> => {
     const scope = activeScope();
     if (!scope || signal?.aborted) return;
-    if (signal && deliveryRequest.current && !deliveryRequest.current.signal.aborted) return 'superseded';
-    deliveryRequest.current?.abort();
+    const pending = deliveryRequest.current;
+    if (signal && pending && !pending.controller.signal.aborted && (idle || !pending.idle)) {
+      return 'superseded';
+    }
+    pending?.controller.abort();
     const controller = new AbortController();
-    deliveryRequest.current = controller;
+    deliveryRequest.current = { controller, idle };
+    lastDeliveryRequest.current = performance.now();
     const cancel = () => controller.abort();
     signal?.addEventListener('abort', cancel);
     const isInScope = () => !signal?.aborted && activeScope()?.signal === scope.signal;
-    const wasSuperseded = () => deliveryRequest.current !== controller || controller.signal.aborted;
+    const wasSuperseded = () => deliveryRequest.current?.controller !== controller || controller.signal.aborted;
     try {
       const list = await fetchRiderDeliveries({ authSession, signal: controller.signal });
       if (!isInScope()) return;
@@ -175,11 +190,13 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
     } catch (error) {
       if (!isInScope()) return;
       if (wasSuperseded()) return 'superseded';
-      setDeliveries([]);
+      if (!idle || !isTemporaryRefreshFailure(error)) {
+        setDeliveries([]);
+      }
       throw error;
     } finally {
       signal?.removeEventListener('abort', cancel);
-      if (deliveryRequest.current === controller) deliveryRequest.current = null;
+      if (deliveryRequest.current?.controller === controller) deliveryRequest.current = null;
     }
   }, [activeScope, authSession]);
 
@@ -190,18 +207,29 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
     if (!scope) return;
     const generation = ++loadGeneration.current;
     const isCurrent = () => activeScope()?.signal === scope.signal && loadGeneration.current === generation;
-    setLoadError('');
     try {
-      const [riderProfile, list] = await Promise.all([
+      // A scope denial from either request must win over a temporary failure from the other.
+      const [riderProfile, list] = await Promise.allSettled([
         fetchRiderProfile(scope),
         refreshDeliveries(),
       ]);
       if (!isCurrent()) return;
-      setProfile(riderProfile);
-      return list === 'superseded' ? undefined : list;
+      if (list.status === 'rejected' && !isTemporaryRefreshFailure(list.reason)) throw list.reason;
+      if (riderProfile.status === 'rejected') throw riderProfile.reason;
+      if (list.status === 'rejected') throw list.reason;
+
+      setProfile(riderProfile.value);
+      setLoadError('');
+      setLoadRetry(null);
+      return list.value === 'superseded' ? undefined : list.value;
     } catch (error) {
       if (isCurrent()) {
+        const canRetry = isTemporaryRefreshFailure(error);
+        if (!canRetry) setDeliveries([]);
         setLoadError(extractReadableError(error, t.common.loadFailed, t.common.networkError));
+        setLoadRetry((previous) => canRetry ? {
+          delay: previous ? Math.min(previous.delay * 2, MAX_ASSIGNMENT_REFRESH_MS) : ASSIGNMENT_REFRESH_MS,
+        } : null);
       }
     } finally {
       if (isCurrent()) {
@@ -217,12 +245,63 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
     return () => {
       lifetime.current = null;
       controller.abort();
-      deliveryRequest.current?.abort();
+      deliveryRequest.current?.controller.abort();
       checkpointRequest.current?.abort();
     };
   }, []);
 
   useLayoutEffect(() => { void loadData(); }, [loadData]);
+
+  useLayoutEffect(() => {
+    if (!loadRetry) return;
+    const generation = loadGeneration.current;
+    const timer = setTimeout(() => {
+      if (loadGeneration.current === generation) void loadData();
+    }, loadRetry.delay);
+    return () => clearTimeout(timer);
+  }, [loadData, loadRetry]);
+
+  const shouldPollAssignments = !loadError && !loading && !riderGps.sharing && !completingDelivery;
+  const hasActiveWork = profile?.is_available
+    || deliveries.some(({ status }) => status === 'packed' || status === 'out_for_delivery');
+  const assignmentInterval = hasActiveWork ? ASSIGNMENT_REFRESH_MS : MAX_ASSIGNMENT_REFRESH_MS;
+
+  useLayoutEffect(() => {
+    if (!shouldPollAssignments) return;
+    const controller = new AbortController();
+    let delay = assignmentInterval;
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const remaining = lastDeliveryRequest.current + delay - performance.now();
+      timer = setTimeout(() => { void poll(); }, Math.max(0, Math.ceil(remaining)));
+    };
+    const poll = async () => {
+      if (controller.signal.aborted || !activeScope()) return;
+      if (performance.now() - lastDeliveryRequest.current < delay) {
+        schedule();
+        return;
+      }
+      try {
+        await refreshDeliveries(controller.signal, true);
+        delay = assignmentInterval;
+      } catch (error) {
+        if (controller.signal.aborted || !activeScope()) return;
+        if (!isTemporaryRefreshFailure(error)) {
+          setLoadError(extractReadableError(error, t.common.loadFailed, t.common.networkError));
+          return;
+        }
+        delay = Math.min(delay * 2, MAX_ASSIGNMENT_REFRESH_MS);
+      }
+      if (!controller.signal.aborted && activeScope()) {
+        timer = setTimeout(() => { void poll(); }, delay);
+      }
+    };
+    schedule();
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeScope, assignmentInterval, refreshDeliveries, shouldPollAssignments, t.common.loadFailed, t.common.networkError]);
 
   const updateContext = updateOrder?.trackingContext;
   const updateIsCurrent = !!updateContext
@@ -373,8 +452,7 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
   const handleCompleteDelivery = async () => {
     const scope = activeScope();
     if (pinRequest.current || !scope || !deliverOrder || pinRetryUntil > Date.now()) return;
-    const cleanPin = pinInput.replace(/\D/g, '').slice(0, 4);
-    if (cleanPin.length !== 4) {
+    if (!/^[0-9]{4}$/.test(pinInput)) {
       setDeliverModalError(t.delivery.invalidPinError);
       return;
     }
@@ -387,6 +465,8 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
 
     const operation = {};
     pinRequest.current = operation;
+    const pending = deliveryRequest.current;
+    if (pending?.idle) pending.controller.abort();
     const isCurrent = () => pinRequest.current === operation && activeScope()?.signal === scope.signal;
     const completedId = deliverOrder.id;
     setCompletingDelivery(true);
@@ -394,12 +474,12 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
     setActionFeedback('');
     try {
       const completed = await riderDeliverOrder(completedId, {
-        otp: cleanPin,
+        otp: pinInput,
         ...(needsCodCollection ? { cod_collected: true } : {}),
       }, scope);
       if (!isCurrent()) return;
       riderGps.stop(completedId);
-      deliveryRequest.current?.abort();
+      deliveryRequest.current?.controller.abort();
       setDeliveries((current) => current.map((order) => order.id === completedId ? completed : order));
       closeDeliverModal();
       setActionFeedback(
@@ -1027,7 +1107,10 @@ function RiderDashboardContent({ authSession }: { authSession: number }) {
               label={t.delivery.enterPinLabel}
               placeholder={t.delivery.enterPinPlaceholder}
               value={pinInput}
-              onChangeText={(raw) => setPinInput(raw.replace(/\D/g, '').slice(0, 4))}
+              onChangeText={(raw) => {
+                setPinInput(raw.replace(/[०-९]/g, (digit) => String(digit.charCodeAt(0) - 0x0966))
+                  .replace(/\D/g, '').slice(0, 4));
+              }}
               keyboardType="number-pad"
               maxLength={4}
               editable={!completingDelivery && pinRetrySeconds === 0}

@@ -23,14 +23,6 @@ import {
 import { toNepaliDigits } from '../../utils/bsCalendar';
 import { formatCurrencyNPR, localizeCity } from '../../utils/marketplaceUtils';
 
-export const ORDER_PROGRESS_STEPS: OrderStatus[] = [
-  'placed',
-  'confirmed',
-  'packed',
-  'out_for_delivery',
-  'delivered',
-];
-
 export const ALL_ORDER_STATUS_FILTERS: (OrderStatus | null)[] = [
   null,
   'placed',
@@ -175,16 +167,27 @@ export function OrderPaymentBadge({
 }
 
 export function OrderProgressTracker({
-  currentStatus,
+  order,
   statusLabels,
+  labels,
 }: {
-  currentStatus: OrderStatus;
+  order: Pick<OrderDetail, 'status' | 'fulfillment_type' | 'assigned_at' | 'picked_up_at'>;
   statusLabels: Record<OrderStatus, string>;
+  labels: {
+    riderAssigned: string;
+    riderPickupConfirmed: string;
+    pickupCompleted: string;
+    readyForPickup: string;
+    current: string;
+    completed: string;
+    upcoming: string;
+  };
 }) {
+  const { status, fulfillment_type, assigned_at, picked_up_at } = order;
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
-  if (currentStatus === 'cancelled') {
+  if (status === 'cancelled') {
     return (
       <View style={styles.cancelledTrackerBanner}>
         <AppIcon name="alert" size={ICON_SIZES.sm} color={colors.errorDark} />
@@ -195,22 +198,50 @@ export function OrderProgressTracker({
     );
   }
 
-  const currentIdx = ORDER_PROGRESS_STEPS.indexOf(currentStatus);
+  const isShopPickup = fulfillment_type === 'pickup';
+  const delivered = status === 'delivered';
+  const outForDelivery = status === 'out_for_delivery';
+  const packed = status === 'packed' || outForDelivery || delivered;
+  const steps = [
+    { key: 'placed', label: statusLabels.placed, reached: true },
+    { key: 'confirmed', label: statusLabels.confirmed, reached: status === 'confirmed' || packed },
+    { key: 'packed', label: isShopPickup ? labels.readyForPickup : statusLabels.packed, reached: packed },
+  ];
+
+  if (!isShopPickup) {
+    // Older records can lack assignment or pickup evidence. Omit past steps with no evidence.
+    if (assigned_at || (!outForDelivery && !delivered)) {
+      steps.push({ key: 'assigned', label: labels.riderAssigned, reached: Boolean(assigned_at) });
+    }
+    if (picked_up_at || (!outForDelivery && !delivered)) {
+      steps.push({ key: 'picked_up', label: labels.riderPickupConfirmed, reached: Boolean(picked_up_at) });
+    }
+    if (!delivered || picked_up_at) {
+      steps.push({ key: 'out_for_delivery', label: statusLabels.out_for_delivery, reached: outForDelivery || delivered });
+    }
+  }
+
+  steps.push({
+    key: 'delivered',
+    label: isShopPickup ? labels.pickupCompleted : statusLabels.delivered,
+    reached: delivered,
+  });
+  const currentIdx = steps.map(({ reached }) => reached).lastIndexOf(true);
 
   return (
     <View style={styles.trackerWrap}>
-      {ORDER_PROGRESS_STEPS.map((step, index) => {
-        const completed = index <= currentIdx;
+      {steps.map(({ key, label, reached }, index) => {
         const isCurrent = index === currentIdx;
+        const stateLabel = isCurrent ? labels.current : reached ? labels.completed : labels.upcoming;
         return (
-          <View key={step} style={styles.stepPill}>
+          <View key={key} style={styles.stepPill} accessible accessibilityLabel={`${label}, ${stateLabel}`}>
             <View
               style={[
                 styles.stepDot,
-                completed ? styles.stepDotCompleted : styles.stepDotPending,
+                reached ? styles.stepDotCompleted : styles.stepDotPending,
               ]}
             >
-              {completed ? (
+              {reached ? (
                 <AppIcon
                   name="check"
                   size={ICON_SIZES.xs}
@@ -219,15 +250,13 @@ export function OrderProgressTracker({
               ) : null}
             </View>
             <Text
-              numberOfLines={1}
-              maxFontSizeMultiplier={1.3}
               style={[
                 styles.stepLabel,
-                completed && styles.stepLabelCompleted,
+                reached && styles.stepLabelCompleted,
                 isCurrent && styles.stepLabelCurrent,
               ]}
             >
-              {statusLabels[step]}
+              {label}
             </Text>
           </View>
         );
@@ -438,6 +467,7 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       borderTopColor: colors.divider,
     },
     stepPill: {
+      maxWidth: '100%',
       flexDirection: 'row',
       alignItems: 'center',
       gap: SPACING.xs,
@@ -447,6 +477,7 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       paddingVertical: SPACING.xxs,
     },
     stepDot: {
+      flexShrink: 0,
       width: COMPONENT_SIZES.checkboxSize - SPACING.xs,
       height: COMPONENT_SIZES.checkboxSize - SPACING.xs,
       borderRadius: BORDER_RADIUS.full,
@@ -460,11 +491,12 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       backgroundColor: colors.border,
     },
     stepLabel: {
+      flexShrink: 1,
       ...TYPOGRAPHY.caption,
       color: colors.textSecondary,
     },
     stepLabelCompleted: {
-      color: colors.success,
+      color: colors.textPrimary,
       fontWeight: FONT_WEIGHTS.medium,
     },
     stepLabelCurrent: {

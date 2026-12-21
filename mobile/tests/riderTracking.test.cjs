@@ -123,7 +123,10 @@ function hookHost() {
       effects.forEach((effect) => effect());
       return result;
     },
-    unmount() { hooks.forEach((hook) => hook?.cleanup?.()); },
+    unmount() {
+      hooks.forEach((hook) => hook?.cleanup?.());
+      hooks.length = 0;
+    },
   };
 }
 
@@ -187,7 +190,7 @@ function buyerHarness(role = 'customer', personal) {
     '../components/orders/LiveRiderMap': { LiveRiderMap: markerType },
     '../components/orders/useRiderGps': { useTrackingForeground: () => AppState.currentState === 'active' },
     '../components/orders/OrderCards': {
-      ORDER_PROGRESS_STEPS: ['placed', 'confirmed', 'packed', 'out_for_delivery', 'delivered'],
+      OrderProgressTracker: 'OrderProgressTracker',
       OrderPaymentBadge: 'OrderPaymentBadge', OrderStatusBadge: 'OrderStatusBadge',
     },
     '../components/ui': ui, '../constants/theme': theme,
@@ -484,7 +487,7 @@ test('the local rider view updates markers without calling an external service',
   assert.ok(find(render(26.661), (node) => node.children?.includes('Simulated rider location')));
 });
 
-function dashboardHarness() {
+function dashboardHarness({ available = true } = {}) {
   const host = hookHost();
   const AppState = appState();
   const timer = clock();
@@ -501,8 +504,11 @@ function dashboardHarness() {
   });
   const finished = { ...rider, id: 8, ...publishedResult };
   let rows = [rider, finished];
+  let focused = true;
+  let currentSession = 3;
   const scenario = {
     async list() { return rows; },
+    async profile() { return { is_available: available }; },
     async complete(id, payload, scope) {
       calls.push({ id, payload: { ...payload }, session: scope.authSession });
       const next = { ...rider, ...publishedResult };
@@ -515,12 +521,12 @@ function dashboardHarness() {
       listRequests.push(scope);
       return scenario.list();
     },
-    fetchRiderProfile: async () => null,
+    fetchRiderProfile: () => scenario.profile(),
     requiresCodCollection: (order) => order.payment_method === 'cod',
     riderDeliverOrder: (...args) => scenario.complete(...args),
     riderSendGps: async (id, payload, scope) => { gpsPosts.push({ id, payload, scope }); },
   };
-  const session = { isAuthSessionCurrent: (expected) => expected === 3 };
+  const session = { isAuthSessionCurrent: (expected) => expected === currentSession };
   const ui = Object.fromEntries(
     ['AppIcon', 'Button', 'Card', 'EmptyState', 'ErrorState', 'ProfileAvatarButton', 'ScreenHeader',
       'SkeletonCard', 'TextInput'].map((key) => [key, key]),
@@ -529,13 +535,14 @@ function dashboardHarness() {
     react: host.react, 'react-native': { AppState }, axios: { isAxiosError }, 'expo-location': {},
     '../../services/apiClient': session, '../../services/orderService': service,
   }, timer);
-  const dashboard = load('screens/RiderDashboardScreen.tsx', {
+  const dashboardScreen = load('screens/RiderDashboardScreen.tsx', {
     react: host.react,
+    axios: { isAxiosError },
     'react-native': {
       AppState, Platform: { OS: 'ios' }, StyleSheet: { create: (styles) => styles },
       FlatList: 'FlatList', Pressable: 'Pressable', Modal: 'Modal', View: 'View', Text: 'Text',
     },
-    '@react-navigation/native': { useIsFocused: () => true },
+    '@react-navigation/native': { useIsFocused: () => focused },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
     '../components/auth/AuthChrome': { FeedbackBanner: 'FeedbackBanner' },
     '../components/orders/OrderCards': {
@@ -552,18 +559,31 @@ function dashboardHarness() {
     '../utils/bsCalendar': { toNepaliDigits: String },
     '../utils/errorMessages': { extractReadableError: (_error, fallback) => fallback },
     '../utils/marketplaceUtils': { formatCurrencyNPR: String, localizeCity: (value) => value || '' },
-  }).default();
-  const render = () => host.render(dashboard.type, dashboard.props);
+  }, timer).default;
+  let mounted;
+  const render = () => {
+    const dashboard = dashboardScreen();
+    if (!dashboard) {
+      if (mounted) host.unmount();
+      mounted = false;
+      return null;
+    }
+    mounted = true;
+    return host.render(dashboard.type, dashboard.props);
+  };
   const button = (tree, title) => find(tree, (node) => node.type === 'Button' && node.props.title === title);
   const list = (tree) => find(tree, (node) => node.type === 'FlatList');
-  const fillPin = (order) => {
+  const fillPin = (order, input = '0123') => {
     button(list(render()).props.renderItem({ item: order }), i18n.delivery.completeDeliveryPin).props.onPress();
     find(render(), (node) => node.type === 'TextInput' && node.props.label === i18n.delivery.enterPinLabel)
-      .props.onChangeText('0123');
+      .props.onChangeText(input);
   };
   return {
     render, timer, calls, gpsPosts, listRequests, scenario, rider, finished, fillPin, button, list,
     unmount: host.unmount,
+    AppState,
+    setFocused: (value) => { focused = value; },
+    revokeSession: () => { currentSession++; },
     setRows: (next) => { rows = next; },
     getRows: () => rows,
   };
@@ -722,4 +742,317 @@ test('professional purchase tracking uses buyer scope and the seller work view s
   await flush();
   assert.equal(seller.hasMarker(seller.render()), false);
   seller.unmount();
+});
+
+test('foreground Deliveries discovers assignments and clears them on reassignment', async () => {
+  const dashboard = dashboardHarness();
+  dashboard.setRows([]);
+  dashboard.render();
+  await flush();
+  assert.equal(dashboard.list(dashboard.render()).props.data.length, 0);
+  dashboard.setRows([dashboard.rider]);
+  dashboard.timer.moveTo(29_999);
+  assert.equal(dashboard.listRequests.length, 1);
+  dashboard.timer.moveTo(30_000);
+  await flush();
+  assert.equal(dashboard.listRequests.length, 2);
+  assert.equal(dashboard.list(dashboard.render()).props.data[0]?.id, dashboard.rider.id);
+  dashboard.setRows([]);
+  dashboard.timer.moveTo(60_000);
+  await flush();
+  assert.equal(dashboard.list(dashboard.render()).props.data.length, 0);
+  dashboard.unmount();
+});
+
+test('assignment polling aborts on background, blur and session loss, and loads on reentry', async () => {
+  const dashboard = dashboardHarness();
+  dashboard.render();
+  await flush();
+  dashboard.render();
+  const pending = deferred();
+  dashboard.scenario.list = () => pending.promise;
+  dashboard.timer.moveTo(30_000);
+  const oldRequest = dashboard.listRequests.at(-1);
+  dashboard.AppState.move('background');
+  assert.equal(dashboard.render(), null);
+  assert.equal(oldRequest.signal.aborted, true);
+  dashboard.timer.moveTo(90_000);
+  assert.equal(dashboard.listRequests.length, 2);
+  dashboard.scenario.list = async () => [];
+  dashboard.AppState.move('active');
+  dashboard.render();
+  await flush();
+  pending.resolve([dashboard.rider]);
+  await flush();
+  assert.equal(dashboard.listRequests.length, 3);
+  assert.equal(dashboard.list(dashboard.render()).props.data.length, 0);
+  dashboard.setFocused(false);
+  assert.equal(dashboard.render(), null);
+  dashboard.timer.moveTo(150_000);
+  assert.equal(dashboard.listRequests.length, 3);
+  dashboard.setFocused(true);
+  dashboard.render();
+  await flush();
+  assert.equal(dashboard.listRequests.length, 4);
+  dashboard.render();
+  dashboard.revokeSession();
+  assert.equal(dashboard.render(), null);
+  dashboard.timer.moveTo(210_000);
+  assert.equal(dashboard.listRequests.length, 4);
+});
+
+test('unavailable riders use a slower poll and temporary failures back off without clearing the list', async () => {
+  const offline = dashboardHarness({ available: false });
+  offline.setRows([]);
+  offline.render();
+  await flush();
+  offline.render();
+  offline.timer.moveTo(119_999);
+  assert.equal(offline.listRequests.length, 1);
+  offline.setRows([offline.rider]);
+  offline.timer.moveTo(120_000);
+  await flush();
+  assert.equal(offline.list(offline.render()).props.data[0]?.id, offline.rider.id);
+  offline.unmount();
+
+  const dashboard = dashboardHarness();
+  dashboard.render();
+  await flush();
+  dashboard.render();
+  dashboard.scenario.list = async () => { throw new Error('offline'); };
+  dashboard.timer.moveTo(30_000);
+  await flush();
+  assert.equal(dashboard.list(dashboard.render()).props.data[0]?.id, dashboard.rider.id);
+  dashboard.timer.moveTo(89_999);
+  assert.equal(dashboard.listRequests.length, 2);
+  dashboard.scenario.list = async () => { throw httpError(403); };
+  dashboard.timer.moveTo(90_000);
+  await flush();
+  assert.equal(dashboard.list(dashboard.render()).props.data.length, 0);
+  dashboard.timer.moveTo(300_000);
+  assert.equal(dashboard.listRequests.length, 3);
+  dashboard.unmount();
+});
+
+test('pasted Nepali and mixed PINs preserve a leading zero and submit only four ASCII digits', async () => {
+  for (const input of ['०१२३', '०1२3']) {
+    const dashboard = dashboardHarness();
+    dashboard.render();
+    await flush();
+    dashboard.fillPin(dashboard.rider, '०१');
+    find(dashboard.render(), (node) => node.props?.accessibilityRole === 'checkbox').props.onPress();
+    await dashboard.button(dashboard.render(), i18n.delivery.confirmDeliveryCta).props.onPress();
+    assert.deepEqual(dashboard.calls, []);
+    find(dashboard.render(), (node) => node.type === 'TextInput' && node.props.label === i18n.delivery.enterPinLabel)
+      .props.onChangeText(input);
+    await dashboard.button(dashboard.render(), i18n.delivery.confirmDeliveryCta).props.onPress();
+    assert.deepEqual(dashboard.calls, [{ id: 7, payload: { otp: '0123', cod_collected: true }, session: 3 }]);
+    dashboard.unmount();
+  }
+});
+
+test('tracking marks only evidenced rider milestones and uses shop pickup completion', () => {
+  const host = hookHost();
+  const { OrderProgressTracker } = load('components/orders/OrderCards.tsx', {
+    react: host.react,
+    'react-native': { StyleSheet: { create: (styles) => styles }, Text: 'Text', View: 'View' },
+    '../ui/AppIcon': { AppIcon: 'AppIcon' },
+    '../../constants/theme': theme,
+    '../../context/ThemeContext': { useTheme: () => ({ colors: theme.THEMES.crimson, isDark: false }) },
+    '../../utils/bsCalendar': { toNepaliDigits: String },
+    '../../utils/marketplaceUtils': {},
+  });
+  const { orders: { statuses: statusLabels, progress: labels } } = i18n;
+  const progress = (fields) => Array.from(host.render(OrderProgressTracker, {
+    order: { fulfillment_type: 'delivery', status: 'packed', ...fields }, labels, statusLabels,
+  }).children[0], ({ props }) => props.accessibilityLabel);
+  assert.deepEqual(progress({}).slice(2, 6), [
+    'Packed, Current step', 'Rider assigned, Upcoming',
+    'Rider pickup confirmed, Upcoming', 'Out for Delivery, Upcoming',
+  ]);
+  assert.deepEqual(progress({ assigned_at: iso(0) }).slice(3, 6), [
+    'Rider assigned, Current step', 'Rider pickup confirmed, Upcoming', 'Out for Delivery, Upcoming',
+  ]);
+  const pickedUp = { assigned_at: iso(0), picked_up_at: iso(1000) };
+  assert.deepEqual(progress({ ...pickedUp, status: 'out_for_delivery' }).slice(3), [
+    'Rider assigned, Completed', 'Rider pickup confirmed, Completed',
+    'Out for Delivery, Current step', 'Delivered, Upcoming',
+  ]);
+  assert.equal(progress({ ...pickedUp, status: 'delivered' }).at(-1), 'Delivered, Current step');
+  assert.deepEqual(progress({ status: 'delivered' }).slice(2), ['Packed, Completed', 'Delivered, Current step']);
+  assert.deepEqual(progress({ fulfillment_type: 'pickup', status: 'delivered' }).slice(2), [
+    'Ready for pickup, Completed', 'Pickup completed, Current step',
+  ]);
+});
+
+test('idle polling yields to manual refresh and to GPS eligibility polling', async () => {
+  const dashboard = dashboardHarness();
+  dashboard.render();
+  await flush();
+  dashboard.render();
+  const pending = deferred();
+  dashboard.scenario.list = () => pending.promise;
+  dashboard.timer.moveTo(30_000);
+  const idleRequest = dashboard.listRequests.at(-1);
+  dashboard.timer.moveTo(35_000);
+  assert.equal(dashboard.listRequests.length, 2);
+  dashboard.scenario.list = async () => dashboard.getRows();
+  dashboard.list(dashboard.render()).props.refreshControl.props.onRefresh();
+  await flush();
+  assert.equal(idleRequest.signal.aborted, true);
+  pending.resolve([]);
+  await flush();
+
+  const list = dashboard.list(dashboard.render());
+  assert.equal(list.props.data[0]?.id, dashboard.rider.id);
+  dashboard.button(list.props.renderItem({ item: dashboard.rider }), i18n.delivery.simulateLiveRide).props.onPress();
+  await flush();
+  dashboard.render();
+  const sharingStarted = dashboard.listRequests.length;
+  for (const elapsed of [8000, 16000, 24000, 32000, 40000]) {
+    dashboard.timer.moveTo(35_000 + elapsed);
+    await flush();
+    dashboard.render();
+  }
+  assert.equal(dashboard.listRequests.length, sharingStarted + 5);
+  dashboard.unmount();
+});
+
+test('starting GPS sharing takes priority over an in-flight idle poll', async () => {
+  const dashboard = dashboardHarness();
+  dashboard.render();
+  await flush();
+  dashboard.render();
+  const pending = deferred();
+  dashboard.scenario.list = () => pending.promise;
+  dashboard.timer.moveTo(30_000);
+  const idleRequest = dashboard.listRequests.at(-1);
+  dashboard.scenario.list = async () => dashboard.getRows();
+  const list = dashboard.list(dashboard.render());
+  dashboard.button(list.props.renderItem({ item: dashboard.rider }), i18n.delivery.simulateLiveRide).props.onPress();
+  await flush();
+  assert.equal(idleRequest.signal.aborted, true);
+  assert.equal(dashboard.gpsPosts.length, 1);
+  pending.resolve([]);
+  await flush();
+  assert.equal(dashboard.list(dashboard.render()).props.data[0]?.id, dashboard.rider.id);
+  dashboard.unmount();
+});
+
+test('a transient initial or manual failure retries the full load with bounded delays', async () => {
+  const dashboard = dashboardHarness();
+  let profileRequests = 0;
+  dashboard.scenario.profile = async () => {
+    profileRequests++;
+    if (profileRequests <= 3) throw httpError(503);
+    return { is_available: true };
+  };
+  dashboard.setRows([]);
+  dashboard.render();
+  await flush();
+  dashboard.render();
+  for (const [deadline, requests] of [[30_000, 2], [90_000, 3], [210_000, 4]]) {
+    dashboard.timer.moveTo(deadline - 1);
+    assert.equal(profileRequests, requests - 1);
+    dashboard.timer.moveTo(deadline);
+    await flush();
+    dashboard.render();
+    assert.equal(profileRequests, requests);
+  }
+  assert.equal(dashboard.list(dashboard.render()).props.data.length, 0);
+  dashboard.setRows([dashboard.rider]);
+  dashboard.scenario.list = async () => { throw new Error('offline'); };
+  dashboard.list(dashboard.render()).props.refreshControl.props.onRefresh();
+  await flush();
+  dashboard.render();
+  dashboard.scenario.list = async () => dashboard.getRows();
+  dashboard.timer.moveTo(240_000);
+  await flush();
+  assert.equal(profileRequests, 6);
+  assert.equal(dashboard.list(dashboard.render()).props.data[0]?.id, dashboard.rider.id);
+  dashboard.unmount();
+});
+
+test('an initial authorization denial does not schedule automatic requests', async () => {
+  const dashboard = dashboardHarness();
+  dashboard.scenario.list = async () => { throw httpError(403); };
+  dashboard.render();
+  await flush();
+  dashboard.render();
+  dashboard.timer.moveTo(240_000);
+  assert.equal(dashboard.listRequests.length, 1);
+  dashboard.unmount();
+});
+
+test('an idle list response cannot displace PIN completion feedback', async () => {
+  const dashboard = dashboardHarness();
+  dashboard.render();
+  await flush();
+  dashboard.render();
+  dashboard.fillPin(dashboard.rider);
+  find(dashboard.render(), (node) => node.props?.accessibilityRole === 'checkbox').props.onPress();
+  const get = deferred();
+  const complete = deferred();
+  dashboard.scenario.list = () => get.promise;
+  dashboard.scenario.complete = () => complete.promise;
+  dashboard.timer.moveTo(30_000);
+  const idleRequest = dashboard.listRequests.at(-1);
+  const finish = dashboard.button(dashboard.render(), i18n.delivery.confirmDeliveryCta).props.onPress();
+  assert.equal(idleRequest.signal.aborted, true);
+  dashboard.render();
+  const delivered = { ...dashboard.rider, status: 'delivered', allowed_actions: [] };
+  dashboard.scenario.list = async () => [delivered];
+  get.resolve([delivered]);
+  await flush();
+  dashboard.render();
+  complete.resolve(delivered);
+  await finish;
+  const success = i18n.delivery.deliveryCompletedSuccess.replace('{id}', String(delivered.id));
+  const header = dashboard.list(dashboard.render()).props.ListHeaderComponent;
+  assert.ok(find(header, (node) => node.props?.message === success));
+  dashboard.unmount();
+});
+
+test('legacy shop pickup status is presented as ready for pickup and is still refreshed', async () => {
+  const buyer = buyerHarness();
+  const legacy = fixture(7, {
+    fulfillment_type: 'pickup', assigned_at: null, picked_up_at: null,
+    delivery_otp: null, tracking_state: 'inactive',
+    tracking_events: [{ id: 2, event_type: 'out_for_delivery', title: 'Out for Delivery' }],
+  });
+  buyer.requests[0].resolve(legacy);
+  await flush();
+  const view = buyer.render();
+  assert.equal(find(view, (node) => node.type === 'OrderStatusBadge').props.label, 'Ready for pickup');
+  assert.equal(find(view, (node) => node.children?.includes('Out for Delivery')), undefined);
+  buyer.timer.moveTo(15_000);
+  assert.equal(buyer.requests.length, 2);
+  buyer.requests[1].resolve({ ...legacy, status: 'delivered', delivered_at: iso(15_000) });
+  await flush();
+  assert.equal(find(buyer.render(), (node) => node.type === 'OrderStatusBadge').props.label, 'Pickup completed');
+  buyer.unmount();
+});
+
+test('a scope denial wins over a temporary full-load error in either order', async () => {
+  for (const failures of [
+    [{ endpoint: 'profile', status: 503 }, { endpoint: 'list', status: 403 }],
+    [{ endpoint: 'profile', status: 403 }, { endpoint: 'list', status: 503 }],
+  ]) {
+    for (const completionOrder of [failures, [...failures].reverse()]) {
+      const dashboard = dashboardHarness();
+      const responses = { profile: deferred(), list: deferred() };
+      dashboard.scenario.profile = () => responses.profile.promise;
+      dashboard.scenario.list = () => responses.list.promise;
+      dashboard.render();
+      for (const { endpoint, status } of completionOrder) {
+        responses[endpoint].reject(httpError(status));
+        await flush();
+        dashboard.render();
+      }
+      dashboard.timer.moveTo(240_000);
+      assert.equal(dashboard.listRequests.length, 1);
+      assert.equal(dashboard.list(dashboard.render()).props.data.length, 0);
+      dashboard.unmount();
+    }
+  }
 });

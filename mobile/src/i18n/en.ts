@@ -611,6 +611,15 @@ export const en = {
     noOrdersCustomer: 'You have not placed any orders yet.',
     noOrdersSeller: 'No customer orders for your shop yet.',
     noFilteredOrders: 'No orders match this status.',
+    progress: {
+      riderAssigned: 'Rider assigned',
+      riderPickupConfirmed: 'Rider pickup confirmed',
+      readyForPickup: 'Ready for pickup',
+      pickupCompleted: 'Pickup completed',
+      current: 'Current step',
+      completed: 'Completed',
+      upcoming: 'Upcoming',
+    },
     statuses: {
       placed: 'Placed',
       confirmed: 'Confirmed',

@@ -249,6 +249,10 @@ export default function OrdersScreen({ navigation, route }: any) {
           />
         }
         renderItem={({ item }) => {
+          const shopPickup = item.fulfillment_type === 'pickup';
+          const displayStatus = shopPickup && item.status === 'out_for_delivery' ? 'packed' : item.status;
+          const pickupLabel = displayStatus === 'delivered' ? t.orders.progress.pickupCompleted
+            : displayStatus === 'packed' ? t.orders.progress.readyForPickup : null;
           const rawDate = new Date(item.placed_at).toLocaleDateString();
           const placedDate =
             language === 'ne' ? toNepaliDigits(rawDate) : rawDate;
@@ -277,8 +281,8 @@ export default function OrdersScreen({ navigation, route }: any) {
                 </View>
 
                 <OrderStatusBadge
-                  status={item.status}
-                  label={t.orders.statuses[item.status]}
+                  status={displayStatus}
+                  label={(shopPickup && pickupLabel) || t.orders.statuses[displayStatus]}
                 />
               </View>
 
@@ -320,8 +324,9 @@ export default function OrdersScreen({ navigation, route }: any) {
               </View>
 
               <OrderProgressTracker
-                currentStatus={item.status}
+                order={item}
                 statusLabels={t.orders.statuses}
+                labels={t.orders.progress}
               />
 
               {item.action_hold ? (

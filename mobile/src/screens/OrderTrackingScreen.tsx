@@ -15,7 +15,7 @@ import { FeedbackBanner } from '../components/auth/AuthChrome';
 import { LiveRiderMap } from '../components/orders/LiveRiderMap';
 import { useTrackingForeground } from '../components/orders/useRiderGps';
 import {
-  ORDER_PROGRESS_STEPS,
+  OrderProgressTracker,
   OrderPaymentBadge,
   OrderPaymentBadgeLabels,
   OrderStatusBadge,
@@ -225,7 +225,9 @@ function OrderTrackingContent({ orderId, authSession, isBuyerView }: {
   }, [marker]);
 
   const currentStatus = tracking?.status;
-  const beforePickup = currentStatus !== undefined && PRE_PICKUP_STATUSES.includes(currentStatus);
+  const isShopPickup = tracking?.fulfillment_type === 'pickup';
+  const beforePickup = currentStatus !== undefined && (PRE_PICKUP_STATUSES.includes(currentStatus)
+    || (isShopPickup && currentStatus === 'out_for_delivery'));
   const trackingState = tracking?.tracking_state;
   const trackingEligible = isBuyerView && tracking?.fulfillment_type === 'delivery'
     && currentStatus === 'out_for_delivery' && !tracking.action_hold && !tracking.delivered_at
@@ -323,7 +325,9 @@ function OrderTrackingContent({ orderId, authSession, isBuyerView }: {
 
   const orderIdDisplay =
     language === 'ne' ? toNepaliDigits(tracking.order_id) : String(tracking.order_id);
-  const currentStepIdx = ORDER_PROGRESS_STEPS.indexOf(tracking.status);
+  const displayStatus = isShopPickup && tracking.status === 'out_for_delivery' ? 'packed' : tracking.status;
+  const pickupLabel = displayStatus === 'delivered' ? t.orders.progress.pickupCompleted
+    : displayStatus === 'packed' ? t.orders.progress.readyForPickup : null;
   const deliveryPin = tracking.delivery_otp ?? '';
   const showPinCard =
     Array.isArray(tracking.allowed_actions) &&
@@ -349,7 +353,9 @@ function OrderTrackingContent({ orderId, authSession, isBuyerView }: {
     almost_there: t.delivery.checkpointAlmostThere,
     arrived: t.delivery.checkpointArrived,
   };
-  const eventsDesc = [...(tracking.tracking_events || [])].reverse();
+  const eventsDesc = (tracking.tracking_events || [])
+    .filter((event) => !isShopPickup || event.event_type !== 'out_for_delivery')
+    .reverse();
 
   return (
     <ScrollView
@@ -394,8 +400,8 @@ function OrderTrackingContent({ orderId, authSession, isBuyerView }: {
             ) : null}
           </View>
           <OrderStatusBadge
-            status={tracking.status}
-            label={t.orders.statuses[tracking.status]}
+            status={displayStatus}
+            label={(isShopPickup && pickupLabel) || t.orders.statuses[displayStatus]}
           />
         </View>
 
@@ -420,63 +426,7 @@ function OrderTrackingContent({ orderId, authSession, isBuyerView }: {
           <FeedbackBanner message={t.orders.actionHolds[tracking.action_hold]} variant="error" />
         ) : null}
 
-        {/* 5-Step Progress Bar */}
-        {tracking.status === 'cancelled' ? (
-          <View style={styles.cancelledBanner}>
-            <AppIcon name="alert" size={ICON_SIZES.sm} color={colors.errorDark} />
-            <Text style={styles.cancelledText}>{t.orders.statuses.cancelled}</Text>
-          </View>
-        ) : (
-          <View style={styles.progressWrap}>
-            {ORDER_PROGRESS_STEPS.map((step, index) => {
-              const completed = index <= currentStepIdx;
-              const isCurrent = index === currentStepIdx;
-              const hasConnector = index < ORDER_PROGRESS_STEPS.length - 1;
-              const connectorCompleted = index < currentStepIdx;
-              return (
-                <View key={step} style={styles.progressStepCol}>
-                  <View style={styles.progressNodeRow}>
-                    <View
-                      style={[
-                        styles.progressDot,
-                        completed ? styles.progressDotActive : styles.progressDotIdle,
-                        isCurrent && styles.progressDotCurrent,
-                      ]}
-                    >
-                      {completed ? (
-                        <AppIcon
-                          name="check"
-                          size={ICON_SIZES.xs}
-                          color={colors.textOnPrimary}
-                        />
-                      ) : null}
-                    </View>
-                    {hasConnector ? (
-                      <View
-                        style={[
-                          styles.progressLine,
-                          connectorCompleted
-                            ? styles.progressLineActive
-                            : styles.progressLineIdle,
-                        ]}
-                      />
-                    ) : null}
-                  </View>
-                  <Text
-                    numberOfLines={2}
-                    maxFontSizeMultiplier={1.25}
-                    style={[
-                      styles.progressStepLabel,
-                      completed && styles.progressStepLabelActive,
-                    ]}
-                  >
-                    {t.orders.statuses[step]}
-                  </Text>
-                </View>
-              );
-            })}
-          </View>
-        )}
+        <OrderProgressTracker order={tracking} statusLabels={t.orders.statuses} labels={t.orders.progress} />
       </Card>
 
       {/* 4-Digit Delivery Handoff PIN Card */}
@@ -608,6 +558,10 @@ function OrderTrackingContent({ orderId, authSession, isBuyerView }: {
               const isLatest = index === 0;
               const isLast = index === eventsDesc.length - 1;
               const isCheckpoint = event.event_type === 'location_update';
+              const title = isCheckpoint ? t.delivery.trackingCheckpointUpdate
+                : tracking.fulfillment_type === 'pickup' && event.event_type === 'delivered'
+                  ? t.orders.progress.pickupCompleted
+                  : event.title;
               const description = isCheckpoint
                 ? (event.checkpoint_code && Object.hasOwn(checkpointLabels, event.checkpoint_code)
                   ? checkpointLabels[event.checkpoint_code] : '')
@@ -631,7 +585,7 @@ function OrderTrackingContent({ orderId, authSession, isBuyerView }: {
                           isLatest && styles.timelineEventTitleLatest,
                         ]}
                       >
-                        {isCheckpoint ? t.delivery.trackingCheckpointUpdate : event.title}
+                        {title}
                       </Text>
                       <Text style={styles.timelineTime}>
                         {formatTimestamp(event.created_at)}
@@ -717,82 +671,6 @@ function createStyles(colors: ThemeColors, _isDark: boolean) {
       ...TYPOGRAPHY.caption,
       fontWeight: FONT_WEIGHTS.semibold,
       color: colors.secondary,
-    },
-    cancelledBanner: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: SPACING.sm,
-      backgroundColor: colors.errorLight,
-      borderRadius: BORDER_RADIUS.md,
-      padding: SPACING.sm,
-      marginTop: SPACING.md,
-    },
-    cancelledText: {
-      ...TYPOGRAPHY.body,
-      fontWeight: FONT_WEIGHTS.semibold,
-      color: colors.errorDark,
-    },
-    progressWrap: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      marginTop: SPACING.md,
-      paddingTop: SPACING.md,
-      borderTopWidth: BORDER_WIDTH.hairline,
-      borderTopColor: colors.divider,
-    },
-    progressStepCol: {
-      flex: 1,
-      minWidth: 0,
-      alignItems: 'center',
-    },
-    progressNodeRow: {
-      width: '100%',
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginBottom: SPACING.xs,
-    },
-    progressDot: {
-      width: COMPONENT_SIZES.checkboxSize,
-      height: COMPONENT_SIZES.checkboxSize,
-      borderRadius: BORDER_RADIUS.full,
-      alignItems: 'center',
-      justifyContent: 'center',
-      zIndex: 2,
-    },
-    progressDotActive: {
-      backgroundColor: colors.success,
-    },
-    progressDotCurrent: {
-      backgroundColor: colors.primary,
-    },
-    progressDotIdle: {
-      backgroundColor: colors.surfaceElevated,
-      borderWidth: BORDER_WIDTH.medium,
-      borderColor: colors.border,
-    },
-    progressLine: {
-      position: 'absolute',
-      left: '50%',
-      right: '-50%',
-      height: COMPONENT_SIZES.stepLineThickness,
-      zIndex: 1,
-    },
-    progressLineActive: {
-      backgroundColor: colors.success,
-    },
-    progressLineIdle: {
-      backgroundColor: colors.border,
-    },
-    progressStepLabel: {
-      ...TYPOGRAPHY.caption,
-      color: colors.textSecondary,
-      textAlign: 'center',
-      paddingHorizontal: 2,
-    },
-    progressStepLabelActive: {
-      color: colors.textPrimary,
-      fontWeight: FONT_WEIGHTS.semibold,
     },
     pinCard: {
       backgroundColor: colors.medallionBg,

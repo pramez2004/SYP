@@ -612,6 +612,15 @@ export const ne = {
     noOrdersCustomer: 'तपाईंले अझै कुनै अर्डर गर्नुभएको छैन।',
     noOrdersSeller: 'तपाईंको पसलमा अझै कुनै अर्डर आएको छैन।',
     noFilteredOrders: 'यस स्थितिमा कुनै अर्डर छैन।',
+    progress: {
+      riderAssigned: 'राइडर तोकियो',
+      riderPickupConfirmed: 'राइडरले सामान उठाएको पुष्टि भयो',
+      readyForPickup: 'पसलबाट लिन तयार',
+      pickupCompleted: 'पसलबाट सामान लिइयो',
+      current: 'हालको चरण',
+      completed: 'पूरा भयो',
+      upcoming: 'बाँकी',
+    },
     statuses: {
       placed: 'पठाइएको',
       confirmed: 'पुष्टि भएको',
