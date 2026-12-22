@@ -54,6 +54,32 @@ For staging and commit verification, use the index or commit tree modes and raw 
 
 Before an authorized commit, verify that HEAD still equals the approved baseline, the complete staged path delta matches the manifest, and the staged digest matches approval. Before an authorized push, confirm that the resulting commit is on `main`, its sole parent is the approved baseline, and its complete tree delta and digest match the approved change. Confirm the approved remote and outgoing commit range. Verify the bound evidence at both gates. Stop on a mismatch and preserve history.
 
+### Verify Git identity at publication
+
+For newly created Chaad Baad project commits, the approved author and committer identity is `Pramesh Bhandari <213094910+pramez2004@users.noreply.github.com>`, associated with GitHub account `pramez2004`.
+
+1. Before creating each commit, run both commands in the same repository and execution environment that will create the commit.
+
+   ```sh
+   git var GIT_AUTHOR_IDENT
+   git var GIT_COMMITTER_IDENT
+   ```
+
+   Compare both names and emails exactly with the approved identity, ignoring the trailing timestamp and timezone. Inspect the scopes and origins of the applicable identity configuration, including repository and worktree settings and config includes. Check for unexpected overrides such as `author.*`, `committer.*`, `GIT_AUTHOR_*`, `GIT_COMMITTER_*`, `EMAIL` and Git configuration injected through the environment or command line. Apply the check to the actual commit invocation, including any author override. Stop before committing if either identity is incorrect, missing or automatically inferred, or if an unexpected override is unresolved.
+
+2. Before pushing, confirm `origin/main` represents the verified remote tip and inspect the raw author and committer metadata for every commit in the outgoing range.
+
+   ```sh
+   git log origin/main..HEAD \
+     --format='%H%nAuthor: %an <%ae>%nCommitter: %cn <%ce>%n'
+   ```
+
+   Require both stored identities to match for each newly created project commit. On mismatch, stop publication, preserve the commit and report its SHA and the discrepancy. Preserve genuine third-party authorship and committer metadata. If a future authorized change introduces a third-party contribution, verify its provenance and carry its original attribution forward. Never automatically replace another contributor's identity.
+
+3. After a successful push, look up each newly published project commit by SHA on GitHub where access is available and verify its association with `pramez2004`. Report missing or unexpected attribution and record the check as unverified if access is unavailable.
+
+Include the effective identity and override checks, the raw metadata check for outgoing SHAs, and the GitHub attribution result in the publication handoff alongside snapshot verification, credential hygiene, Git synchronization and CI results. The existing scope, history preservation and separate commit and push approval requirements apply at each gate.
+
 ## Task states and ownership
 
 The forward dispositions are `Pass` for QA, `Clear` for security, and `Approve` for code review. All required checks and evidence must support the disposition on the current snapshot. In any review, use `Changes requested` for actionable findings and `Blocked` when required evidence or another prerequisite is unavailable. The assigned writer handles corrections. Implementers cannot approve their own work or waive security findings.
