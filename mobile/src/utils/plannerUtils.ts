@@ -1,5 +1,5 @@
 import { CelebrationTier, ScalingType, SpaceSize, TrackedCelebration } from '../types/api';
-import { toNepaliDigits } from './bsCalendar';
+import { daysUntil, getKathmanduTodayIso, isCivilDate, parseCivilDate, toNepaliDigits } from './bsCalendar';
 
 export interface PlannerCountdownLabels {
   daysLeft: string;
@@ -29,37 +29,26 @@ export function formatCountdownBadgeLabel(
   return labels.daysLeft.replace('{days}', numStr);
 }
 
-export function isValidIsoDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
-    return false;
-  }
-  const [y, m, d] = value.trim().split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  return (
-    dt.getUTCFullYear() === y &&
-    dt.getUTCMonth() === m - 1 &&
-    dt.getUTCDate() === d
-  );
-}
+export const isValidIsoDate = isCivilDate;
 
-export function computeDaysRemainingFromIso(isoDate: string): number | null {
-  if (!isValidIsoDate(isoDate)) {
-    return null;
-  }
-  const [y, m, d] = isoDate.trim().split('-').map(Number);
-  const targetMs = Date.UTC(y, m - 1, d);
-  const now = new Date();
-  const todayMs = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  return Math.round((targetMs - todayMs) / (24 * 60 * 60 * 1000));
+export function computeDaysRemainingFromIso(isoDate: string, today = getKathmanduTodayIso()): number | null {
+  return isCivilDate(isoDate) ? daysUntil(isoDate, today) : null;
 }
 
 export function getDefaultFutureIsoDate(offsetDays = 14): string {
-  const dt = new Date();
-  dt.setDate(dt.getDate() + offsetDays);
-  const yyyy = dt.getFullYear();
-  const mm = String(dt.getMonth() + 1).padStart(2, '0');
-  const dd = String(dt.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
+  const date = new Date(parseCivilDate(getKathmanduTodayIso()));
+  date.setUTCDate(date.getUTCDate() + offsetDays);
+  return date.toISOString().slice(0, 10);
+}
+
+// Legacy package summaries use either a single AD date or the server's formatted range.
+// This is display-only. An existing plan's target takes precedence over either form.
+export function festivalTarget(saved: string | undefined, display?: string): string | null {
+  if (saved !== undefined) return isCivilDate(saved) ? saved : null;
+  if (typeof display !== 'string') return null;
+  const parts = display.split(' – ');
+  if (parts.length > 2 || !parts.every(isCivilDate) || parts[1] < parts[0]) return null;
+  return parts[0];
 }
 
 export function getLocalizedTrackedTitle(

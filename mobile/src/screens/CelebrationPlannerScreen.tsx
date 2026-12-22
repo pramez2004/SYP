@@ -27,6 +27,7 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
+import { useKathmanduToday } from '../hooks/useKathmanduToday';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import { generateCelebrationPackages } from '../services/aiService';
@@ -52,6 +53,7 @@ import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR, localizeCity } from '../utils/marketplaceUtils';
 import {
   computeDaysRemainingFromIso,
+  festivalTarget,
   formatCountdownBadgeLabel,
   getDefaultFutureIsoDate,
   getLocalizedTierShortLabel,
@@ -67,6 +69,7 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { t, language } = useLanguage();
+  const today = useKathmanduToday();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
@@ -83,7 +86,7 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
     paramRitualId,
   );
   const [customTitle, setCustomTitle] = useState('');
-  const [targetDateAd, setTargetDateAd] = useState(getDefaultFutureIsoDate(14));
+  const [customTarget, setTargetDateAd] = useState(() => getDefaultFutureIsoDate(14));
 
   const [guestCount, setGuestCount] = useState(8);
   const [guestText, setGuestText] = useState('8');
@@ -122,6 +125,10 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
     return Number.isFinite(val) && val > 0 ? val : null;
   }, [budgetText]);
 
+  const targetDateAd = effectiveFestivalId
+    ? festivalTarget(tracked?.target_date_ad, packageData?.event?.date_ad) ?? ''
+    : customTarget;
+
   const runCalculate = useCallback(
     async (opts?: {
       festivalId?: number;
@@ -152,9 +159,6 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
         });
         setPackageData(res);
         setCustomTierItems({});
-        if (res.event?.date_ad && /^\d{4}-\d{2}-\d{2}/.test(res.event.date_ad)) {
-          setTargetDateAd(res.event.date_ad.slice(0, 10));
-        }
       } catch (err) {
         setErrorMessage(
           extractReadableError(err, t.common.loadFailed, t.common.networkError),
@@ -515,34 +519,29 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
     return t.planner.screenTitle;
   }, [language, packageData?.event, t.planner.screenTitle, tracked]);
 
-  const previewDaysRemaining = useMemo(() => {
-    if (tracked && effectiveFestivalId) {
-      return tracked.days_remaining;
-    }
-    const computed = computeDaysRemainingFromIso(targetDateAd);
-    if (computed !== null) {
-      return computed;
-    }
-    return tracked?.days_remaining ?? 14;
-  }, [effectiveFestivalId, targetDateAd, tracked]);
+  const previewDaysRemaining = computeDaysRemainingFromIso(targetDateAd, today);
 
-  const countdownBadgeText = formatCountdownBadgeLabel(
+  const countdownBadgeText = previewDaysRemaining == null ? null : formatCountdownBadgeLabel(
     previewDaysRemaining,
     t.planner,
     language,
   );
 
   const bsDateDisplay = useMemo(() => {
+    if (tracked && (tracked.target_date_ad !== targetDateAd ||
+        (effectiveFestivalId && targetDateAd !== festivalTarget(undefined, packageData?.event?.date_ad)))) {
+      return '';
+    }
     if (tracked?.target_date_bs) {
       return tracked.target_date_bs;
     }
-    if (packageData?.event?.date_bs) {
+    if (effectiveFestivalId && targetDateAd && packageData?.event?.date_bs) {
       return language === 'ne'
         ? packageData.event.date_bs.ne
         : packageData.event.date_bs.en;
     }
     return '';
-  }, [language, packageData?.event?.date_bs, tracked?.target_date_bs]);
+  }, [effectiveFestivalId, language, packageData?.event, targetDateAd, tracked]);
 
   const readinessPercent = tracked?.readiness_percent ?? (activePackage ? 40 : 15);
   const readinessDisplay =
@@ -635,35 +634,37 @@ export default function CelebrationPlannerScreen({ route, navigation }: any) {
               )}
             </View>
 
-            <View
-              style={[
-                styles.countdownBadge,
-                previewDaysRemaining === 0
-                  ? styles.countdownToday
-                  : previewDaysRemaining < 0
-                    ? styles.countdownPast
-                    : styles.countdownUpcoming,
-              ]}
-            >
-              <AppIcon
-                name="clock"
-                size={ICON_SIZES.xs}
-                color={
-                  previewDaysRemaining === 0
-                    ? colors.textOnPrimary
-                    : colors.statusUpcomingText
-                }
-              />
-              <Text
+            {previewDaysRemaining != null && (
+              <View
                 style={[
-                  styles.countdownBadgeText,
-                  previewDaysRemaining === 0 && styles.countdownBadgeTextToday,
-                  previewDaysRemaining < 0 && styles.countdownBadgeTextPast,
+                  styles.countdownBadge,
+                  previewDaysRemaining === 0
+                    ? styles.countdownToday
+                    : previewDaysRemaining < 0
+                      ? styles.countdownPast
+                      : styles.countdownUpcoming,
                 ]}
               >
-                {countdownBadgeText}
-              </Text>
-            </View>
+                <AppIcon
+                  name="clock"
+                  size={ICON_SIZES.xs}
+                  color={
+                    previewDaysRemaining === 0
+                      ? colors.textOnPrimary
+                      : colors.statusUpcomingText
+                  }
+                />
+                <Text
+                  style={[
+                    styles.countdownBadgeText,
+                    previewDaysRemaining === 0 && styles.countdownBadgeTextToday,
+                    previewDaysRemaining < 0 && styles.countdownBadgeTextPast,
+                  ]}
+                >
+                  {countdownBadgeText}
+                </Text>
+              </View>
+            )}
           </View>
 
           {!effectiveFestivalId ? (

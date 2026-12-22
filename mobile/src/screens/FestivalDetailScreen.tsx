@@ -44,6 +44,7 @@ import {
   TOUCH_TARGET,
   TYPOGRAPHY,
 } from '../constants/theme';
+import { useKathmanduToday } from '../hooks/useKathmanduToday';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import {
@@ -61,7 +62,7 @@ import {
   TrackedCelebration,
 } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
-import { formatDaysUntilLabel } from '../utils/dateUtils';
+import { festivalDaysUntil, formatDaysUntilLabel } from '../utils/dateUtils';
 import { extractReadableError } from '../utils/errorMessages';
 import { formatCurrencyNPR, formatQuantity } from '../utils/marketplaceUtils';
 
@@ -189,6 +190,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
   const insets = useSafeAreaInsets();
   const { slug } = route.params;
   const { t, language } = useLanguage();
+  const today = useKathmanduToday();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
@@ -414,7 +416,8 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
     language === 'ne'
       ? festival.tradition_label_ne
       : festival.tradition_label_en;
-  const statusLabel = formatDaysUntilLabel(festival.days_until, t.festivals);
+  const countdown = festivalDaysUntil(festival, today);
+  const statusLabel = formatDaysUntilLabel(countdown, t.festivals);
 
   const allItems = [...checklist.essential, ...checklist.optional];
   const completedCount = allItems.filter((item) => checkedIds[item.id]).length;
@@ -498,7 +501,7 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
           <Text accessibilityRole="header" style={styles.festivalName}>
             {name}
           </Text>
-          <StatusPill label={statusLabel} daysUntil={festival.days_until} />
+          <StatusPill label={statusLabel} daysUntil={countdown} />
         </View>
 
         <View style={styles.datesList}>

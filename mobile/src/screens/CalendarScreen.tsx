@@ -53,11 +53,15 @@ import {
   formatBsDateDisplay,
   getBsMonthGrid,
   getBsMonthName,
-  getKathmanduTodayBs,
+  calendar,
+  calendarSelection,
+  isCivilDate,
+  parseCivilDate,
   getWeekdayName,
   toNepaliDigits,
 } from '../utils/bsCalendar';
-import { formatDaysUntilLabel } from '../utils/dateUtils';
+import { useKathmanduToday } from '../hooks/useKathmanduToday';
+import { festivalDaysUntil, formatDaysUntilLabel } from '../utils/dateUtils';
 import { extractReadableError } from '../utils/errorMessages';
 
 const DAY_MS = 86_400_000;
@@ -78,11 +82,6 @@ interface DayFestivalBucket {
   hasOther: boolean;
 }
 
-function parseIsoUtcMs(iso: string): number {
-  const [y, m, d] = iso.split('-').map(Number);
-  return Date.UTC(y, m - 1, d);
-}
-
 function formatIsoUtcMs(utcMs: number): string {
   const d = new Date(utcMs);
   const m = d.getUTCMonth() + 1;
@@ -96,8 +95,8 @@ function festivalOverlapsRange(
   rangeEnd: string,
 ): boolean {
   const start = festival.date_start;
-  const end = festival.date_end || festival.date_start;
-  return start <= rangeEnd && end >= rangeStart;
+  const end = festival.date_end ?? festival.date_start;
+  return isCivilDate(start) && isCivilDate(end) && start <= end && start <= rangeEnd && end >= rangeStart;
 }
 
 function buildAdMonthCacheKey(
@@ -251,15 +250,10 @@ export default function CalendarScreen({ navigation }: any) {
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const activeOnLightTint = isDark ? colors.textPrimary : colors.primaryDark;
 
-  const initialTodayBs = useMemo(() => getKathmanduTodayBs(), []);
-  const [bsYear, setBsYear] = useState(initialTodayBs.year);
-  const [bsMonth, setBsMonth] = useState(initialTodayBs.month);
-  const [selectedAdDate, setSelectedAdDate] = useState<string>(() => {
-    const firstGrid = getBsMonthGrid(initialTodayBs.year, initialTodayBs.month);
-    const todayCell = firstGrid.cells.find((c) => c.isCurrentMonth && c.isToday);
-    const firstActiveCell = firstGrid.cells.find((c) => c.isCurrentMonth);
-    return todayCell?.adDate || firstActiveCell?.adDate || firstGrid.firstAdIso;
-  });
+  const today = useKathmanduToday();
+  const [selection, setSelection] = useState<string | null>(null);
+  const { ad: selectedAdDate, bs, todaySupported } = calendarSelection(today, selection);
+  const { year: bsYear, month: bsMonth } = bs;
 
   const [selectedTradition, setSelectedTradition] =
     useState<TraditionFilterValue>('all');
@@ -269,35 +263,22 @@ export default function CalendarScreen({ navigation }: any) {
   const [errorMessage, setErrorMessage] = useState('');
 
   const [pickerVisible, setPickerVisible] = useState(false);
-  const [pickerYear, setPickerYear] = useState(initialTodayBs.year);
+  const [pickerYear, setPickerYear] = useState(bsYear);
 
   const responseCacheRef = useRef<Map<string, FestivalSummary[]>>(new Map());
   const requestIdRef = useRef(0);
 
   const monthGrid = useMemo(
-    () => getBsMonthGrid(bsYear, bsMonth),
-    [bsYear, bsMonth],
+    () => getBsMonthGrid(bsYear, bsMonth, today),
+    [bsYear, bsMonth, today],
   );
 
   const prefetchAdjacentMonths = useCallback(
     (anchorYear: number, anchorMonth: number, traditionParam?: string) => {
-      const targets: Array<{ year: number; month: number }> = [];
-      if (anchorYear > MIN_BS_YEAR || anchorMonth > 1) {
-        targets.push(
-          anchorMonth === 1
-            ? { year: anchorYear - 1, month: 12 }
-            : { year: anchorYear, month: anchorMonth - 1 },
-        );
-      }
-      if (anchorYear < MAX_BS_YEAR || anchorMonth < 12) {
-        targets.push(
-          anchorMonth === 12
-            ? { year: anchorYear + 1, month: 1 }
-            : { year: anchorYear, month: anchorMonth + 1 },
-        );
-      }
-
-      for (const target of targets) {
+      const requestId = requestIdRef.current;
+      for (const step of [-1, 1] as const) {
+        const target = calendar.moveMonth(anchorYear, anchorMonth, step);
+        if (!target) continue;
         const adjGrid = getBsMonthGrid(target.year, target.month);
         for (const { year, month } of adjGrid.spanningAdMonths) {
           const cacheKey = buildAdMonthCacheKey(year, month, traditionParam);
@@ -306,7 +287,7 @@ export default function CalendarScreen({ navigation }: any) {
           }
           void getCalendarFestivals(year, month, traditionParam)
             .then((batch) => {
-              responseCacheRef.current.set(cacheKey, batch);
+              if (requestIdRef.current === requestId) responseCacheRef.current.set(cacheKey, batch);
             })
             .catch(() => {
               // Silent background prefetch failure does not affect active month UI
@@ -363,7 +344,7 @@ export default function CalendarScreen({ navigation }: any) {
               return cache.get(key)!;
             }
             const batch = await getCalendarFestivals(year, month, traditionParam);
-            cache.set(key, batch);
+            if (requestIdRef.current === requestId) cache.set(key, batch);
             return batch;
           }),
         );
@@ -410,6 +391,7 @@ export default function CalendarScreen({ navigation }: any) {
 
   useEffect(() => {
     void loadCalendar(false);
+    return () => { requestIdRef.current++; };
   }, [loadCalendar]);
 
   const onRefresh = useCallback(() => {
@@ -419,66 +401,24 @@ export default function CalendarScreen({ navigation }: any) {
   }, [loadCalendar]);
 
   const selectMonthAndDefaultDay = useCallback(
-    (nextYear: number, nextMonth: number, explicitAdDate?: string) => {
-      setBsYear(nextYear);
-      setBsMonth(nextMonth);
-      if (explicitAdDate) {
-        setSelectedAdDate(explicitAdDate);
-        return;
-      }
-      const nextGrid = getBsMonthGrid(nextYear, nextMonth);
-      const todayCell = nextGrid.cells.find((c) => c.isCurrentMonth && c.isToday);
-      const firstActiveCell = nextGrid.cells.find((c) => c.isCurrentMonth);
-      setSelectedAdDate(
-        todayCell?.adDate || firstActiveCell?.adDate || nextGrid.firstAdIso,
-      );
+    (year: number, month: number) => {
+      const current = todaySupported ? calendar.adToBs(today) : null;
+      const inTodayMonth = current?.year === year && current.month === month;
+      setSelection(inTodayMonth ? today : calendar.bsToAd(year, month, 1).iso);
     },
-    [],
+    [today, todaySupported],
   );
 
-  const handlePressDay = useCallback(
-    (
-      adDate: string,
-      cellBsYear: number,
-      cellBsMonth: number,
-      isCurrentMonth: boolean,
-    ) => {
-      if (isCurrentMonth) {
-        setSelectedAdDate(adDate);
-        return;
-      }
-      if (cellBsYear >= MIN_BS_YEAR && cellBsYear <= MAX_BS_YEAR) {
-        selectMonthAndDefaultDay(cellBsYear, cellBsMonth, adDate);
-      }
-    },
-    [selectMonthAndDefaultDay],
-  );
-
-  const canGoPrev = bsYear > MIN_BS_YEAR || bsMonth > 1;
-  const canGoNext = bsYear < MAX_BS_YEAR || bsMonth < 12;
-
-  const handlePrevMonth = useCallback(() => {
-    if (!canGoPrev) return;
-    if (bsMonth === 1) {
-      selectMonthAndDefaultDay(bsYear - 1, 12);
-    } else {
-      selectMonthAndDefaultDay(bsYear, bsMonth - 1);
-    }
-  }, [bsMonth, bsYear, canGoPrev, selectMonthAndDefaultDay]);
-
-  const handleNextMonth = useCallback(() => {
-    if (!canGoNext) return;
-    if (bsMonth === 12) {
-      selectMonthAndDefaultDay(bsYear + 1, 1);
-    } else {
-      selectMonthAndDefaultDay(bsYear, bsMonth + 1);
-    }
-  }, [bsMonth, bsYear, canGoNext, selectMonthAndDefaultDay]);
-
-  const handleJumpToday = useCallback(() => {
-    const todayBs = getKathmanduTodayBs();
-    selectMonthAndDefaultDay(todayBs.year, todayBs.month);
-  }, [selectMonthAndDefaultDay]);
+  const handlePressDay = useCallback((adDate: string) => setSelection(adDate), []);
+  const canGoPrev = calendar.moveMonth(bsYear, bsMonth, -1) !== null;
+  const canGoNext = calendar.moveMonth(bsYear, bsMonth, 1) !== null;
+  const navigateMonth = useCallback((step: -1 | 1) => {
+    const next = calendar.moveMonth(bsYear, bsMonth, step);
+    if (next) selectMonthAndDefaultDay(next.year, next.month);
+  }, [bsYear, bsMonth, selectMonthAndDefaultDay]);
+  const handlePrevMonth = useCallback(() => navigateMonth(-1), [navigateMonth]);
+  const handleNextMonth = useCallback(() => navigateMonth(1), [navigateMonth]);
+  const handleJumpToday = useCallback(() => setSelection(null), []);
 
   const openMonthYearPicker = useCallback(() => {
     setPickerYear(bsYear);
@@ -490,7 +430,7 @@ export default function CalendarScreen({ navigation }: any) {
   }, []);
 
   const weekRows = useMemo(() => {
-    const rows: BsGridCell[][] = [];
+    const rows: (BsGridCell | null)[][] = [];
     for (let i = 0; i < monthGrid.cells.length; i += 7) {
       rows.push(monthGrid.cells.slice(i, i + 7));
     }
@@ -504,14 +444,14 @@ export default function CalendarScreen({ navigation }: any) {
       return map;
     }
 
-    const rangeStartMs = parseIsoUtcMs(monthGrid.firstAdIso);
-    const rangeEndMs = parseIsoUtcMs(monthGrid.lastAdIso);
+    const rangeStartMs = parseCivilDate(monthGrid.firstAdIso);
+    const rangeEndMs = parseCivilDate(monthGrid.lastAdIso);
 
     for (const festival of festivals) {
       const startIso = festival.date_start;
       const endIso = festival.date_end || startIso;
-      const clampedStartMs = Math.max(parseIsoUtcMs(startIso), rangeStartMs);
-      const clampedEndMs = Math.min(parseIsoUtcMs(endIso), rangeEndMs);
+      const clampedStartMs = Math.max(parseCivilDate(startIso), rangeStartMs);
+      const clampedEndMs = Math.min(parseCivilDate(endIso), rangeEndMs);
 
       for (let cursor = clampedStartMs; cursor <= clampedEndMs; cursor += DAY_MS) {
         const iso = formatIsoUtcMs(cursor);
@@ -536,13 +476,7 @@ export default function CalendarScreen({ navigation }: any) {
     return map;
   }, [festivals, monthGrid.firstAdIso, monthGrid.lastAdIso]);
 
-  const selectedCell = useMemo(() => {
-    const found = monthGrid.cells.find((c) => c.adDate === selectedAdDate);
-    if (found) return found;
-    return (
-      monthGrid.cells.find((c) => c.isCurrentMonth) || monthGrid.cells[0] || null
-    );
-  }, [monthGrid.cells, selectedAdDate]);
+  const selectedCell = monthGrid.cells.find((cell) => cell?.adDate === selectedAdDate);
 
   const selectedDayFestivals = useMemo(() => {
     if (!selectedCell) return [];
@@ -550,15 +484,15 @@ export default function CalendarScreen({ navigation }: any) {
   }, [festivalMapByAdDate, selectedCell]);
 
   const currentMonthFestivals = useMemo(() => {
-    const firstActive = monthGrid.cells.find((c) => c.isCurrentMonth);
+    const firstActive = monthGrid.cells.find((c) => c?.isCurrentMonth);
     const lastActive = [...monthGrid.cells]
       .reverse()
-      .find((c) => c.isCurrentMonth);
+      .find((c) => c?.isCurrentMonth);
     if (!firstActive || !lastActive) return festivals;
     return festivals.filter((item) =>
       festivalOverlapsRange(item, firstActive.adDate, lastActive.adDate),
-    );
-  }, [festivals, monthGrid.cells]);
+    ).map((event) => ({ ...event, days_until: festivalDaysUntil(event, today) }));
+  }, [festivals, monthGrid.cells, today]);
 
   const activeMonthTitle =
     language === 'ne'
@@ -582,6 +516,8 @@ export default function CalendarScreen({ navigation }: any) {
               />
               <Pressable
                 onPress={handleJumpToday}
+                disabled={!todaySupported}
+                accessibilityState={{ disabled: !todaySupported }}
                 accessibilityRole="button"
                 accessibilityLabel={t.festivals.jumpToday}
                 style={({ pressed }) => [
@@ -705,7 +641,8 @@ export default function CalendarScreen({ navigation }: any) {
 
             {weekRows.map((row, rowIdx) => (
               <View key={`wk-${rowIdx}`} style={styles.weekRow}>
-                {row.map((cell) => {
+                {row.map((cell, column) => {
+                  if (!cell) return <View key={column} style={styles.dayCell} accessible={false} />;
                   const cellFest = festivalMapByAdDate.get(cell.adDate);
                   return (
                     <CalendarDayCell
@@ -834,6 +771,7 @@ export default function CalendarScreen({ navigation }: any) {
       colors.textMuted,
       festivalMapByAdDate,
       handleJumpToday,
+      todaySupported,
       handleNextMonth,
       handlePressDay,
       handlePrevMonth,

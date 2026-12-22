@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   FlatList,
@@ -36,6 +36,7 @@ import {
   TYPOGRAPHY,
 } from '../constants/theme';
 import { useAuth } from '../context/AuthContext';
+import { useKathmanduToday } from '../hooks/useKathmanduToday';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import {
@@ -46,9 +47,10 @@ import {
 } from '../services/festivalService';
 import { FestivalDetail, FestivalSummary, TrackedCelebration } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
-import { formatDaysUntilLabel } from '../utils/dateUtils';
+import { festivalDaysUntil, formatDaysUntilLabel, homeFestivalView } from '../utils/dateUtils';
 import { extractReadableError } from '../utils/errorMessages';
 import {
+  computeDaysRemainingFromIso,
   formatCountdownBadgeLabel,
   getLocalizedTierShortLabel,
   getLocalizedTrackedTitle,
@@ -58,22 +60,25 @@ export default function HomeScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { t, language, toggleLanguage } = useLanguage();
+  const today = useKathmanduToday();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
   const [selectedTradition, setSelectedTradition] =
     useState<TraditionFilterValue>('all');
-  const [upcomingFestivals, setUpcomingFestivals] = useState<FestivalSummary[]>([]);
-  const [heroUpcomingFallback, setHeroUpcomingFallback] =
-    useState<FestivalSummary | null>(null);
-  const [todayFestival, setTodayFestival] = useState<FestivalSummary | null>(null);
+  const [upcoming, setUpcomingFestivals] = useState<FestivalSummary[]>([]);
+  const [heroCandidates, setHeroCandidates] = useState<FestivalSummary[]>([]);
+  const [loadedDay, setLoadedDay] = useState<string | null>(null);
   const [heroDetail, setHeroDetail] = useState<FestivalDetail | null>(null);
   const [trackedCelebrations, setTrackedCelebrations] = useState<TrackedCelebration[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
-  const loadData = useCallback(async () => {
+  const latestLoad = useRef(0);
+  const loadedTradition = useRef<TraditionFilterValue | null>(null);
+  const loadData = useCallback(async (dayChanged = false) => {
+    const request = ++latestLoad.current;
     setErrorMessage('');
     const traditionParam =
       selectedTradition === 'all' ? undefined : selectedTradition;
@@ -83,34 +88,37 @@ export default function HomeScreen({ navigation }: any) {
         getTodayFestivals(),
         traditionParam ? getUpcomingFestivals() : Promise.resolve(null),
       ]);
+      if (request !== latestLoad.current) return;
+      loadedTradition.current = selectedTradition;
       setUpcomingFestivals(upcomingFiltered);
-      const firstToday = todayRes.length > 0 ? todayRes[0] : null;
-      setTodayFestival(firstToday);
-
-      const allUpcoming = upcomingAll ?? upcomingFiltered;
-      const nextHero = allUpcoming.length > 0 ? allUpcoming[0] : null;
-      setHeroUpcomingFallback(nextHero);
-
-      const featured = firstToday || nextHero;
+      const candidates = [...todayRes, ...(upcomingAll ?? upcomingFiltered)];
+      setHeroCandidates(candidates);
+      setLoadedDay(today);
+      const featured = candidates[0];
       if (featured) {
         try {
           const detail = await getFestivalDetail(featured.slug);
-          setHeroDetail(detail);
+          if (request === latestLoad.current) setHeroDetail(detail);
         } catch {
-          setHeroDetail(null);
+          if (request === latestLoad.current) setHeroDetail(null);
         }
       } else {
         setHeroDetail(null);
       }
     } catch (error) {
+      if (request !== latestLoad.current) return;
+      // Keep the previous matching data and local countdowns during an offline rollover.
+      if (dayChanged && loadedTradition.current === selectedTradition) return;
       setErrorMessage(
         extractReadableError(error, t.common.loadFailed, t.common.networkError),
       );
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === latestLoad.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [selectedTradition, t.common.loadFailed, t.common.networkError]);
+  }, [selectedTradition, t.common.loadFailed, t.common.networkError, today]);
 
   const loadTracked = useCallback(async () => {
     if (!user) {
@@ -125,9 +133,12 @@ export default function HomeScreen({ navigation }: any) {
     }
   }, [user]);
 
+  const lastDay = useRef(today);
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    void loadData(lastDay.current !== today);
+    lastDay.current = today;
+    return () => { latestLoad.current++; };
+  }, [loadData, today]);
 
   useFocusEffect(
     useCallback(() => {
@@ -151,8 +162,12 @@ export default function HomeScreen({ navigation }: any) {
     ? `${t.festivals.greeting}, ${displayName}`
     : t.festivals.greeting;
 
-  const heroFestival = todayFestival || heroUpcomingFallback;
-  const isHeroToday = Boolean(todayFestival);
+  const { rows: upcomingFestivals, hero: heroFestival } = useMemo(
+    () => homeFestivalView(upcoming, heroCandidates, today),
+    [upcoming, heroCandidates, today],
+  );
+  const stale = loadedDay !== today;
+  const isHeroToday = heroFestival && festivalDaysUntil(heroFestival, today) === 0;
   const matchingHeroDetail =
     heroFestival && heroDetail?.slug === heroFestival.slug ? heroDetail : null;
   const heroDescription = matchingHeroDetail
@@ -181,7 +196,7 @@ export default function HomeScreen({ navigation }: any) {
         : t.festivals.nextUpcoming;
       const countdownText = isHeroToday
         ? null
-        : formatDaysUntilLabel(heroFestival.days_until, t.festivals);
+        : formatDaysUntilLabel(festivalDaysUntil(heroFestival, today), t.festivals);
 
       return (
         <Pressable
@@ -284,7 +299,7 @@ export default function HomeScreen({ navigation }: any) {
 
           <Text style={styles.heroTitle}>{t.app.tagline}</Text>
           <Text numberOfLines={2} style={styles.heroDescription}>
-            {t.festivals.noUpcoming}
+            {stale ? t.common.loadFailed : t.festivals.noUpcoming}
           </Text>
 
           <View style={styles.heroCtaWrap}>
@@ -367,8 +382,10 @@ export default function HomeScreen({ navigation }: any) {
 
           {trackedCelebrations.map((trackedItem) => {
             const title = getLocalizedTrackedTitle(trackedItem, language);
+            const remaining = computeDaysRemainingFromIso(trackedItem.target_date_ad, today)
+              ?? trackedItem.days_remaining;
             const countdownLabel = formatCountdownBadgeLabel(
-              trackedItem.days_remaining,
+              remaining,
               t.planner,
               language,
             );
@@ -418,13 +435,13 @@ export default function HomeScreen({ navigation }: any) {
                   <View
                     style={[
                       styles.trackedBadge,
-                      trackedItem.days_remaining === 0 && styles.trackedBadgeToday,
+                      remaining === 0 && styles.trackedBadgeToday,
                     ]}
                   >
                     <Text
                       style={[
                         styles.trackedBadgeText,
-                        trackedItem.days_remaining === 0 &&
+                        remaining === 0 &&
                           styles.trackedBadgeTextToday,
                       ]}
                     >
@@ -581,12 +598,12 @@ export default function HomeScreen({ navigation }: any) {
       return <HomeSkeleton />;
     }
 
-    if (errorMessage) {
+    if (errorMessage || stale) {
       return (
         <ErrorState
-          message={errorMessage}
+          message={errorMessage || t.common.loadFailed}
           retryLabel={t.common.retry}
-          onRetry={loadData}
+          onRetry={() => void loadData()}
           retrying={refreshing}
         />
       );

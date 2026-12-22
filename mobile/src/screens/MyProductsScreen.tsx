@@ -60,6 +60,8 @@ import {
   ProductPayload,
   ShopDetail,
 } from '../types/api';
+import { useKathmanduToday } from '../hooks/useKathmanduToday';
+import { sellerStartLabel } from '../utils/dateUtils';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
 import { getLocalizedCategoryName, getLocalizedProductName } from '../utils/marketplaceUtils';
@@ -67,6 +69,7 @@ import { getLocalizedCategoryName, getLocalizedProductName } from '../utils/mark
 export default function MyProductsScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const { t, language } = useLanguage();
+  const today = useKathmanduToday();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
@@ -264,18 +267,6 @@ export default function MyProductsScreen({ navigation }: any) {
     } finally {
       setAutoFilling(false);
     }
-  };
-
-  const formatDaysUntilBadge = (days: number): string => {
-    if (days === 0) {
-      return t.ai.sellerDaysUntilToday;
-    }
-    if (days === 1) {
-      return t.ai.sellerDaysUntilTomorrow;
-    }
-    const displayDays =
-      language === 'ne' ? toNepaliDigits(days) : String(days);
-    return t.ai.sellerDaysUntilMany.replace('{days}', displayDays);
   };
 
   const handleSaveProduct = async () => {
@@ -511,6 +502,7 @@ export default function MyProductsScreen({ navigation }: any) {
             ) : (
               <View style={styles.demandAlertsList}>
                 {demandData.alerts.slice(0, 3).map((alert) => {
+                  const countdown = sellerStartLabel(alert.date_start, today, t.ai, language);
                   const festTitle =
                     language === 'ne'
                       ? alert.festival_name_ne
@@ -521,11 +513,11 @@ export default function MyProductsScreen({ navigation }: any) {
                         <Text numberOfLines={1} style={styles.demandFestName}>
                           {festTitle}
                         </Text>
-                        <View style={styles.demandDaysPill}>
-                          <Text style={styles.demandDaysText}>
-                            {formatDaysUntilBadge(alert.days_until)}
-                          </Text>
-                        </View>
+                        {countdown && (
+                          <View style={styles.demandDaysPill}>
+                            <Text style={styles.demandDaysText}>{countdown}</Text>
+                          </View>
+                        )}
                       </View>
 
                       {alert.high_demand_items.length > 0 ? (

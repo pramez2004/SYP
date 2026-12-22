@@ -16,7 +16,8 @@ import {
 import { useLanguage } from '../../context/LanguageContext';
 import { useTheme } from '../../context/ThemeContext';
 import { TrackedCelebration } from '../../types/api';
-import { formatCountdownBadgeLabel } from '../../utils/plannerUtils';
+import { useKathmanduToday } from '../../hooks/useKathmanduToday';
+import { computeDaysRemainingFromIso, formatCountdownBadgeLabel } from '../../utils/plannerUtils';
 
 interface PlanTrackActionCardProps {
   trackedMatch?: TrackedCelebration | null;
@@ -31,10 +32,15 @@ export function PlanTrackActionCard({
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
 
+  const today = useKathmanduToday();
   const trackedCountdownLabel = trackedMatch
     ? t.planner.trackedBadge.replace(
         '{countdown}',
-        formatCountdownBadgeLabel(trackedMatch.days_remaining, t.planner, language),
+        formatCountdownBadgeLabel(
+          computeDaysRemainingFromIso(trackedMatch.target_date_ad, today) ?? trackedMatch.days_remaining,
+          t.planner,
+          language,
+        ),
       )
     : null;
 
