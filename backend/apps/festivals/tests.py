@@ -1,10 +1,13 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.db import connection
+from django.core.management.base import CommandError
+from django.db import connection, transaction
+from django.test import TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import resolve, reverse
 from django.utils import timezone
@@ -13,6 +16,7 @@ from rest_framework.test import APITestCase
 from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 
 from apps.authentication.session_tokens import issue_pair
+from apps.festivals.management.commands import seed_data
 from apps.festivals.models import (
     LIFE_RITUAL_CATEGORY_LABELS,
     TRADITION_LABELS,
@@ -24,8 +28,246 @@ from apps.festivals.models import (
     RitualStep,
         TrackedCelebration,
 )
+from apps.marketplace.models import Product, Shop
+from apps.pandits.models import PanditBooking, PanditProfile
 
 User = get_user_model()
+
+
+class FestivalPublicationTests(APITestCase):
+    def publish(self, *args):
+        out = StringIO()
+        call_command('seed_data', *args, stdout=out, stderr=out)
+        return out.getvalue()
+
+    def snapshot(self):
+        return {
+            model: list(model.objects.order_by('pk').values())
+            for model in (Festival, RitualStep, PujaItem, TrackedCelebration, PanditBooking)
+        }
+
+    def link_history(self, festival):
+        customer = User.objects.create_user(username='planner', email='planner@example.test', role='customer')
+        priest = User.objects.create_user(username='guide', email='guide@example.test', role='pandit')
+        pandit = PanditProfile.objects.create(user=priest, display_name='Guide', city='Dharan')
+        target = festival.date_start - timedelta(days=2)
+        booking = PanditBooking.objects.create(
+            customer=customer, pandit=pandit, festival=festival, preferred_date_ad=target,
+            preferred_date_bs='original BS label', confirmed_date_ad=target, city='Dharan',
+            address='Test venue', status='completed', quoted_fee=2500,
+        )
+        seller = User.objects.create_user(username='vendor', email='vendor@example.test', role='seller')
+        shop = Shop.objects.create(owner=seller, name='Test shop', city='Dharan')
+        product = Product.objects.create(shop=shop, name_en='Flowers', price=150, stock=20)
+        festival.puja_items.update(product=product)
+        TrackedCelebration.objects.create(
+            user=customer, festival=festival, target_date_ad=target, target_date_bs='preserve verbatim',
+            pandit_booking_id=booking.pk, planned_items=[{'product_id': product.pk, 'quantity': 2}],
+            final_check_done=True,
+        )
+
+    def test_legacy_combined_occurrence_survives_with_every_link(self):
+        legacy = Festival.objects.create(
+            slug='udhauli-yomari-punhi', name_en='Udhauli / Yomari', name_ne='उधौली / योमरी',
+            tradition='kirat', date_start=date(2026, 12, 24), bs_year=2083, bs_month=9, bs_day=9,
+        )
+        RitualStep.objects.create(festival=legacy, order=1, title_en='Offering', title_ne='अर्पण')
+        PujaItem.objects.create(festival=legacy, name_en='Flowers', name_ne='फूल', quantity='2')
+        self.link_history(legacy)
+        before = self.snapshot()
+        self.publish()
+        after = self.snapshot()
+        for model, rows in before.items():
+            self.assertEqual(after[model][:len(rows)], rows, model.__name__)
+        self.assertEqual(Festival.objects.count(), 37)
+
+    def test_existing_date_conflict_precedes_any_writes(self):
+        Festival.objects.create(
+            slug='festival-of-ridvan', name_en='Festival of Ridván', name_ne='रिजवान पर्व',
+            tradition='bahai', date_start=date(2026, 4, 21), bs_year=2083, bs_month=1, bs_day=8,
+        )
+        before = self.snapshot()
+        with CaptureQueriesContext(connection) as queries, self.assertRaisesRegex(CommandError, 'festival-of-ridvan'):
+            self.publish()
+        self.assertFalse(any(q['sql'].startswith(('INSERT', 'UPDATE', 'DELETE')) for q in queries))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_fresh_then_repeat_preserves_custom_children_and_annual_editions(self):
+        self.publish()
+        self.assertEqual((Festival.objects.count(), RitualStep.objects.count(), PujaItem.objects.count()),
+                         (36, 117, 146))
+        current = Festival.objects.get(slug='christmas-day')
+        previous = Festival.objects.create(
+            slug='christmas-day-ad-2025', name_en=current.name_en, name_ne=current.name_ne,
+            tradition=current.tradition, date_start=date(2025, 12, 25), bs_year=2082, bs_month=9, bs_day=10,
+        )
+        self.link_history(current)
+        current.ritual_steps.filter(order=2).update(title_en='Local service')
+        current.puja_items.update(quantity='Local amount')
+        current.description_en = 'Reviewed local description'
+        current.save()
+        before = self.snapshot()
+        with CaptureQueriesContext(connection) as queries:
+            self.publish()
+        self.assertFalse(any(q['sql'].startswith(('INSERT', 'UPDATE', 'DELETE')) for q in queries))
+        self.assertEqual(self.snapshot(), before)
+        for row in (previous, current):
+            response = self.client.get(reverse('festivals:festival-calendar-range'), {
+                'from': row.date_start.isoformat(), 'through': row.date_start.isoformat(),
+                'tradition': 'christianity',
+            })
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual([(item['id'], item['slug'], len(item)) for item in response.data],
+                             [(row.pk, row.slug, 21)])
+
+    def test_existing_identity_and_stale_end_conflicts(self):
+        self.publish()
+        row = Festival.objects.filter(slug='janai-purnima')
+        original = row.values().get()
+        for changes in (
+            {'name_en': 'Changed'}, {'name_ne': 'अर्को'}, {'tradition': 'kirat'},
+            {'bs_day': 13}, {'date_end': date(2026, 8, 29)},
+            {'bs_end_year': 2083, 'bs_end_month': 5, 'bs_end_day': 13},
+        ):
+            with self.subTest(fields=changes):
+                row.update(**changes)
+                before = self.snapshot()
+                with self.assertRaisesRegex(CommandError, 'janai-purnima'):
+                    self.publish()
+                self.assertEqual(self.snapshot(), before)
+                row.update(**{key: original[key] for key in changes})
+
+    def test_invalid_catalogue_fails_before_any_publication(self):
+        original = seed_data.FESTIVAL_SEEDS[0]
+        for changes in (
+            {'slug': ''}, {'slug': 'tracked'}, {'slug': 'renamed'}, {'name_ne': ' '}, {'name_en': ''},
+            {'tradition': 'unknown'}, {'date_start': '2026-02-30'}, {'date_start': None},
+            {'bs_year': 1999}, {'bs_day': True}, {'bs_month': 13}, {'bs_day': 0},
+            {'bs_day': 32}, {'bs_day': 11}, {'bs_end_year': 2083},
+            {'date_end': date(2026, 8, 29)},
+            {'bs_end_year': 2083, 'bs_end_month': 5, 'bs_end_day': 13},
+            {'date_end': date(2026, 8, 27), 'bs_end_year': 2083, 'bs_end_month': 5, 'bs_end_day': 13},
+            {'date_end': date(2026, 8, 29), 'bs_end_year': 2083, 'bs_end_month': 5, 'bs_end_day': 11},
+            {'date_end': date(2026, 8, 29), 'bs_end_year': 2083, 'bs_end_month': 5, 'bs_end_day': 14},
+            {'items': original['items'] * 2}, {'rituals': []}, {'id': 42},
+        ):
+            with self.subTest(changes=changes), patch.dict(original, changes), self.assertRaises(CommandError):
+                self.publish()
+        with patch.dict(original), self.assertRaisesRegex(CommandError, 'tradition'):
+            del original['tradition']
+            self.publish()
+        with patch.object(seed_data, 'FESTIVAL_SEEDS', [original, original]):
+            with self.assertRaisesRegex(CommandError, 'duplicate slug'):
+                self.publish()
+        alias = dict(original, slug='another-name')
+        with patch.object(seed_data, 'FESTIVAL_SEEDS', [original, alias]):
+            with self.assertRaisesRegex(CommandError, 'duplicate occurrence'):
+                self.publish()
+        self.assertFalse(Festival.objects.exists())
+
+    def test_late_failure_rolls_back_parents_and_children(self):
+        save = PujaItem.save
+
+        def fail_at_end(item, *args, **kwargs):
+            if item.festival.slug == 'festival-of-ridvan':
+                self.assertGreater(RitualStep.objects.count(), 100)
+                self.assertGreater(PujaItem.objects.count(), 100)
+                raise RuntimeError('late failure')
+            return save(item, *args, **kwargs)
+
+        with patch.object(PujaItem, 'save', fail_at_end):
+            with self.assertRaisesRegex(RuntimeError, 'late failure'):
+                self.publish()
+        for model in (Festival, RitualStep, PujaItem):
+            self.assertFalse(model.objects.exists())
+
+    def install_previous_copy(self):
+        self.publish()
+        maghe = Festival.objects.get(slug='maghe-sankranti')
+        naw_ruz = Festival.objects.get(slug='naw-ruz')
+        self.link_history(naw_ruz)
+        maghe.description_en = seed_data.PREVIOUS_MAGHE
+        maghe.save()
+        step = naw_ruz.ritual_steps.get(order=1)
+        RitualStep.objects.filter(pk=step.pk).update(
+            image='rituals/local.png', **dict(zip(seed_data.STEP_FIELDS, seed_data.PREVIOUS_NAW_RUZ))
+        )
+        return maghe, step
+
+    def test_only_explicit_corrections_touch_reviewed_text_and_never_recreate_rows(self):
+        maghe, step = self.install_previous_copy()
+        before = self.snapshot()
+        self.publish()
+        self.assertEqual(self.snapshot(), before)
+        self.assertIn('corrected 2', self.publish('--corrections-only'))
+        maghe.refresh_from_db()
+        step.refresh_from_db()
+        self.assertIn('first day of Magh', maghe.description_en)
+        self.assertNotIn('solstice', maghe.description_en)
+        self.assertIn('sunrise to sunset', step.description_en)
+        self.assertIn('सूर्योदयदेखि सूर्यास्तसम्म', step.description_ne)
+        self.assertNotIn('Sunrise', step.title_en)
+        self.assertNotIn('सूर्योदय', step.title_ne)
+        after = self.snapshot()
+        for model, rows in before.items():
+            for old, new in zip(rows, after[model], strict=True):
+                changes = {key for key in old if old[key] != new[key]}
+                if model == Festival and old['id'] == maghe.pk:
+                    self.assertLessEqual(changes, {'description_en', 'updated_at'})
+                elif model == RitualStep and old['id'] == step.pk:
+                    self.assertEqual(changes, set(seed_data.STEP_FIELDS))
+                else:
+                    self.assertFalse(changes)
+        self.assertIn('corrected 0', self.publish('--corrections-only'))
+        self.assertEqual(self.snapshot(), after)
+
+    def test_corrections_reject_partial_custom_copy_and_missing_step_before_writes(self):
+        self.publish('--corrections-only')
+        self.assertFalse(Festival.objects.exists())
+        _, step = self.install_previous_copy()
+        RitualStep.objects.filter(pk=step.pk).update(description_ne='स्थानीय विवरण')
+        for reason in ('local wording', 'missing'):
+            before = self.snapshot()
+            with self.assertRaisesRegex(CommandError, reason):
+                self.publish('--corrections-only')
+            self.assertEqual(self.snapshot(), before)
+            if reason == 'local wording':
+                step.delete()
+
+    def test_corrections_rollback_if_step_save_fails(self):
+        self.install_previous_copy()
+        before = self.snapshot()
+        with patch.object(RitualStep, 'save', side_effect=RuntimeError('late correction')):
+            with self.assertRaisesRegex(RuntimeError, 'late correction'):
+                self.publish('--corrections-only')
+        self.assertEqual(self.snapshot(), before)
+
+
+class FestivalPublicationTransactionTests(TransactionTestCase):
+    def test_transaction_rollback_and_postgres_contention_then_retry(self):
+        def publish():
+            call_command('seed_data', stdout=StringIO())
+
+        def contender():
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SET lock_timeout = '3s'")
+                publish()
+            finally:
+                connection.close()
+
+        with transaction.atomic():
+            publish()
+            self.assertEqual(Festival.objects.count(), 36)
+            if connection.vendor == 'postgresql':
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    with self.assertRaisesRegex(CommandError, 'already running'):
+                        pool.submit(contender).result(timeout=10)
+            transaction.set_rollback(True)
+        self.assertFalse(Festival.objects.exists())
+        publish()
+        self.assertEqual(Festival.objects.count(), 36)
+        self.assertEqual(PujaItem.objects.count(), 146)
 
 
 class FestivalAPITests(APITestCase):

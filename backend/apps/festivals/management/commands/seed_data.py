@@ -1,19 +1,20 @@
-"""
-Management command to seed the database with Nepali festival data across all 10
-official religious and cultural traditions of Nepal (2083/2084 BS).
-"""
+"""Publish reviewed festival editions without replacing installed history."""
 
+import hashlib
+import json
+import re
 from datetime import date
-from django.core.management.base import BaseCommand
-from apps.festivals.models import Festival, PujaItem, RitualStep
+
+from django.core.management.base import BaseCommand, CommandError
+from django.db import DatabaseError, connection, transaction
+
+from apps.festivals.models import TRADITION_LABELS, Festival, PujaItem, RitualStep
 
 
 # =============================================================================
-# FESTIVAL SEED DATA (2083/2084 BS — 10 Traditions, 36 Verified Festivals)
+# Partial 2083/2084 BS inventory. Tradition is a primary filter only.
 # =============================================================================
-# All 2083 BS dates verified against Hamro Patro / Saral Patro & bsCalendar.ts.
-# All 2084 BS dates verified against AstroFusion / Sacred Trails (pending final
-# Nepal Gazette 2084 public-holiday notice; Islamic dates subject to moon sighting).
+# BS 2084 conversion remains provisional. Observance dates require annual review.
 FESTIVAL_SEEDS = [
     # -------------------------------------------------------------------------
     # 1. HINDUISM (13)
@@ -363,8 +364,8 @@ FESTIVAL_SEEDS = [
         'is_national_holiday': True,
         'is_featured': True,
         'description_en': (
-            'Maghe Sankranti marks the auspicious winter solstice transition of the '
-            'Sun into Capricorn (Makar) and the first day of the month of Magh.'
+            'Maghe Sankranti marks the first day of Magh and the traditional '
+            'passage of the Sun into Makar (Capricorn).'
         ),
         'description_ne': (
             'माघे संक्रान्तिले सूर्य मकर राशिमा प्रवेश गर्ने शुभ दिन र माघ '
@@ -1413,7 +1414,13 @@ FESTIVAL_SEEDS = [
             'आध्यात्मिक वसन्त, विश्व एकता र मानवजातिको एकात्मकताको प्रतीक पर्व।'
         ),
         'rituals': [
-            ('Breaking the 19-Day Fast at Sunrise', 'सूर्योदय प्रार्थना र उपवास समापन', 'Offer prayers of gratitude concluding the 19-day Bahá’í fast at the spring equinox.', '१९ दिनको उपवास समापन गर्दै सूर्योदयमा कृतज्ञता प्रार्थना गर्ने।'),
+            (
+                'Prayers of gratitude after the fast', 'उपवासपछि कृतज्ञताको प्रार्थना',
+                'During the 19 days before Naw-Rúz, those observing the Bahá’í fast abstain from food '
+                'and drink each day from sunrise to sunset. Welcome the new year with prayers of gratitude.',
+                'नवरोजअघिका १९ दिन बहाई उपवास बस्नेहरूले हरेक दिन सूर्योदयदेखि सूर्यास्तसम्म '
+                'खानपान गर्दैनन्। कृतज्ञताको प्रार्थना गर्दै नयाँ वर्षको स्वागत गरौँ।',
+            ),
             ('Devotional Gathering & Readings', 'सामुदायिक प्रार्थना र वाचन', 'Recite revealed Bahá’í prayers and passages with family and neighbours.', 'परिवार र समुदाय भेला भई शान्ति र एकताका प्रार्थना पाठ गर्ने।'),
             ('Hospitality & Shared Feast', 'आतिथ्य र शुभकामना भोज', 'Share sweets, seasonal greens, and New Year hospitality across communities.', 'मिठाई र भोजन साट्दै नवरोजको शुभकामना आदानप्रदान गर्ने।'),
         ],
@@ -1466,57 +1473,204 @@ FESTIVAL_SEEDS = [
 ]
 
 
+# Bound to the catalogue checked by scripts/validate-festival-publication.cjs.
+# This is a review checkpoint, not an independent BS calendar or a signature.
+CALENDAR_REVISION = 'bs-2075-2090-r2'
+REVIEWED_CATALOGUE = '6b2832adbbc67aea13378951b23fbf36a4e3b2ee42811b3be525e577e8e8ae0a'
+
+BS_START = ('bs_year', 'bs_month', 'bs_day')
+BS_END = ('bs_end_year', 'bs_end_month', 'bs_end_day')
+IDENTITY = ('name_en', 'name_ne', 'tradition', 'date_start', 'date_end', *BS_START, *BS_END)
+TEXT = ('description_en', 'description_ne', 'significance_en', 'significance_ne')
+FLAGS = ('is_national_holiday', 'is_featured')
+STEP_FIELDS = ('title_en', 'title_ne', 'description_en', 'description_ne')
+ITEM_FIELDS = ('name_en', 'name_ne', 'quantity', 'is_essential')
+REQUIRED = {'slug', 'rituals', 'items', *IDENTITY, *TEXT, *FLAGS} - set(BS_END)
+
+# Exact previous wording is only a precondition for the explicit editorial operation.
+PREVIOUS_MAGHE = (
+    'Maghe Sankranti marks the auspicious winter solstice transition of the '
+    'Sun into Capricorn (Makar) and the first day of the month of Magh.'
+)
+PREVIOUS_NAW_RUZ = (
+    'Breaking the 19-Day Fast at Sunrise', 'सूर्योदय प्रार्थना र उपवास समापन',
+    'Offer prayers of gratitude concluding the 19-day Bahá’í fast at the spring equinox.',
+    '१९ दिनको उपवास समापन गर्दै सूर्योदयमा कृतज्ञता प्रार्थना गर्ने।',
+)
+
+
+def catalogue_digest(entries):
+    payload = json.dumps([CALENDAR_REVISION, entries], default=date.isoformat, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _validate_dates(entry):
+    slug = entry['slug']
+    start, end = entry['date_start'], entry['date_end']
+    if type(start) is not date or (end is not None and (type(end) is not date or end < start)):
+        raise CommandError(f'{slug}: require valid Gregorian dates in ascending order.')
+    first = tuple(entry[key] for key in BS_START)
+    last = tuple(entry.get(key) for key in BS_END)
+    if end is None and any(part is not None for part in last):
+        raise CommandError(f'{slug}: remove BS end components for a single date.')
+    for year, month, day in ([first] if end is None else [first, last]):
+        if not (all(type(n) is int for n in (year, month, day))
+                and 2000 <= year <= 2100 and 1 <= month <= 12 and 1 <= day <= 32):
+            raise CommandError(f'{slug}: require a complete valid BS date for each AD endpoint.')
+    if end is not None and (last < first or (last == first) != (end == start)):
+        raise CommandError(f'{slug}: contradictory AD/BS interval. Verify both endpoints.')
+
+
+def _nonblank(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def validate_catalogue(entries):
+    """Check the proposal without querying or changing installed content."""
+    if not entries:
+        raise CommandError('Festival catalogue is empty. Check the publication source.')
+    slugs, occurrences = set(), set()
+    for index, entry in enumerate(entries, 1):
+        if not isinstance(entry, dict):
+            raise CommandError(f'Invalid festival entry {index}.')
+        if not REQUIRED <= entry.keys() <= REQUIRED.union(BS_END):
+            raise CommandError(f'Entry {index}: check required fields including tradition and unexpected keys.')
+        slug = entry['slug']
+        if (not _nonblank(slug) or len(slug) > 50 or not re.fullmatch(r'[a-z0-9]+(-[a-z0-9]+)*', slug)
+                or slug.isdigit() or slug in {'tracked', 'calendar', 'upcoming', 'today'}):
+            raise CommandError(f'Entry {index}: use a unique, routable festival slug.')
+        if slug in slugs:
+            raise CommandError(f'{slug}: duplicate slug. Review the proposed edition.')
+        slugs.add(slug)
+        if not _nonblank(entry['tradition']) or entry['tradition'] not in TRADITION_LABELS:
+            raise CommandError(f'{slug}: choose an explicit primary tradition.')
+        if not all(_nonblank(entry[key]) for key in ('name_en', 'name_ne', *TEXT)):
+            raise CommandError(f'{slug}: supply bilingual names, descriptions and significance.')
+        if max(len(entry['name_en']), len(entry['name_ne'])) > 200:
+            raise CommandError(f'{slug}: festival names must fit 200 characters.')
+        if not all(type(entry[key]) is bool for key in FLAGS):
+            raise CommandError(f'{slug}: check holiday and featured flags.')
+        _validate_dates(entry)
+        identity = (entry['name_en'], entry['name_ne'], entry['date_start'])
+        if identity in occurrences:
+            raise CommandError(f'{slug}: duplicate occurrence. Review the names and dates.')
+        occurrences.add(identity)
+        for key in ('rituals', 'items'):
+            rows = entry[key]
+            if not isinstance(rows, list) or not rows:
+                raise CommandError(f'{slug}: supply {key}.')
+            for row in rows:
+                if (not isinstance(row, (tuple, list)) or len(row) != 4
+                        or not all(_nonblank(value) for value in row[:3])
+                        or not (_nonblank(row[3]) if key == 'rituals' else type(row[3]) is bool)):
+                    raise CommandError(f'{slug}: invalid {key} content.')
+                if max(len(row[0]), len(row[1])) > 200 or (key == 'items' and len(row[2]) > 50):
+                    raise CommandError(f'{slug}: check {key} name or quantity length.')
+        if len({item[0] for item in entry['items']}) != len(entry['items']):
+            raise CommandError(f'{slug}: duplicate checklist item name.')
+
+
+def _correction(festival, entry):
+    if festival.slug == 'maghe-sankranti':
+        target = festival
+        fields = ('description_en',)
+        previous = (PREVIOUS_MAGHE,)
+        desired = (entry['description_en'],)
+    elif festival.slug == 'naw-ruz':
+        target = festival.ritual_steps.select_for_update().filter(order=1).first()
+        if target is None:
+            raise CommandError('naw-ruz: first ritual missing. Review it before correction.')
+        fields = STEP_FIELDS
+        previous = PREVIOUS_NAW_RUZ
+        desired = entry['rituals'][0]
+    else:
+        raise CommandError('No reviewed correction for this edition.')
+    current = tuple(getattr(target, field) for field in fields)
+    if current == tuple(desired):
+        return None
+    if current != previous:
+        raise CommandError(f'{festival.slug}: local wording differs. Review before correcting.')
+    return target, dict(zip(fields, desired))
+
+
+def _create_edition(entry):
+    festival = Festival.objects.create(**{
+        key: value for key, value in entry.items() if key not in ('rituals', 'items')
+    })
+    for order, row in enumerate(entry['rituals'], 1):
+        RitualStep.objects.create(festival=festival, order=order, **dict(zip(STEP_FIELDS, row)))
+    for row in entry['items']:
+        PujaItem.objects.create(festival=festival, **dict(zip(ITEM_FIELDS, row)))
+
+
 class Command(BaseCommand):
-    help = 'Seed database with Nepali festivals across all 10 traditions (36 festivals)'
+    help = 'Append missing festival editions. Never replace installed editions or their children.'
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--corrections-only', action='store_true',
+            help='Apply only the two reviewed CB-CAL-003C text corrections to matching installed content.',
+        )
 
     def handle(self, *args, **options):
-        self.stdout.write('Seeding Chaad Baad festival data across 10 traditions...\n')
-        self._seed_festivals()
-        self.stdout.write(self.style.SUCCESS('\nFestival data seeded successfully!'))
-
-    def _seed_festivals(self):
-        # Clean up legacy combined slug replaced by Kirat (sakela-udhauli) + Prakriti (yomari-punhi)
-        Festival.objects.filter(slug='udhauli-yomari-punhi').delete()
-
-        for entry in FESTIVAL_SEEDS:
-            rituals = entry['rituals']
-            items = entry['items']
-            festival_defaults = {
-                key: val
-                for key, val in entry.items()
-                if key not in ('slug', 'rituals', 'items')
-            }
-
-            festival, created = Festival.objects.update_or_create(
-                slug=entry['slug'],
-                defaults=festival_defaults,
+        validate_catalogue(FESTIVAL_SEEDS)
+        if catalogue_digest(FESTIVAL_SEEDS) != REVIEWED_CATALOGUE:
+            raise CommandError(
+                'Unreviewed festival catalogue. Run node scripts/validate-festival-publication.cjs '
+                'and review all edition and content changes before publication.'
             )
-            action = 'Created' if created else 'Updated'
-            self.stdout.write(f'  [{festival.tradition}] {action}: {festival.name_en}')
+        try:
+            created, corrected = self._publish(options['corrections_only'])
+        except DatabaseError as exc:
+            raise CommandError(
+                'Festival publication failed. Check database constraints and competing writes before retrying.'
+            ) from exc
+        self.stdout.write(self.style.SUCCESS(
+            f'Created {created} editions, corrected {corrected} records. '
+            'Existing relationships preserved. Coverage is partial and BS 2084 onward is provisional.'
+        ))
 
-            for order, (title_en, title_ne, desc_en, desc_ne) in enumerate(rituals, 1):
-                RitualStep.objects.update_or_create(
-                    festival=festival,
-                    order=order,
-                    defaults={
-                        'title_en': title_en,
-                        'title_ne': title_ne,
-                        'description_en': desc_en,
-                        'description_ne': desc_ne,
-                    },
+    @transaction.atomic
+    def _publish(self, corrections_only):
+        # Row locks alone cannot serialize two initial loads into an empty database.
+        if connection.vendor == 'postgresql':
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_try_advisory_xact_lock(hashtext('chaadbaad.festivals.seed_data'))")
+                if not cursor.fetchone()[0]:
+                    raise CommandError('Festival publication already running. Retry after it finishes.')
+
+        proposed = {
+            row['slug']: row for row in FESTIVAL_SEEDS
+            if not corrections_only or row['slug'] in {'maghe-sankranti', 'naw-ruz'}
+        }
+        existing = Festival.objects.select_for_update().filter(slug__in=proposed).order_by('slug')
+        corrections = []
+        for festival in existing:
+            entry = proposed.pop(festival.slug)
+            conflicts = [key for key in IDENTITY if getattr(festival, key) != entry.get(key)]
+            if conflicts:
+                raise CommandError(
+                    f'{festival.slug}: installed occurrence differs in {", ".join(conflicts)}. '
+                    'Preserve this record and review a separate edition slug or a targeted repair.'
                 )
+            if corrections_only:
+                change = _correction(festival, entry)
+                if change:
+                    corrections.append(change)
 
-            for name_en, name_ne, qty, essential in items:
-                PujaItem.objects.update_or_create(
-                    festival=festival,
-                    name_en=name_en,
-                    defaults={
-                        'name_ne': name_ne,
-                        'quantity': qty,
-                        'is_essential': essential,
-                    },
-                )
+        if corrections_only:
+            for slug in proposed:
+                self.stderr.write(f'{slug}: not installed. No correction to apply.')
+            for target, fields in corrections:
+                for name, value in fields.items():
+                    setattr(target, name, value)
+                changed = list(fields)
+                if isinstance(target, Festival):
+                    changed.append('updated_at')
+                target.save(update_fields=changed)
+            return 0, len(corrections)
 
-        self.stdout.write(
-            f'  Seeded {len(FESTIVAL_SEEDS)} festivals across 10 traditions with ritual steps & checklist items'
-        )
+        # Children belong to one installed edition. Do not merge them by order or translated name.
+        for entry in proposed.values():
+            _create_edition(entry)
+        return len(proposed), 0
