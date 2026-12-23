@@ -1,4 +1,6 @@
 from decimal import Decimal
+from typing import TypedDict
+
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -106,21 +108,26 @@ class PujaItemSerializer(PublicLinkedProductMixin):
         ]
 
 
+class FestivalDateLabel(TypedDict):
+    en: str
+    ne: str
+
+
 class FestivalDateMixin:
-    def get_date_ad(self, obj):
+    def get_date_ad(self, obj) -> str:
         return obj.format_ad_date()
 
-    def get_date_bs(self, obj):
+    def get_date_bs(self, obj) -> FestivalDateLabel:
         return obj.format_bs_date()
 
-    def get_days_until(self, obj):
-        today = timezone.localdate()
+    def get_days_until(self, obj) -> int:
+        today = self.context.get('calendar_today') or timezone.localdate()
         return (obj.date_start - today).days
 
-    def get_tradition_label_en(self, obj):
+    def get_tradition_label_en(self, obj) -> str:
         return TRADITION_LABELS.get(obj.tradition, (obj.tradition, obj.tradition))[0]
 
-    def get_tradition_label_ne(self, obj):
+    def get_tradition_label_ne(self, obj) -> str:
         return TRADITION_LABELS.get(obj.tradition, (obj.tradition, obj.tradition))[1]
 
     def validate(self, attrs):

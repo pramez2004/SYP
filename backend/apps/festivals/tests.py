@@ -6,11 +6,13 @@ from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
-from django.urls import reverse
+from django.urls import resolve, reverse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
+from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 
+from apps.authentication.session_tokens import issue_pair
 from apps.festivals.models import (
     LIFE_RITUAL_CATEGORY_LABELS,
     TRADITION_LABELS,
@@ -628,6 +630,270 @@ class FestivalAPITests(APITestCase):
         self.assertIsNone(item_inactive['product_name_ne'])
         self.assertIsNone(item_inactive['product_price'])
         self.assertIsNone(item_inactive['shop_name'])
+
+
+class FestivalCalendarRangeTests(APITestCase):
+    url = '/api/festivals/calendar/range/'
+    day = date(2026, 12, 24)
+
+    def festival(self, slug, start, end=None, **fields):
+        return Festival(
+            slug=slug, name_en=slug, name_ne='चाड', date_start=start, date_end=end,
+            bs_year=2083, bs_month=9, bs_day=9, **fields,
+        )
+
+    def read(self, first, last, **params):
+        response = self.client.get(self.url, {'from': first, 'through': last, **params})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertIsInstance(response.json(), list)
+        return response.json()
+
+    def test_router_preserves_slug_detail_search_calendar_and_tracking(self):
+        self.festival('calendar-range', self.day).save()
+        self.assertEqual(reverse('festivals:festival-calendar-range'), self.url)
+        self.assertEqual(resolve(self.url).func.actions['get'], 'calendar_range')
+        detail = reverse('festivals:festival-detail', kwargs={'slug': 'calendar-range'})
+        self.assertEqual(detail, '/api/festivals/calendar-range/')
+        for path in (detail, detail[:-1] + '.json'):
+            self.assertEqual(resolve(path).url_name, 'festival-detail')
+            self.assertEqual(self.client.get(path).data['slug'], 'calendar-range')
+        self.assertEqual(resolve('/api/festivals/tracked/').url_name, 'tracked-celebration-list-create')
+        self.assertEqual(resolve('/api/festivals/calendar/').url_name, 'festival-calendar')
+        listing = self.client.get('/api/festivals/', {'search': 'calendar', 'tradition': 'hinduism'})
+        self.assertEqual([row['slug'] for row in listing.data['results']], ['calendar-range'])
+        query = {'from': self.day, 'through': self.day}
+        for path in (self.url, self.url[:-1] + '.json'):
+            self.assertEqual(self.client.get(path, query).json()[0]['slug'], 'calendar-range')
+        self.assertEqual(self.read(self.day, self.day, format='json')[0]['slug'], 'calendar-range')
+        self.assertEqual(self.client.get(self.url, {**query, 'format': 'unknown'}).status_code, 404)
+
+    def test_legacy_start_filters_miss_previous_month_and_year(self):
+        self.festival('month', date(2027, 4, 21), date(2027, 5, 2)).save()
+        self.festival('year', date(2026, 12, 30), date(2027, 1, 2)).save()
+        for month, slug in [(5, 'month'), (1, 'year')]:
+            first = date(2027, month, 1)
+            legacy = self.client.get('/api/festivals/calendar/', {'year': 2027, 'month': month})
+            self.assertEqual(legacy.json(), [])
+            self.assertEqual([row['slug'] for row in self.read(first, first)], [slug])
+        year = self.client.get('/api/festivals/calendar/', {'year': 2027})
+        self.assertEqual([row['slug'] for row in year.json()], ['month'])
+
+    def test_bs_month_and_year_carry_in_using_stored_ad_dates(self):
+        # Mangsir → Poush 2083 and Chaitra 2083 → Baisakh 2084.
+        for first in (date(2026, 12, 16), date(2027, 4, 14)):
+            with self.subTest(first=first):
+                self.festival(str(first), first - timedelta(days=1), first + timedelta(days=1)).save()
+                rows = self.read(first, first + timedelta(days=6))
+                self.assertEqual([row['slug'] for row in rows], [str(first)])
+
+    def test_inclusive_grid_edges_ties_and_repeat_order(self):
+        first, last = date(2026, 12, 13), date(2027, 1, 16)
+        one = timedelta(days=1)
+        Festival.objects.bulk_create([
+            self.festival('last', last, last + one),
+            self.festival('first', first),
+            self.festival('same', first, first),
+            self.festival('earlier', date(2026, 11, 30), date(2026, 12, 18)),
+            self.festival('spanning', first - one, last + one),
+            self.festival('ends-on-first', first - one, first),
+            self.festival('contained', first + one, last - one),
+            self.festival('before', first - 2 * one, first - one),
+            self.festival('point-before', first - one),
+            self.festival('after', last + one),
+        ])
+        for _ in range(2):
+            rows = self.read(first, last)
+            self.assertEqual([row['slug'] for row in rows], [
+                'earlier', 'spanning', 'ends-on-first', 'first', 'same', 'contained', 'last',
+            ])
+            self.assertEqual(len({row['id'] for row in rows}), len(rows))
+
+    def test_legal_extremes_leap_day_and_empty_ranges(self):
+        for value in ('1900-01-01', '2000-02-29', '2024-02-29', '2100-12-31'):
+            self.assertEqual(self.read(value, value), [])
+        self.festival('leap', date(2024, 2, 29)).save()
+        self.assertEqual(self.read('2024-02-29', '2024-02-29')[0]['slug'], 'leap')
+        self.assertEqual(self.read('2024-02-29', '2024-02-29', tradition='kirat'), [])
+
+    def test_invalid_boundary_values_are_never_normalized_or_echoed(self):
+        for field in ('from', 'through'):
+            for invalid in (
+                '', '2026-02-29', '2026-02-30', '2026-13-01', '2026-00-10', '2026-2-3',
+                '2026-12-24T00:00:00Z', '20261224', '2026-W52-4', '२०२६-१२-२४', '2100-02-29',
+                ' 2026-12-24', '2026-12-24\n', '2026-12-24\x00', '9' * 4096,
+            ):
+                with self.subTest(field=field, invalid=invalid[:24]):
+                    params = {'from': self.day, 'through': self.day, field: invalid}
+                    with self.assertNumQueries(0):
+                        response = self.client.get(self.url, params)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json(), {
+                        'field': field, 'code': 'invalid_date', 'detail': 'Use a valid YYYY-MM-DD date.',
+                    })
+
+    def test_ambiguous_missing_unsupported_and_excessive_queries(self):
+        valid = 'from=2026-12-13&through=2027-01-23'
+        cases = [
+            ('', 'from', 'missing'),
+            ('through=2027-01-23', 'from', 'missing'),
+            ('from=2026-12-13', 'through', 'missing'),
+            ('from=1899-12-31&through=1900-01-01', 'from', 'unsupported_year'),
+            ('from=2100-12-31&through=2101-01-01', 'through', 'unsupported_year'),
+            ('from=2026-12-14&through=2026-12-13', 'through', 'reversed_range'),
+            ('from=2026-12-13&through=2027-01-24', 'through', 'range_too_long'),
+            (valid + '&from=2026-12-13', 'from', 'repeated'),
+            (valid + '&through=', 'through', 'repeated'),
+            (valid + '&tradition=kirat&tradition=bon', 'tradition', 'repeated'),
+            (valid + '&format=json&format=json', 'format', 'repeated'),
+        ]
+        for raw in ('', '++', 'untrusted', '+' * 16 + 'kirat', 'x' * 4096):
+            cases.append((valid + '&tradition=' + raw, 'tradition', 'invalid_tradition'))
+        for key in (
+            'year', 'month', 'page', 'ordering', 'search', 'global_search',
+            'is_featured', 'is_national_holiday', 'untrusted',
+        ):
+            cases.append((valid + '&' + key + '=1', 'query', 'unknown_parameter'))
+        for query, field, code in cases:
+            with self.subTest(query=query[:100]), self.assertNumQueries(0):
+                response = self.client.get(self.url + '?' + query)
+                self.assertEqual(response.status_code, 400)
+                error = response.json()
+                self.assertEqual(set(error), {'field', 'code', 'detail'})
+                self.assertEqual((error['field'], error['code']), (field, code))
+                self.assertNotIn('untrusted', error['detail'])
+                self.assertLess(len(response.content), 200)
+
+    def test_tradition_applies_to_points_and_carry_in(self):
+        for key in TRADITION_LABELS:
+            self.festival(key, self.day, tradition=key).save()
+            self.festival(key + '-span', self.day - timedelta(days=1), self.day, tradition=key).save()
+        self.assertEqual(len(self.read(self.day, self.day)), 2 * len(TRADITION_LABELS))
+        for key in TRADITION_LABELS:
+            with self.subTest(key=key), self.assertNumQueries(1):
+                rows = self.read(self.day, self.day, tradition=f' {key.upper()} ')
+                self.assertEqual([row['slug'] for row in rows], [key + '-span', key])
+
+    def test_summary_contract_and_one_kathmandu_date_for_entire_response(self):
+        span = self.festival(
+            'span', self.day, self.day + timedelta(days=2), tradition='kirat',
+            image='festivals/sample.png', is_featured=True, is_national_holiday=True,
+            bs_end_year=2083, bs_end_month=9, bs_end_day=11,
+        )
+        span.save()
+        tomorrow = self.day + timedelta(days=1)
+        self.festival('point', tomorrow).save()
+        midnight = datetime(2026, 12, 24, 18, 15, tzinfo=dt_timezone.utc)
+        with patch('django.utils.timezone.now', return_value=midnight - timedelta(seconds=1)):
+            self.assertEqual([r['days_until'] for r in self.read(tomorrow, tomorrow)], [0, 1])
+        with patch('django.utils.timezone.now', return_value=midnight), patch(
+            'django.utils.timezone.localdate', wraps=timezone.localdate,
+        ) as clock:
+            ongoing, point = self.read(tomorrow, tomorrow)
+            clock.assert_called_once()
+        self.assertEqual(ongoing, {
+            'id': span.pk, 'slug': 'span', 'name_en': 'span', 'name_ne': 'चाड', 'tradition': 'kirat',
+            'tradition_label_en': 'Kirat', 'tradition_label_ne': 'किरात',
+            'date_start': '2026-12-24', 'date_end': '2026-12-26',
+            'bs_year': 2083, 'bs_month': 9, 'bs_day': 9,
+            'bs_end_year': 2083, 'bs_end_month': 9, 'bs_end_day': 11,
+            'date_ad': '2026-12-24 – 2026-12-26',
+            'date_bs': {'en': '2083 Poush 9 – 2083 Poush 11', 'ne': '२०८३ पुष ९ – २०८३ पुष ११'},
+            'image': 'http://testserver/media/festivals/sample.png',
+            'is_national_holiday': True, 'is_featured': True, 'days_until': -1,
+        })
+        self.assertEqual(point['days_until'], 0)
+        for field in ('date_end', 'bs_end_year', 'bs_end_month', 'bs_end_day', 'image'):
+            self.assertIsNone(point[field])
+
+    def test_public_and_authenticated_reads_only(self):
+        self.festival('public', self.day).save()
+        before = list(Festival.objects.values())
+        params = {'from': self.day, 'through': self.day}
+        self.assertEqual(self.client.head(self.url, params).status_code, 200)
+        self.assertEqual(set(self.client.options(self.url)['Allow'].split(', ')), {'GET', 'HEAD', 'OPTIONS'})
+        self.assertEqual(self.client.get(self.url, params, HTTP_AUTHORIZATION='Bearer invalid').status_code, 401)
+        for role in [None, *User.Role.values]:
+            with self.subTest(role=role):
+                if role:
+                    user = User.objects.create_user(username=role, email=f'{role}@example.invalid', role=role)
+                    self.client.credentials(HTTP_AUTHORIZATION='Bearer ' + issue_pair(user)['access'])
+                # One festival SELECT, plus the account revision check for supplied tokens.
+                with self.assertNumQueries(2 if role else 1):
+                    self.assertEqual([row['slug'] for row in self.read(self.day, self.day)], ['public'])
+                for method in ('post', 'put', 'patch', 'delete'):
+                    response = getattr(self.client, method)(self.url, {'slug': 'edited'}, format='json')
+                    self.assertEqual(response.status_code, 405)
+        self.assertEqual(list(Festival.objects.values()), before)
+
+    def test_existing_throttles_are_applied(self):
+        params = {'from': self.day, 'through': self.day}
+        with patch.object(AnonRateThrottle, 'allow_request', return_value=False), patch.object(
+            AnonRateThrottle, 'wait', return_value=1,
+        ):
+            self.assertEqual(self.client.get(self.url, params).status_code, 429)
+        self.client.force_authenticate(User.objects.create_user(username='reader', email='reader@example.invalid'))
+        with patch.object(UserRateThrottle, 'allow_request', return_value=False), patch.object(
+            UserRateThrottle, 'wait', return_value=1,
+        ):
+            self.assertEqual(self.client.get(self.url, params).status_code, 429)
+
+    def test_malformed_legacy_rows_fail_closed_without_repairs(self):
+        self.festival('valid', self.day).save()
+        bad = self.festival('bad', self.day, self.day - timedelta(days=1))
+        bad.save()
+        for changes in ({}, {'date_end': None, 'bs_month': 13}):
+            if changes:
+                Festival.objects.filter(pk=bad.pk).update(**changes)
+            before = Festival.objects.values().get(pk=bad.pk)
+            with self.assertLogs('apps.festivals.views', level='ERROR'):
+                response = self.client.get(self.url, {'from': self.day, 'through': self.day})
+            self.assertEqual(response.status_code, 500)
+            self.assertEqual(response.json(), {
+                'code': 'calendar_data_unavailable', 'detail': 'Complete calendar data unavailable.',
+            })
+            self.assertEqual(Festival.objects.values().get(pk=bad.pk), before)
+
+    def test_capacity_is_checked_before_serialization_in_one_bounded_query(self):
+        Festival.objects.bulk_create([self.festival(f'point-{n}', self.day) for n in range(256)])
+        with self.assertNumQueries(1):
+            rows = self.read(self.day, self.day)
+        self.assertEqual([row['slug'] for row in rows], [f'point-{n}' for n in range(256)])
+        self.festival('extra', self.day, tradition='bon').save()
+        with patch('apps.festivals.views.FestivalListSerializer') as serializer, self.assertNumQueries(1) as sql:
+            response = self.client.get(self.url, {'from': self.day, 'through': self.day})
+            serializer.assert_not_called()
+        self.assertIn('LIMIT 257', sql[0]['sql'])
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()['code'], 'result_limit_exceeded')
+        self.assertEqual(set(response.json()), {'code', 'detail'})
+        self.assertEqual(len(self.read(self.day, self.day, tradition='hinduism')), 256)
+
+    def test_6480_overlaps_against_enumerated_day_sets(self):
+        # Nine distinct tradition partitions keep each HTTP request below the cap.
+        traditions = iter(TRADITION_LABELS)
+        cases = included = earlier = 0
+        for first in (date(2026, 12, 13), date(2024, 2, 29), date(2027, 1, 1)):
+            for lengths in ((None, 1), (2, 7), (42, 80)):
+                key = next(traditions)
+                events = []
+                days_by_slug = {}
+                for offset in range(-70, 50):
+                    start = first + timedelta(days=offset)
+                    for length in lengths:
+                        slug = f'{key}-{offset}-{length}'
+                        days = {start + timedelta(days=n) for n in range(length or 1)}
+                        days_by_slug[slug] = days
+                        events.append(self.festival(slug, start, max(days) if length else None, tradition=key))
+                Festival.objects.bulk_create(events)
+                for width in (1, 35, 42):
+                    window = {first + timedelta(days=n) for n in range(width)}
+                    expected = [slug for slug, days in days_by_slug.items() if window & days]
+                    rows = self.read(first, max(window), tradition=key)
+                    self.assertCountEqual([row['slug'] for row in rows], expected)
+                    cases += len(events)
+                    included += len(rows)
+                    earlier += sum(row['date_start'] < first.isoformat() for row in rows)
+        self.assertEqual((cases, included, earlier), (6480, 2466, 1062))
 
 
 class LifeRitualAPITests(APITestCase):

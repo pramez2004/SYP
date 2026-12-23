@@ -1,7 +1,12 @@
-from django.db import transaction
+import logging
+import re
+from datetime import date
+
+from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import filters, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -41,6 +46,60 @@ from .serializers import (
 
 _ASCII_BS_DIGITS = str.maketrans('०१२३४५६७८९', '0123456789')
 _BS_RANGE = Q(bs_end_year__gt=0, bs_end_month__gt=0, bs_end_day__gt=0)
+_CALENDAR_RESULT_LIMIT = 256
+logger = logging.getLogger(__name__)
+
+
+def _calendar_boundary(params, field):
+    if field not in params:
+        raise ValidationError({'field': field, 'code': 'missing', 'detail': 'A date is required.'})
+    raw = params[field]
+    try:
+        if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', raw):
+            raise ValueError
+        value = date.fromisoformat(raw)
+    except ValueError:
+        raise ValidationError({
+            'field': field, 'code': 'invalid_date', 'detail': 'Use a valid YYYY-MM-DD date.',
+        }) from None
+    if not 1900 <= value.year <= 2100:
+        raise ValidationError({
+            'field': field, 'code': 'unsupported_year', 'detail': 'Choose a year from 1900 to 2100.',
+        })
+    return value
+
+
+def _calendar_range_params(params):
+    # DRF negotiates the renderer before dispatch. Reject all unrelated list filters.
+    for field, values in params.lists():
+        if field not in ('from', 'through', 'tradition', 'format'):
+            raise ValidationError({
+                'field': 'query', 'code': 'unknown_parameter', 'detail': 'Unsupported query parameter.',
+            })
+        if len(values) != 1:
+            raise ValidationError({
+                'field': field, 'code': 'repeated', 'detail': 'Supply this parameter only once.',
+            })
+
+    first = _calendar_boundary(params, 'from')
+    last = _calendar_boundary(params, 'through')
+    if last < first:
+        raise ValidationError({
+            'field': 'through', 'code': 'reversed_range', 'detail': 'End cannot precede start.',
+        })
+    if (last - first).days >= 42:
+        raise ValidationError({
+            'field': 'through', 'code': 'range_too_long', 'detail': 'Choose at most 42 days.',
+        })
+
+    tradition = params.get('tradition')
+    if tradition is not None:
+        if len(tradition) > 20 or tradition.strip().lower() not in TRADITION_LABELS:
+            raise ValidationError({
+                'field': 'tradition', 'code': 'invalid_tradition', 'detail': 'Choose a supported tradition.',
+            })
+        tradition = tradition.strip().lower()
+    return first, last, tradition
 
 
 def _festival_search_labels_and_dates(token):
@@ -87,6 +146,7 @@ class FestivalViewSet(viewsets.ModelViewSet):
     GET  /api/festivals/upcoming/           — Upcoming festivals
     GET  /api/festivals/today/              — Today's festival(s)
     GET  /api/festivals/calendar/           — Calendar view (?year=YYYY&month=M)
+    GET  /api/festivals/calendar/range/     — Inclusive overlaps (?from=YYYY-MM-DD&through=YYYY-MM-DD)
     """
 
     queryset = Festival.objects.all()
@@ -196,6 +256,56 @@ class FestivalViewSet(viewsets.ModelViewSet):
 
         serializer = FestivalListSerializer(festivals, many=True, context={'request': request})
         return Response(serializer.data)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter('from', date, required=True),
+            OpenApiParameter('through', date, required=True),
+            OpenApiParameter('tradition', str, enum=list(TRADITION_LABELS)),
+        ],
+        responses={
+            200: FestivalListSerializer(many=True),
+            400: OpenApiResponse(description='Invalid query. Returns field, code and detail.'),
+            422: OpenApiResponse(description='Over 256 results. No partial data returned.'),
+            500: OpenApiResponse(description='Complete calendar data unavailable.'),
+        },
+    )
+    @action(detail=False, methods=['get'], url_path='calendar/range', pagination_class=None, filter_backends=[])
+    def calendar_range(self, request, format=None):
+        """Return overlapping festivals by start then ID, including both endpoints.
+
+        Supply each parameter once. Use ASCII YYYY-MM-DD (1900–2100), 1–42 dates.
+        Optional tradition is trimmed and lowercased (20 characters before trimming).
+        No other filters are accepted. DRF format negotiation applies.
+        """
+        first, last, tradition = _calendar_range_params(request.query_params)
+        # Visible starts include single days and expose reversed legacy rows.
+        # Earlier starts must have an explicit end reaching the first visible day.
+        matches = Festival.objects.filter(
+            Q(date_start__gte=first) | Q(date_end__gte=first), date_start__lte=last,
+        ).defer('description_en', 'description_ne', 'significance_en', 'significance_ne', 'banner')
+        if tradition:
+            matches = matches.filter(tradition=tradition)
+
+        try:
+            rows = list(matches.order_by('date_start', 'pk')[:_CALENDAR_RESULT_LIMIT + 1])
+            if len(rows) > _CALENDAR_RESULT_LIMIT:
+                return Response({
+                    'code': 'result_limit_exceeded',
+                    'detail': 'More than 256 festivals match. Narrow the dates or select a tradition.',
+                }, status=status.HTTP_422_UNPROCESSABLE_ENTITY)
+            if any(row.date_end and row.date_end < row.date_start for row in rows):
+                raise ValueError('Reversed festival dates')
+            data = FestivalListSerializer(
+                rows, many=True, context={'request': request, 'calendar_today': timezone.localdate()},
+            ).data
+        except (DatabaseError, ValueError, KeyError, TypeError, OverflowError) as exc:
+            # Never expose stored values or return a misleading subset.
+            logger.error('Calendar range read failed (%s)', type(exc).__name__)
+            return Response({
+                'code': 'calendar_data_unavailable', 'detail': 'Complete calendar data unavailable.',
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response(data)
 
     @action(detail=True, methods=['get'], permission_classes=[permissions.AllowAny])
     def rituals(self, request, slug=None):
