@@ -428,7 +428,7 @@ class TrackedCelebration(models.Model):
         has_priest = has_pandit_booking or bool(self.priest_arranged)
         needs_pandit = bool(self.life_ritual and self.life_ritual.needs_pandit)
         package_ordered = bool(self.is_package_ordered)
-        final_fresh_done = bool(self.final_check_done) or (package_ordered and days <= 1)
+        final_fresh_done = bool(self.final_check_done)
 
         def _status(completed, due_days_before):
             if completed:

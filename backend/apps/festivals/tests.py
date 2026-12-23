@@ -4,6 +4,8 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
@@ -1174,8 +1176,8 @@ class TrackedCelebrationAPITests(APITestCase):
         self.assertEqual(kalash_cart.quantity, 1)
         self.assertEqual(sagun_cart.quantity, 4)
 
-
-    def test_toggling_priest_arranged_and_final_check_done_reaches_100_readiness(self):
+    @patch('django.utils.timezone.now', return_value=datetime(2026, 12, 22, 18, 15, tzinfo=dt_timezone.utc))
+    def test_toggling_priest_arranged_and_final_check_done_reaches_100_readiness(self, _now):
         self.client.force_authenticate(user=self.user_a)
         list_url = reverse('festivals:tracked-celebration-list-create')
         create_res = self.client.post(
@@ -1217,6 +1219,7 @@ class TrackedCelebrationAPITests(APITestCase):
         )
         self.assertEqual(res_step3.status_code, status.HTTP_200_OK)
         self.assertEqual(res_step3.data['readiness_percent'], 75)
+        self.assertFalse(res_step3.data['final_check_done'])
 
         res_step4 = self.client.patch(
             detail_url,
@@ -1228,3 +1231,83 @@ class TrackedCelebrationAPITests(APITestCase):
         self.assertTrue(res_step4.data['final_check_done'])
         self.assertEqual(res_step4.data['readiness_percent'], 100)
         self.assertTrue(all(m['completed'] for m in res_step4.data['milestones']))
+
+    def _ordered_celebration_url(self):
+        self.client.force_authenticate(user=self.user_a)
+        celebration = TrackedCelebration.objects.create(
+            user=self.user_a,
+            festival=self.fest_19,
+            planned_items=[{'product_id': self.prod_kalash.pk, 'quantity': 1}],
+            priest_arranged=True,
+            is_package_ordered=True,
+        )
+        return reverse('festivals:tracked-celebration-detail', kwargs={'pk': celebration.pk})
+
+    def test_final_check_deadline_changes_without_completing_at_kathmandu_midnight(self):
+        detail_url = self._ordered_celebration_url()
+        list_url = reverse('festivals:tracked-celebration-list-create')
+        cases = (
+            (datetime(2026, 12, 17, 12), 7, 'upcoming'),
+            (datetime(2026, 12, 22, 18, 14, 59), 2, 'upcoming'),
+            (datetime(2026, 12, 22, 18, 15), 1, 'due_now'),
+            (datetime(2026, 12, 24, 12), 0, 'due_now'),
+            (datetime(2026, 12, 25, 12), -1, 'overdue'),
+            (datetime(2027, 12, 24, 12), -365, 'overdue'),
+        )
+        for instant, days, expected_status in cases:
+            now = instant.replace(tzinfo=dt_timezone.utc)
+            with self.subTest(now=now), patch('django.utils.timezone.now', return_value=now):
+                self.assertEqual(timezone.localdate(), self.fest_19.date_start - timedelta(days=days))
+                with CaptureQueriesContext(connection) as queries:
+                    detail = self.client.get(detail_url)
+                    listing = self.client.get(list_url)
+                for query in queries:
+                    self.assertNotRegex(query['sql'], r'(?i)^\s*(INSERT|UPDATE|DELETE)\b')
+                self.assertEqual(detail.status_code, status.HTTP_200_OK)
+                self.assertEqual(listing.status_code, status.HTTP_200_OK)
+                self.assertEqual(listing.data, [detail.data])
+                self.assertEqual(detail.data['days_remaining'], days)
+                self.assertFalse(detail.data['final_check_done'])
+                stored = TrackedCelebration.objects.get(pk=detail.data['id'])
+                self.assertFalse(stored.final_check_done)
+                self.assertEqual(
+                    stored.get_milestones_and_readiness(),
+                    (detail.data['milestones'], detail.data['readiness_percent']),
+                )
+                self.assertEqual(detail.data['readiness_percent'], 75)
+                final = next(m for m in detail.data['milestones'] if m['key'] == 'final_fresh_check')
+                self.assertFalse(final['completed'])
+                self.assertEqual(final['status'], expected_status)
+
+    @patch('django.utils.timezone.now', return_value=datetime(2026, 12, 25, 12, tzinfo=dt_timezone.utc))
+    def test_overdue_final_check_is_reversible_and_independent_of_package_order(self, _now):
+        detail_url = self._ordered_celebration_url()
+        # Repeat confirmation, toggle ordering with each final state, and undo confirmation.
+        for changes, ordered, confirmed, readiness in (
+            ({'final_check_done': True}, True, True, 100),
+            ({'final_check_done': True}, True, True, 100),
+            ({'is_package_ordered': False}, False, True, 75),
+            ({'is_package_ordered': True}, True, True, 100),
+            ({'final_check_done': False}, True, False, 75),
+            ({'final_check_done': False}, True, False, 75),
+            ({'is_package_ordered': False}, False, False, 50),
+            ({'is_package_ordered': True}, True, False, 75),
+        ):
+            with self.subTest(changes=changes, confirmed=confirmed):
+                with CaptureQueriesContext(connection) as queries:
+                    response = self.client.patch(detail_url, changes, format='json')
+                for query in queries:
+                    sql = query['sql'].lstrip()
+                    if sql.upper().startswith(('INSERT', 'UPDATE', 'DELETE')):
+                        self.assertTrue(sql.startswith(f'UPDATE "{TrackedCelebration._meta.db_table}" '))
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                data = response.data
+                stored = TrackedCelebration.objects.get(pk=data['id'])
+                self.assertIs(stored.final_check_done, confirmed)
+                self.assertIs(stored.is_package_ordered, ordered)
+                self.assertIs(data['final_check_done'], confirmed)
+                self.assertEqual(data['readiness_percent'], readiness)
+                self.assertEqual(stored.get_milestones_and_readiness(), (data['milestones'], readiness))
+                final = next(m for m in data['milestones'] if m['key'] == 'final_fresh_check')
+                self.assertIs(final['completed'], confirmed)
+                self.assertEqual(final['status'], 'completed' if confirmed else 'overdue')
