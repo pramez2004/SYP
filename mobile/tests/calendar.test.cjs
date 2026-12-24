@@ -5,7 +5,7 @@ const path = require('node:path');
 const ts = require('typescript');
 
 function load(file, imports = {}, globals = {}) {
-  const source = readFileSync(path.join(__dirname, '../src', file + (file.startsWith('screens/') ? '.tsx' : '.ts')), 'utf8');
+  const source = readFileSync(path.join(__dirname, '../src', file + (file.startsWith('screens/') || file.endsWith('/MonthGrid') ? '.tsx' : '.ts')), 'utf8');
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   });
@@ -370,33 +370,50 @@ test('CalendarScreen refreshes cached grid and keeps explicit selections across 
     },
     useCallback: fn => fn,
     useEffect() {},
-    useRef: current => ({ current }),
+    useRef(current) {
+      const i = index++;
+      return slots[i] ??= { current };
+    },
   };
-  const colors = {};
-  const theme = new Proxy({}, { get: () => ({}) });
-  const screen = load('screens/CalendarScreen', {
+  const controls = { Action: 'Action', Flower: 'Flower', useInk: () => ({}) };
+  const native = { StyleSheet: { create: s => s }, useWindowDimensions: () => ({ width: 402, fontScale: 1 }) };
+  const modules = {
     react: { default: react, ...react },
-    'react-native': { StyleSheet: { create: s => s } },
-    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
-    '../utils/bsCalendar': utils, '../utils/dateUtils': dates,
+    'react-native': native,
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ left: 0, right: 0, top: 0 }) },
+    '../utils/bsCalendar': utils,
+    '../utils/calendarRange': load('utils/calendarRange', { './bsCalendar': utils }),
     '../hooks/useKathmanduToday': { useKathmanduToday: () => today },
-    '../context/LanguageContext': { useLanguage: () => ({ t: theme, language: 'en' }) },
-    '../context/ThemeContext': { useTheme: () => ({ colors }) },
-    '../constants/theme': theme, '../services/festivalService': {}, '../utils/errorMessages': {},
-    '../components/ui': {}, '../components/festivals/TraditionFilterBar': {},
-    '../components/festivals/FestivalListCard': {}, '../components/festivals/FestivalSkeletons': {},
-  }).default;
+    '../hooks/useFestivalRange': { useFestivalRange: () => ({ byDate: new Map(), festivals: [], status: 'ready' }) },
+    '../context/LanguageContext': { useLanguage: () => ({ t: load('i18n/en').en, language: 'en' }) },
+    '../components/calendar/CalendarToolbar': { CalendarToolbar: 'Toolbar' },
+    '../components/calendar/Controls': controls,
+    '../components/calendar/Agenda': { Agenda: 'Agenda' },
+    '../components/calendar/Festivals': {},
+    '../components/calendar/format': load('components/calendar/format', { '../../utils/bsCalendar': utils }),
+    '../components/calendar/MonthGrid': load('components/calendar/MonthGrid', {
+      react: { default: react, ...react }, 'react-native': native, '../../utils/bsCalendar': utils,
+      '../ui/AppIcon': {}, './Controls': controls,
+    }),
+  };
+  const screen = load('screens/CalendarScreen', modules).default;
+  let toolbar;
   function render(selected) {
     index = 0;
     const cells = [];
     function visit(element) {
       if (Array.isArray(element)) return element.forEach(visit);
       if (!element || typeof element !== 'object') return;
-      if (element.onPressDay) cells.push(element);
-      visit(element.ListHeaderComponent);
+      if (element.type === 'Toolbar') toolbar = element;
+      if (typeof element.type === 'function') return visit(element.type(element));
+      if (element.testID?.startsWith('day-')) {
+        const adDate = element.testID.slice(4);
+        cells.push({ adDate, bsYear: calendar.adToBs(adDate).year, isSelected: element.selected,
+          isToday: element.accessibilityLabel.startsWith('Today, '), onPressDay: element.onPress });
+      }
       visit(element.children);
     }
-    visit(screen({ navigation: {} }));
+    visit(screen());
     assert.deepEqual(cells.filter(c => c.isToday).map(c => c.adDate), [today]);
     assert.deepEqual(cells.filter(c => c.isSelected).map(c => c.adDate), [selected]);
     return cells.find(c => c.isSelected);
@@ -411,6 +428,32 @@ test('CalendarScreen refreshes cached grid and keeps explicit selections across 
   render(today);
   today = '2026-04-14';
   assert.equal(render(today).bsYear, 2083);
+  toolbar.changeView(true);
+  renderAgenda();
+  function renderAgenda() {
+    index = 0;
+    const body = screen().children[1];
+    const section = body.children.find(child => child?.children?.some(e => e?.type === 'Agenda'));
+    const agenda = section.children.find(child => child?.type === 'Agenda');
+    assert.equal(agenda.selected, today);
+    const offsets = [];
+    body.ref.current = { scrollTo: ({ y }) => offsets.push(y) };
+    agenda.position(agenda.request, 205);
+    agenda.position(agenda.request, 400);
+    assert.deepEqual(offsets, [205], 'position only once for this intent');
+    agenda.setOnly(true);
+    index = 0;
+    const updated = screen().children[1];
+    const next = updated.children.flatMap(c => c?.children ?? []).find(c => c?.type === 'Agenda');
+    updated.onScrollBeginDrag();
+    next.position(next.request, 510);
+    assert.deepEqual(offsets, [205], 'a drag cancels a pending position');
+    next.select('2026-04-15');
+  }
+  toolbar.changeView(false);
+  render('2026-04-15');
+  toolbar.today();
+  render(today);
 });
 
 test('EN/NE cached seller alerts stop counting at the start without declaring a span ended', () => {
