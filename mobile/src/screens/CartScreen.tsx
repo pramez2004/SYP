@@ -82,6 +82,7 @@ import {
   persistCheckoutIntent,
   resolveCheckoutIntent,
   reviewedCheckout,
+  sameCheckoutIntent,
   type CheckoutIntent,
   type CheckoutJournal,
 } from '../utils/checkoutRecovery';
@@ -117,6 +118,13 @@ interface ActivePayment extends PaymentRecoveryRecord {
 }
 
 type PaymentOperation = 'checkout' | 'recover' | 'discard' | 'continue' | 'verify' | 'resume' | 'cancel';
+
+type CheckoutReview = Readonly<{
+  intent: CheckoutIntent;
+  payload: Readonly<CheckoutPayload>;
+  total: string;
+  pickupShops: readonly string[];
+}>;
 
 function normalizeNepalPhoneDigits(raw?: string): string {
   const digits = (raw || '').replace(/\D/g, '');
@@ -169,12 +177,22 @@ function CartForAccount({ navigation }: { navigation: any }) {
   const [checkoutJournal, setCheckoutJournal] = useState<CheckoutJournal | null>(null);
   const [checkoutStorageError, setCheckoutStorageError] = useState(false);
   const [checkoutNotice, setCheckoutNotice] = useState('');
+  const [previousCheckoutNotice, setPreviousCheckoutNotice] = useState('');
   const [recoveredCheckout, setRecoveredCheckout] = useState<CheckoutResponse | null>(null);
+  const [unpersistedCheckoutResult, setUnpersistedCheckoutResult] = useState<CheckoutResponse | null>(null);
+  const [checkoutReview, setCheckoutReview] = useState<CheckoutReview | null>(null);
   const checkoutHeading = useRef<React.ComponentRef<typeof Text>>(null);
+  const reviewHeading = useRef<React.ComponentRef<typeof Text>>(null);
+  const checkoutTotalLabel = useRef<React.ComponentRef<typeof Text>>(null);
   const cartReadVersion = useRef(0);
   const cartRevisionRef = useRef('');
   const checkoutJournalRef = useRef<CheckoutJournal | null>(null);
-  const confirmedCheckoutForm = useRef<{ intent: CheckoutIntent; payload: CheckoutPayload } | null>(null);
+  const confirmedCheckoutForm = useRef<CheckoutReview | null>(null);
+  const reviewRef = useRef<CheckoutReview | null>(null);
+  const discardConfirmation = useRef<object | null>(null);
+  const journalReading = useRef(false);
+  const journalFailed = useRef(false);
+  const cartWriting = useRef(false);
 
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -234,6 +252,12 @@ function CartForAccount({ navigation }: { navigation: any }) {
   );
 
   const sessionIsCurrent = useCallback(() => mounted.current && isAuthSessionCurrent(authSession), [authSession]);
+
+  function cartWritesBlocked() {
+    return !sessionIsCurrent() || !navigation.isFocused() || appStateRef.current !== 'active' ||
+      !checkoutJournalRef.current || journalFailed.current || journalReading.current ||
+      Boolean(checkoutJournalRef.current.pending || reviewRef.current || operationRef.current || cartWriting.current);
+  }
 
   const loadCart = useCallback(async () => {
     if (!sessionIsCurrent()) return;
@@ -312,82 +336,69 @@ function CartForAccount({ navigation }: { navigation: any }) {
       ? t.cart.landmarkRequired
       : '';
 
-  const handleUpdateQty = async (item: CartItem, nextQty: number) => {
-    if (nextQty < 1 || nextQty > item.product_detail.stock) {
-      return;
-    }
+  async function mutateCart(write: () => Promise<unknown>) {
+    if (cartWritesBlocked()) return;
+    cartWriting.current = true;
+    cartRevisionRef.current = '';
     setActionError('');
-    setMutatingId(item.id);
     try {
-      await updateCartItemQuantity(item.id, nextQty, authSession);
-      await loadCart();
+      await write();
     } catch (error) {
-      setActionError(
-        extractReadableError(error, t.common.error, t.common.networkError),
-      );
+      if (sessionIsCurrent()) setActionError(extractReadableError(error, t.common.error, t.common.networkError));
     } finally {
-      setMutatingId(null);
+      await loadCart();
+      cartWriting.current = false;
+      if (sessionIsCurrent()) {
+        setMutatingId(null);
+        setAddingRecId(null);
+      }
     }
+  }
+
+  const handleUpdateQty = (item: CartItem, nextQty: number) => {
+    if (nextQty < 1 || nextQty > item.product_detail.stock) return;
+    void mutateCart(() => {
+      setMutatingId(item.id);
+      return updateCartItemQuantity(item.id, nextQty, authSession);
+    });
   };
 
-  const handleRemoveItem = async (item: CartItem) => {
-    setActionError('');
-    setMutatingId(item.id);
-    try {
-      await removeCartItem(item.id, authSession);
-      await loadCart();
-    } catch (error) {
-      setActionError(
-        extractReadableError(error, t.common.error, t.common.networkError),
-      );
-    } finally {
-      setMutatingId(null);
-    }
+  const handleRemoveItem = (item: CartItem) => {
+    void mutateCart(() => {
+      setMutatingId(item.id);
+      return removeCartItem(item.id, authSession);
+    });
   };
 
   const handleClearCart = () => {
+    if (cartWritesBlocked()) return;
+    const focus = focusVersion.current;
     Alert.alert(t.cart.clearConfirmTitle, t.cart.clearConfirmMessage, [
       { text: t.common.cancel, style: 'cancel' },
       {
         text: t.cart.clearCart,
         style: 'destructive',
-        onPress: async () => {
-          setActionError('');
-          try {
-            await clearCart(authSession);
-            await loadCart();
-          } catch (error) {
-            setActionError(
-              extractReadableError(error, t.common.error, t.common.networkError),
-            );
-          }
+        onPress: () => {
+          if (focusVersion.current === focus) void mutateCart(() => clearCart(authSession));
         },
       },
     ]);
   };
 
-  const handleAddRecommendedProduct = async (recProduct: Product) => {
-    if (!recProduct.is_available || recProduct.stock <= 0 || addingRecId !== null) {
-      return;
-    }
-    setActionError('');
-    setAddingRecId(recProduct.id);
-    try {
-      await addToCart({ product: recProduct.id, quantity: 1 }, authSession);
-      await loadCart();
-    } catch (error) {
-      setActionError(
-        extractReadableError(error, t.common.error, t.common.networkError),
-      );
-    } finally {
-      setAddingRecId(null);
-    }
+  const handleAddRecommendedProduct = (recProduct: Product) => {
+    if (!recProduct.is_available || recProduct.stock <= 0) return;
+    void mutateCart(() => {
+      setAddingRecId(recProduct.id);
+      return addToCart({ product: recProduct.id, quantity: 1 }, authSession);
+    });
   };
 
   useLayoutEffect(() => {
     mounted.current = true;
     const unsubscribe = navigation.addListener('blur', () => {
       focusVersion.current += 1;
+      closeCheckoutReview();
+      discardConfirmation.current = null;
       const current = activePaymentRef.current;
       if (current && current.verifiedState !== 'unknown') {
         displayPayment({...current, verifiedState: 'unknown'});
@@ -434,7 +445,8 @@ function CartForAccount({ navigation }: { navigation: any }) {
 
   function beginPaymentOperation(kind: PaymentOperation) {
     if (!storageKey || !sessionIsCurrent() || appStateRef.current !== 'active' ||
-        !navigation.isFocused() || operationRef.current) return null;
+        !navigation.isFocused() || operationRef.current || cartWriting.current ||
+        reviewRef.current || discardConfirmation.current) return null;
     const token = {};
     operationRef.current = token;
     const focus = focusVersion.current;
@@ -646,17 +658,31 @@ function CartForAccount({ navigation }: { navigation: any }) {
 
   const updateCheckoutJournal = useCallback((journal: CheckoutJournal) => {
     checkoutJournalRef.current = journal;
+    journalFailed.current = false;
     setCheckoutJournal(journal);
     setCheckoutStorageError(false);
   }, []);
 
+  function reportCheckoutStorageError() {
+    if (!sessionIsCurrent()) return;
+    journalFailed.current = true;
+    setCheckoutStorageError(true);
+  }
+
   const loadJournal = useCallback(async () => {
-    if (!user) return;
+    if (!user || !sessionIsCurrent() || operationRef.current || journalReading.current) return;
+    journalReading.current = true;
     try {
       const journal = await loadCheckoutJournal(user.id, sessionIsCurrent);
-      if (sessionIsCurrent()) updateCheckoutJournal(journal);
+      if (sessionIsCurrent()) {
+        const original = confirmedCheckoutForm.current;
+        if (original && !sameCheckoutIntent(journal.pending, original.intent)) confirmedCheckoutForm.current = null;
+        updateCheckoutJournal(journal);
+      }
     } catch {
-      if (sessionIsCurrent()) setCheckoutStorageError(true);
+      reportCheckoutStorageError();
+    } finally {
+      journalReading.current = false;
     }
   }, [sessionIsCurrent, updateCheckoutJournal, user?.id]);
 
@@ -666,7 +692,11 @@ function CartForAccount({ navigation }: { navigation: any }) {
 
   function checkoutError(error: unknown) {
     const reply = axios.isAxiosError(error) ? error.response : undefined;
-    return { status: reply?.status, code: reply?.data?.code, winner: reply?.data?.checkout_key };
+    return {
+      status: reply?.status,
+      code: reply?.status === 409 ? reply.data?.code : undefined,
+      winner: reply?.data?.checkout_key,
+    };
   }
 
   function requireMatchingCheckout(response: CheckoutResponse, key: string, allowAlternate = false) {
@@ -698,7 +728,8 @@ function CartForAccount({ navigation }: { navigation: any }) {
   async function rememberCheckoutResult(response: CheckoutResponse, isCurrent: () => boolean) {
     if (!isCurrent()) return;
     setRecoveredCheckout(response);
-    setCheckoutNotice('');
+    if (!checkoutJournalRef.current?.pending) setCheckoutNotice('');
+    setPreviousCheckoutNotice('');
     const payment = checkoutPayment(response);
     if (!payment || !payment.receiptConfirmed) return;
     if (!confirmedReceiptsRef.current.has(payment.transactionUuid)) {
@@ -710,45 +741,58 @@ function CartForAccount({ navigation }: { navigation: any }) {
   async function finishCheckoutIntent(
     intent: CheckoutIntent, response: CheckoutResponse | null, isCurrent: () => boolean,
   ) {
-    if (!user || !isCurrent()) return;
+    if (!user || !isCurrent() || !sameCheckoutIntent(checkoutJournalRef.current?.pending, intent)) return;
     const walletKey = response && response.payment_method !== 'cod' ? response.checkout_key : null;
     let saved: CheckoutJournal;
     try {
       saved = await resolveCheckoutIntent(user.id, intent, walletKey, isCurrent);
     } catch (error) {
-      if (isCurrent()) setCheckoutStorageError(true);
+      if (response && sessionIsCurrent()) setUnpersistedCheckoutResult(response);
+      reportCheckoutStorageError();
       throw error;
     }
-    if (!isCurrent()) return;
+    // A storage write can finish after blur. Reconcile durable state for the same account.
+    if (!sessionIsCurrent()) return;
     updateCheckoutJournal(saved);
+    setUnpersistedCheckoutResult(null);
+    setPreviousCheckoutNotice('');
     cartRevisionRef.current = '';
     confirmedCheckoutForm.current = null;
     void loadCart();
-    if (response) await rememberCheckoutResult(response, isCurrent);
+    if (response) await rememberCheckoutResult(response, sessionIsCurrent);
     else {
       setRecoveredCheckout(null);
       setCheckoutNotice(t.cart.checkoutDiscarded);
     }
   }
 
-  async function submitCheckoutIntent(intent: CheckoutIntent, payload: CheckoutPayload) {
-    if (!user || checkoutStorageError || !checkoutJournalRef.current ||
+  async function submitCheckoutIntent(review: CheckoutReview, retry = false) {
+    const { intent, payload } = review;
+    const journal = checkoutJournalRef.current;
+    if (!user || journalFailed.current || journalReading.current || !journal ||
+        cartRevisionRef.current !== intent.revision ||
+        (retry ? confirmedCheckoutForm.current !== review || !sameCheckoutIntent(journal.pending, intent)
+          : journal.pending !== null) ||
         (payload.payment_method !== 'cod' && paymentStorageState !== 'ready')) return;
     const operation = beginPaymentOperation('checkout');
     if (!operation) return;
     setCheckoutNotice('');
+    setPreviousCheckoutNotice('');
     setActionError('');
+    setRecoveredCheckout(null);
+    setUnpersistedCheckoutResult(null);
     try {
       let saved: CheckoutJournal;
       try {
-        saved = await persistCheckoutIntent(user.id, intent, operation.isCurrent);
+        saved = await persistCheckoutIntent(user.id, intent, operation.isCurrent, retry);
       } catch {
-        if (operation.isCurrent()) setCheckoutStorageError(true);
+        reportCheckoutStorageError();
         return;
       }
-      if (!operation.isCurrent()) return;
+      if (!sessionIsCurrent()) return;
+      confirmedCheckoutForm.current = review;
       updateCheckoutJournal(saved);
-      confirmedCheckoutForm.current = { intent, payload };
+      if (!operation.isCurrent() || cartRevisionRef.current !== intent.revision) return;
       const response = requireMatchingCheckout(await checkoutCart(intent, payload, authSession), intent.key);
       await finishCheckoutIntent(intent, response, operation.isCurrent);
       if (operation.isCurrent() && response.payment_method === 'cod') {
@@ -775,8 +819,10 @@ function CartForAccount({ navigation }: { navigation: any }) {
         void loadCart();
       } else if (code === 'checkout_key_conflict') {
         setCheckoutNotice(t.cart.checkoutDetailsChanged);
-      } else if (status === 400 || status === 503) {
-        setCheckoutNotice(extractReadableError(error, t.cart.checkoutUnknown, t.common.networkError));
+      } else if (status === 400) {
+        setCheckoutNotice(t.cart.checkoutRejected);
+      } else if (status === 503) {
+        setCheckoutNotice(t.cart.checkoutServiceUnavailable);
       } else {
         setCheckoutNotice(t.cart.checkoutUnknown);
       }
@@ -786,6 +832,7 @@ function CartForAccount({ navigation }: { navigation: any }) {
   }
 
   function handleCheckout() {
+    if (cartWritesBlocked()) return;
     setActionError('');
     setSubmittedOnce(true);
     setPhoneTouched(true);
@@ -797,57 +844,70 @@ function CartForAccount({ navigation }: { navigation: any }) {
       return;
     }
 
-    const storedIntent = checkoutJournalRef.current?.pending;
-    const intent = storedIntent ?? reviewedCheckout(cart.checkout_key, cart.cart_revision);
+    const intent = reviewedCheckout(cart.checkout_key, cart.cart_revision);
     if (!intent || cartRevisionRef.current !== intent.revision) {
-      setActionError(t.cart.checkoutCartChanged);
+      setActionError(t.cart.checkoutReviewChanged);
+      void loadCart();
       return;
     }
     const payload: CheckoutPayload = {
       recipient_name: cleanName,
       delivery_province: deliveryProvince,
       delivery_city: deliveryCity.trim(),
-      delivery_area: cleanArea,
-      delivery_landmark: cleanLandmark,
-      // Leave pickup to the server's stable default across language switches.
-      delivery_address: isDelivery ? `${cleanArea}, ${cleanLandmark}` : '',
+      ...(isDelivery ? {
+        delivery_area: cleanArea,
+        delivery_landmark: cleanLandmark,
+        delivery_address: `${cleanArea}, ${cleanLandmark}`,
+        address_label: addressLabel,
+      } : {}),
       delivery_phone: deliveryPhone,
-      address_label: addressLabel,
       fulfillment_type: fulfillmentType,
       payment_method: paymentMethod,
       customer_note: customerNote.trim(),
     };
-    const repeat = confirmedCheckoutForm.current;
-    const currentPayload = repeat?.intent.key === intent.key ? repeat.payload : payload;
     if (paymentMethod !== 'cod' && paymentStorageState !== 'ready') {
       setActionError(t.cart.paymentRecoveryStorageError);
       return;
     }
-    if (operationRef.current) return;
-    const reviewedFocus = focusVersion.current;
-    Alert.alert(
-      storedIntent ? t.cart.checkoutRetry : t.cart.checkoutConfirm,
-      storedIntent ? t.cart.checkoutRetryMessage : t.cart.checkoutConfirmMessage.replace(
-        '{total}', formatCurrencyNPR(cart.cart_total, t.marketplace.currencyPrefix, language),
-      ),
-      [
-        { text: t.common.cancel, style: 'cancel' },
-        {
-          text: storedIntent ? t.cart.checkoutRetry : t.cart.checkoutConfirm,
-          onPress: () => {
-            if (!sessionIsCurrent() || focusVersion.current !== reviewedFocus ||
-                cartRevisionRef.current !== intent.revision) return;
-            void submitCheckoutIntent(intent, currentPayload);
-          },
-        },
-      ],
-    );
+    const review: CheckoutReview = {
+      intent,
+      payload,
+      total: cart.cart_total,
+      pickupShops: isDelivery ? [] : [...new Set(cart.items.map(({ product_detail: product }) =>
+        [product.shop_name, localizeCity(product.shop_city, language)].filter(Boolean).join(' · '),
+      ).filter(Boolean))],
+    };
+    reviewRef.current = review;
+    setCheckoutReview(review);
+  }
+
+  function closeCheckoutReview() {
+    if (!reviewRef.current) return;
+    reviewRef.current = null;
+    setCheckoutReview(null);
+  }
+
+  function confirmCheckoutReview(review: CheckoutReview) {
+    if (reviewRef.current !== review || !sessionIsCurrent() || !navigation.isFocused() ||
+        appStateRef.current !== 'active') return;
+    if (cartRevisionRef.current !== review.intent.revision) {
+      closeCheckoutReview();
+      setActionError(t.cart.checkoutReviewChanged);
+      void loadCart();
+      return;
+    }
+    closeCheckoutReview();
+    return submitCheckoutIntent(review);
   }
 
   async function checkCheckoutStatus(key: string, pending?: CheckoutIntent) {
+    if (pending && (journalFailed.current || journalReading.current ||
+        key !== pending.key || !sameCheckoutIntent(checkoutJournalRef.current?.pending, pending))) return;
     const operation = beginPaymentOperation('recover');
     if (!operation) return;
-    setCheckoutNotice('');
+    if (pending) setPreviousCheckoutNotice('');
+    const setNotice = !pending && checkoutJournalRef.current?.pending ? setPreviousCheckoutNotice : setCheckoutNotice;
+    setNotice('');
     try {
       const response = requireMatchingCheckout(await getCheckout(key, authSession), key);
       if (pending) await finishCheckoutIntent(pending, response, operation.isCurrent);
@@ -862,7 +922,7 @@ function CartForAccount({ navigation }: { navigation: any }) {
           // Keep the local record for a later recovery attempt.
         }
       } else {
-        setCheckoutNotice(t.cart.checkoutUnknown);
+        setNotice(t.cart.checkoutUnknown);
       }
     } finally {
       operation.finish();
@@ -870,8 +930,11 @@ function CartForAccount({ navigation }: { navigation: any }) {
   }
 
   async function discardCheckoutIntent(intent: CheckoutIntent) {
+    if (journalFailed.current || journalReading.current ||
+        !sameCheckoutIntent(checkoutJournalRef.current?.pending, intent)) return;
     const operation = beginPaymentOperation('discard');
     if (!operation) return;
+    setPreviousCheckoutNotice('');
     try {
       const result = await discardCheckout(intent, authSession);
       const response = 'code' in result && result.code === 'checkout_abandoned'
@@ -885,21 +948,32 @@ function CartForAccount({ navigation }: { navigation: any }) {
   }
 
   function confirmDiscardCheckout(intent: CheckoutIntent) {
+    if (operationRef.current || discardConfirmation.current || journalFailed.current ||
+        journalReading.current || !sessionIsCurrent() || !navigation.isFocused() ||
+        !sameCheckoutIntent(checkoutJournalRef.current?.pending, intent)) return;
+    const token = {};
+    discardConfirmation.current = token;
     const reviewedFocus = focusVersion.current;
+    const close = () => {
+      if (discardConfirmation.current !== token) return false;
+      discardConfirmation.current = null;
+      return true;
+    };
     Alert.alert(t.cart.checkoutDiscard, t.cart.checkoutDiscardMessage, [
-      { text: t.common.cancel, style: 'cancel' },
+      { text: t.common.cancel, style: 'cancel', onPress: close },
       { text: t.cart.checkoutDiscard, style: 'destructive', onPress: () => {
-        if (focusVersion.current === reviewedFocus && checkoutJournalRef.current?.pending?.key === intent.key) {
+        if (close() && focusVersion.current === reviewedFocus) {
           void discardCheckoutIntent(intent);
         }
       } },
-    ]);
+    ], { cancelable: true, onDismiss: close });
   }
 
   async function continueCheckoutPayment(key: string) {
     const operation = beginPaymentOperation('continue');
     if (!operation) return;
-    setCheckoutNotice('');
+    const setNotice = checkoutJournalRef.current?.pending ? setPreviousCheckoutNotice : setCheckoutNotice;
+    setNotice('');
     try {
       let response = requireMatchingCheckout(await getCheckout(key, authSession), key);
       if (!operation.isCurrent()) return;
@@ -916,7 +990,7 @@ function CartForAccount({ navigation }: { navigation: any }) {
       }
       await rememberCheckoutResult(response, operation.isCurrent);
       if (operation.isCurrent() && setupFailed && response.payment_state === 'not_started') {
-        setCheckoutNotice(t.cart.checkoutPaymentUnavailable);
+        setNotice(t.cart.checkoutPaymentUnavailable);
       }
       if (!operation.isCurrent() || response.payment_state !== 'ready') return;
       const session = response.payment;
@@ -938,7 +1012,7 @@ function CartForAccount({ navigation }: { navigation: any }) {
         setPaymentModalNotice(t.cart.paymentOpenUrlFailed);
       }
     } catch {
-      if (operation.isCurrent()) setCheckoutNotice(t.cart.checkoutUnknown);
+      if (operation.isCurrent()) setNotice(t.cart.checkoutUnknown);
     } finally {
       operation.finish();
     }
@@ -1003,7 +1077,11 @@ function CartForAccount({ navigation }: { navigation: any }) {
     const subscription = AppState.addEventListener('change', (nextState) => {
       const wasBackgrounded = appStateRef.current === 'background' || appStateRef.current === 'inactive';
       appStateRef.current = nextState;
-      if (nextState === 'background' || nextState === 'inactive') focusVersion.current += 1;
+      if (nextState === 'background' || nextState === 'inactive') {
+        focusVersion.current += 1;
+        closeCheckoutReview();
+        discardConfirmation.current = null;
+      }
       if (wasBackgrounded && nextState === 'active') {
         if (activePaymentRef.current) {
           void recoveryHandlers.current.handleVerifyPayment();
@@ -1097,9 +1175,98 @@ function CartForAccount({ navigation }: { navigation: any }) {
   const hasPaymentOperation = paymentOperation !== null;
   const checkingOut = paymentOperation === 'checkout';
   const pendingIntent = checkoutJournal?.pending;
-  const recoveredPayment = recoveredCheckout ? checkoutPayment(recoveredCheckout) : null;
+  const originalReview = pendingIntent && confirmedCheckoutForm.current &&
+    sameCheckoutIntent(pendingIntent, confirmedCheckoutForm.current.intent)
+    ? confirmedCheckoutForm.current : null;
+  const canRetryCheckout = originalReview && originalReview.intent.revision === cart.cart_revision &&
+    (originalReview.payload.payment_method === 'cod' || paymentStorageState === 'ready');
+  const darkPrimary = isDark ? { backgroundColor: colors.primaryDark } : undefined;
+
+  function checkoutTerms(review: CheckoutReview) {
+    const { payload, pickupShops, total } = review;
+    const delivery = payload.fulfillment_type === 'delivery';
+    const rows = [
+      [t.cart.fulfillmentSectionTitle, delivery ? t.cart.fulfillmentDeliveryTitle : t.cart.fulfillmentPickupTitle],
+      [t.cart.recipientName, payload.recipient_name],
+      [t.cart.checkoutContactPhone, `${t.cart.phonePrefix} ${payload.delivery_phone}`],
+      ...(delivery ? [
+        [t.cart.checkoutDeliveryAddress, [payload.delivery_address, localizeCity(payload.delivery_city, language),
+          t.cart.provinceKoshi].filter(Boolean).join(', ')],
+        [t.cart.addressLabelTitle, payload.address_label === 'office' ? t.cart.addressOffice : t.cart.addressHome],
+        [t.cart.deliveryFeeLabel, t.cart.freeLabel],
+      ] : [
+        [t.cart.checkoutPickupShops, pickupShops.join('\n')],
+        [t.cart.checkoutContactRegion, [localizeCity(payload.delivery_city, language), t.cart.provinceKoshi].join(', ')],
+      ]),
+      [t.cart.paymentMethodLabel, getPaymentMethodLabel(payload.payment_method ?? 'cod')],
+      [t.cart.checkoutCustomerNote, payload.customer_note],
+      [t.cart.totalInclTaxLabel, formatCurrencyNPR(total, t.marketplace.currencyPrefix, language)],
+    ];
+    return (
+      <View style={styles.checkoutTerms}>
+        {rows.map(([label, value]) => value ? (
+          <View key={label} accessible accessibilityLabel={`${label}, ${value}`} style={styles.checkoutTerm}>
+            <Text style={styles.modalMessage}>{label}</Text>
+            <Text style={styles.checkoutTermValue}>{value}</Text>
+          </View>
+        ) : null)}
+      </View>
+    );
+  }
+
+  function focusText(ref: React.RefObject<React.ComponentRef<typeof Text> | null>) {
+    if (!sessionIsCurrent() || !navigation.isFocused()) return;
+    const target = findNodeHandle(ref.current);
+    if (target) AccessibilityInfo.setAccessibilityFocus(target);
+  }
+
+  function dismissCheckoutReview() {
+    closeCheckoutReview();
+    if (Platform.OS !== 'ios') requestAnimationFrame(() => focusText(checkoutTotalLabel));
+  }
+
+  const reviewModal = (
+    <Modal
+      visible={Boolean(checkoutReview)}
+      animationType="none"
+      onShow={() => focusText(reviewHeading)}
+      onDismiss={() => { if (!checkoutJournalRef.current?.pending && !operationRef.current) focusText(checkoutTotalLabel); }}
+      onRequestClose={dismissCheckoutReview}
+    >
+      {checkoutReview && <ScrollView
+        accessibilityViewIsModal
+        style={styles.container}
+        contentContainerStyle={[styles.scrollContent, {
+          paddingTop: Math.max(insets.top, SPACING.md),
+          paddingBottom: Math.max(insets.bottom, SPACING.md),
+        }]}
+      >
+        <Card>
+          <Text ref={reviewHeading} accessibilityRole="header" style={styles.modalTitle}>{t.cart.checkoutReview}</Text>
+          {checkoutTerms(checkoutReview)}
+          {cart.cart_revision !== checkoutReview.intent.revision && (
+            <Text accessibilityLiveRegion="polite" style={styles.modalMessage}>{t.cart.checkoutReviewChanged}</Text>
+          )}
+          <View style={styles.modalActions}>
+            <Button
+              title={t.cart.checkoutConfirm}
+              onPress={() => void confirmCheckoutReview(checkoutReview)}
+              disabled={cart.cart_revision !== checkoutReview.intent.revision}
+              style={darkPrimary}
+              fullWidth
+            />
+            <Button title={t.cart.checkoutEdit} onPress={dismissCheckoutReview} variant="secondary" fullWidth />
+          </View>
+        </Card>
+      </ScrollView>}
+    </Modal>
+  );
+
+  const heldCheckout = pendingIntent || checkoutStorageError ? unpersistedCheckoutResult : null;
+  const previousCheckout = recoveredCheckout?.checkout_key === heldCheckout?.checkout_key ? null : recoveredCheckout;
+  const recoveredPayment = previousCheckout ? checkoutPayment(previousCheckout) : null;
   const state = recoveredPayment?.restriction === 'reconciliation_required'
-    ? 'reconciliation_required' : recoveredCheckout?.payment_state;
+    ? 'reconciliation_required' : previousCheckout?.payment_state;
   const checkoutStatusText =
     state === 'reconciliation_required' ? (recoveredPayment?.receiptConfirmed
       ? t.cart.paymentReconciliationInstructions : t.cart.paymentReceiptPreviouslyConfirmedInstructions)
@@ -1112,22 +1279,38 @@ function CartForAccount({ navigation }: { navigation: any }) {
       : state === 'verification_required' ? t.cart.paymentRecoveryInstructions
       : state === 'unavailable' ? t.cart.checkoutPaymentUnavailable
       : state === 'not_applicable' ? t.cart.checkoutOrderPlaced : '';
-  const checkoutAnnouncement = checkoutNotice || (checkoutStorageError
-    ? t.cart.checkoutStorageUnavailable : checkoutStatusText);
+  const checkoutAnnouncement = checkoutStorageError ? t.cart.checkoutStorageUnavailable
+    : checkoutNotice || previousCheckoutNotice ||
+      (pendingIntent ? t.cart.checkoutPendingMessage : checkoutStatusText);
+  const showingPendingCheckout = checkingOut || Boolean(pendingIntent);
+  const hadPendingCheckout = useRef(false);
   const lastCheckoutAnnouncement = useRef('');
+  useEffect(() => {
+    const shouldFocus = showingPendingCheckout || hadPendingCheckout.current;
+    hadPendingCheckout.current = showingPendingCheckout;
+    if (!shouldFocus) return;
+    const frame = requestAnimationFrame(focusCheckoutRecovery);
+    return () => cancelAnimationFrame(frame);
+  }, [showingPendingCheckout]);
+
   useEffect(() => {
     if (!checkoutAnnouncement || checkoutAnnouncement === lastCheckoutAnnouncement.current ||
         !sessionIsCurrent() || !navigation.isFocused()) return;
     lastCheckoutAnnouncement.current = checkoutAnnouncement;
-    if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(checkoutAnnouncement);
+    if (Platform.OS === 'ios') {
+      AccessibilityInfo.announceForAccessibilityWithOptions(checkoutAnnouncement, { queue: true });
+    }
   }, [checkoutAnnouncement, navigation, sessionIsCurrent]);
 
-  const priorCheckoutKeys = checkoutJournal?.walletKeys.filter((key) => key !== recoveredCheckout?.checkout_key) ?? [];
-  const checkoutRecovery = checkoutStorageError || pendingIntent || recoveredCheckout || checkoutNotice ||
+  const priorCheckoutKeys = checkoutJournal?.walletKeys.filter(
+    (key) => key !== previousCheckout?.checkout_key && key !== heldCheckout?.checkout_key,
+  ) ?? [];
+  const checkoutRecovery = checkoutStorageError || checkingOut || pendingIntent || previousCheckout ||
+    unpersistedCheckoutResult || checkoutNotice || previousCheckoutNotice ||
     priorCheckoutKeys.length > 0 ? (
       <Card>
         <Text ref={checkoutHeading} accessibilityRole="header" style={styles.modalTitle}>
-          {pendingIntent ? t.cart.checkoutPendingTitle : t.cart.checkoutRecoveryTitle}
+          {pendingIntent || checkingOut ? t.cart.checkoutPendingTitle : t.cart.checkoutRecoveryTitle}
         </Text>
         <View style={styles.modalActions}>
           {checkoutStorageError && (
@@ -1139,33 +1322,80 @@ function CartForAccount({ navigation }: { navigation: any }) {
           {checkoutNotice ? (
             <Text accessibilityLiveRegion="polite" style={styles.modalMessage}>{checkoutNotice}</Text>
           ) : null}
+          {checkingOut && !pendingIntent && (
+            <Text accessibilityLiveRegion="polite" style={styles.modalMessage}>{t.cart.checkoutSubmitting}</Text>
+          )}
           {pendingIntent && (
             <>
-              <Text style={styles.modalMessage}>{t.cart.checkoutPendingMessage}</Text>
+              <Text accessibilityLiveRegion={checkoutNotice ? 'none' : 'polite'} style={styles.modalMessage}>
+                {checkingOut ? t.cart.checkoutSubmitting : t.cart.checkoutPendingMessage}
+              </Text>
+              {originalReview ? (
+                <>
+                  <Text accessibilityRole="header" style={styles.checkoutTermValue}>{t.cart.checkoutOriginalTerms}</Text>
+                  {checkoutTerms(originalReview)}
+                  {!checkingOut && cart.cart_revision && originalReview.intent.revision !== cart.cart_revision &&
+                    checkoutNotice !== t.cart.checkoutCartChanged && (
+                    <Text style={styles.modalMessage}>{t.cart.checkoutCartChanged}</Text>
+                  )}
+                </>
+              ) : (
+                <Text style={styles.modalMessage}>{t.cart.checkoutTermsUnavailable}</Text>
+              )}
               <Button
                 title={t.cart.checkoutCheck}
                 onPress={() => void checkCheckoutStatus(pendingIntent.key, pendingIntent)}
                 loading={paymentOperation === 'recover'}
-                disabled={hasPaymentOperation}
+                disabled={hasPaymentOperation || checkoutStorageError}
+                style={darkPrimary}
               />
+              {canRetryCheckout && (
+                <Button
+                  title={t.cart.checkoutRetry}
+                  onPress={() => void submitCheckoutIntent(originalReview, true)}
+                  disabled={hasPaymentOperation || checkoutStorageError}
+                  variant="secondary"
+                />
+              )}
               <Button
                 title={t.cart.checkoutDiscard}
                 onPress={() => confirmDiscardCheckout(pendingIntent)}
                 loading={paymentOperation === 'discard'}
-                disabled={hasPaymentOperation}
+                disabled={hasPaymentOperation || checkoutStorageError}
                 variant="destructiveOutline"
               />
             </>
           )}
-          {recoveredCheckout && (
+          {unpersistedCheckoutResult && (
             <>
+              <Text accessibilityLiveRegion="polite" style={styles.checkoutTermValue}>{t.cart.checkoutOrderPlaced}</Text>
+              <Button
+                title={t.cart.paymentViewOrders}
+                onPress={viewPaymentOrders}
+                disabled={hasPaymentOperation}
+                variant="secondary"
+              />
+            </>
+          )}
+          {pendingIntent && (previousCheckout || priorCheckoutKeys.length > 0 || previousCheckoutNotice) && (
+            <Text accessibilityRole="header" style={styles.checkoutTermValue}>{t.cart.paymentPreviousTitle}</Text>
+          )}
+          {previousCheckoutNotice ? (
+            <Text accessibilityLiveRegion="polite" style={styles.modalMessage}>{previousCheckoutNotice}</Text>
+          ) : null}
+          {previousCheckout && (
+            <>
+              {state !== 'not_applicable' && state !== 'settled' && (
+                <Text style={styles.checkoutTermValue}>{t.cart.checkoutOrderPlaced}</Text>
+              )}
               <Text accessibilityLiveRegion="polite" style={styles.modalMessage}>{checkoutStatusText}</Text>
               {(state === 'not_started' || state === 'ready') && recoveredPayment?.restriction === 'none' && (
                 <Button
                   title={t.cart.checkoutContinuePayment}
-                  onPress={() => void continueCheckoutPayment(recoveredCheckout.checkout_key)}
+                  onPress={() => void continueCheckoutPayment(previousCheckout.checkout_key)}
                   disabled={hasPaymentOperation || paymentStorageState !== 'ready'}
                   loading={paymentOperation === 'continue'}
+                  style={darkPrimary}
                 />
               )}
               {recoveredPayment && (state === 'reconciliation_required' || state === 'verification_required' ||
@@ -1179,9 +1409,10 @@ function CartForAccount({ navigation }: { navigation: any }) {
               {(state === 'dispatching' || state === 'uncertain' || state === 'unavailable') && (
                 <Button
                   title={t.cart.checkoutCheck}
-                  onPress={() => void checkCheckoutStatus(recoveredCheckout.checkout_key)}
+                  onPress={() => void checkCheckoutStatus(previousCheckout.checkout_key)}
                   loading={paymentOperation === 'recover'}
                   disabled={hasPaymentOperation}
+                  style={darkPrimary}
                 />
               )}
               <Button
@@ -1205,10 +1436,13 @@ function CartForAccount({ navigation }: { navigation: any }) {
       </Card>
     ) : null;
 
-  const previousPayments = paymentRecords.length > 0 || paymentStorageState === 'error' ? (
+  const earlierPaymentRecords = paymentRecords.filter(
+    (record) => record.transactionUuid !== heldCheckout?.payment?.transaction_uuid,
+  );
+  const previousPayments = earlierPaymentRecords.length > 0 || paymentStorageState === 'error' ? (
     <Card>
       <Text style={styles.modalTitle}>{t.cart.paymentPreviousTitle}</Text>
-      {paymentRecords.some((record) => record.restriction === 'reconciliation_required' ||
+      {earlierPaymentRecords.some((record) => record.restriction === 'reconciliation_required' ||
           record.restriction === 'verification_required') && (
         <Text accessibilityLiveRegion="polite" style={styles.modalMessage}>
           {t.cart.paymentRecoveryInstructions}
@@ -1219,7 +1453,7 @@ function CartForAccount({ navigation }: { navigation: any }) {
           disabled={hasPaymentOperation} fullWidth />
       )}
       <View style={styles.modalActions}>
-        {paymentRecords.map((record) => (
+        {earlierPaymentRecords.map((record) => (
           <View key={record.transactionUuid}>
             {record.restriction === 'reconciliation_required' && (
               <Text style={styles.modalMessage}>
@@ -1380,12 +1614,20 @@ function CartForAccount({ navigation }: { navigation: any }) {
   );
 
   const selectedMethodLabel = getPaymentMethodLabel(paymentMethod);
-  const checkoutCtaLabel = pendingIntent ? t.cart.checkoutRetry
-    : paymentMethod === 'esewa'
-      ? t.cart.payWithEsewa
-      : paymentMethod === 'khalti'
-        ? t.cart.payWithKhalti
-        : t.cart.placeOrderCta;
+  if (checkingOut || pendingIntent || checkoutStorageError) {
+    return (
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[styles.scrollContent, {
+          paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.xl,
+        }]}
+      >
+        {checkoutRecovery}
+        {previousPayments}
+        {paymentModal}
+      </ScrollView>
+    );
+  }
 
   if (loading) {
     return (
@@ -1454,6 +1696,8 @@ function CartForAccount({ navigation }: { navigation: any }) {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <ScrollView
+        accessibilityElementsHidden={Boolean(checkoutReview)}
+        importantForAccessibility={checkoutReview ? 'no-hide-descendants' : 'auto'}
         style={styles.container}
         contentContainerStyle={[
           styles.scrollContent,
@@ -1484,7 +1728,7 @@ function CartForAccount({ navigation }: { navigation: any }) {
           </Text>
           <Pressable
             onPress={handleClearCart}
-            disabled={hasPaymentOperation || (paymentMethod !== 'cod' && paymentStorageState !== 'ready')}
+            disabled={hasPaymentOperation || !checkoutJournal}
             accessibilityRole="button"
             accessibilityLabel={t.cart.clearCart}
             style={({ pressed }) => [
@@ -1501,7 +1745,7 @@ function CartForAccount({ navigation }: { navigation: any }) {
         {cart.items.map((item) => {
           const product = item.product_detail;
           const name = getLocalizedProductName(product, language);
-          const isBusy = mutatingId === item.id || checkingOut;
+          const isBusy = mutatingId === item.id || !checkoutJournal || hasPaymentOperation;
           const unitPriceLabel = formatCurrencyNPR(
             product.effective_price,
             t.marketplace.currencyPrefix,
@@ -1985,7 +2229,7 @@ function CartForAccount({ navigation }: { navigation: any }) {
           <View style={styles.summaryDivider} />
 
           <View style={styles.grandTotalRow}>
-            <Text style={styles.grandTotalLabel}>{t.cart.totalInclTaxLabel}</Text>
+            <Text ref={checkoutTotalLabel} style={styles.grandTotalLabel}>{t.cart.totalInclTaxLabel}</Text>
             <Text style={styles.grandTotalValue}>
               {formatCurrencyNPR(
                 cart.cart_total,
@@ -1996,18 +2240,18 @@ function CartForAccount({ navigation }: { navigation: any }) {
           </View>
 
           <Button
-            title={checkoutCtaLabel}
+            title={t.cart.checkoutReview}
             onPress={handleCheckout}
             variant="primary"
             fullWidth
             loading={checkingOut}
             disabled={!checkoutJournal || checkoutStorageError || hasPaymentOperation || refreshing ||
               mutatingId !== null || addingRecId !== null ||
-              Boolean(pendingIntent && pendingIntent.revision !== cart.cart_revision) ||
               (paymentMethod !== 'cod' && paymentStorageState !== 'ready')}
+            style={darkPrimary}
             icon={
               <AppIcon
-                name={paymentMethod === 'cod' ? 'check' : 'open-in-new'}
+                name="receipt"
                 size={ICON_SIZES.sm}
                 color={colors.textOnPrimary}
               />
@@ -2016,6 +2260,7 @@ function CartForAccount({ navigation }: { navigation: any }) {
         </Card>
         {previousPayments}
       </ScrollView>
+      {reviewModal}
       {paymentModal}
     </KeyboardAvoidingView>
   );
@@ -2441,6 +2686,18 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
       ...TYPOGRAPHY.caption,
       fontWeight: FONT_WEIGHTS.bold,
       color: activeOnLightTint,
+    },
+    checkoutTerms: {
+      gap: SPACING.sm,
+      marginVertical: SPACING.sm,
+    },
+    checkoutTerm: {
+      gap: SPACING.xxs,
+    },
+    checkoutTermValue: {
+      ...TYPOGRAPHY.body,
+      fontWeight: FONT_WEIGHTS.semibold,
+      color: colors.textPrimary,
     },
     modalTitle: {
       ...TYPOGRAPHY.title,

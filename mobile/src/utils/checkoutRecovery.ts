@@ -4,6 +4,12 @@ import type { CheckoutResponse } from '../types/api';
 export type CheckoutIntent = { key: string; revision: string };
 export type CheckoutJournal = { pending: CheckoutIntent | null; walletKeys: string[] };
 
+export function sameCheckoutIntent(
+  a: CheckoutIntent | null | undefined, b: CheckoutIntent,
+) {
+  return a?.key === b.key && a.revision === b.revision;
+}
+
 const keyPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const paymentStates = [
   'not_applicable', 'not_started', 'dispatching', 'uncertain', 'ready',
@@ -90,13 +96,13 @@ export function loadCheckoutJournal(userId: number, isCurrent: () => boolean) {
   return withJournal(userId, isCurrent, (journal) => journal);
 }
 
-export function persistCheckoutIntent(userId: number, intent: CheckoutIntent, isCurrent: () => boolean) {
+export function persistCheckoutIntent(
+  userId: number, intent: CheckoutIntent, isCurrent: () => boolean, retry = false,
+) {
   return withJournal(userId, isCurrent, async (journal, key) => {
-    if (journal.pending) {
-      if (journal.pending.key !== intent.key || journal.pending.revision !== intent.revision) {
-        throw new Error('Checkout identity changed.');
-      }
-      return journal;
+    if (retry && sameCheckoutIntent(journal.pending, intent)) return journal;
+    if (retry || journal.pending) {
+      throw new Error('Checkout identity changed.');
     }
     const next = { ...journal, pending: intent };
     await AsyncStorage.setItem(key, JSON.stringify(next));
@@ -108,7 +114,7 @@ export function resolveCheckoutIntent(
   userId: number, intent: CheckoutIntent, committedWalletKey: string | null, isCurrent: () => boolean,
 ) {
   return withJournal(userId, isCurrent, async (journal, key) => {
-    if (journal.pending?.key !== intent.key || journal.pending.revision !== intent.revision) return journal;
+    if (!sameCheckoutIntent(journal.pending, intent)) throw new Error('Checkout identity changed.');
     const walletKeys = committedWalletKey
       ? [committedWalletKey, ...journal.walletKeys.filter((item) => item !== committedWalletKey)]
       : journal.walletKeys;
