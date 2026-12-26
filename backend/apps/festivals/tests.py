@@ -1,12 +1,15 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 from io import StringIO
+from itertools import chain, product, repeat
+from uuid import uuid4
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection, transaction
+from django.db.models.deletion import ProtectedError
 from django.test import TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import resolve, reverse
@@ -1587,7 +1590,8 @@ class TrackedCelebrationAPITests(APITestCase):
         )
         self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
         self.assertEqual(patch_res.data['guest_count'], 25)
-        self.assertEqual(patch_res.data['pandit_booking_id'], 7)
+        self.assertIsNone(patch_res.data['pandit_booking_id'])
+        self.assertIsNone(TrackedCelebration.objects.get(pk=res1.data['id']).pandit_booking_id)
 
         del_res = self.client.delete(detail_url)
         self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
@@ -1722,7 +1726,7 @@ class TrackedCelebrationAPITests(APITestCase):
 
         res_step3 = self.client.patch(
             detail_url,
-            {'is_package_ordered': True},
+            {'supplies_state': 'ready', 'readiness_version': res_step2.data['readiness_version']},
             format='json',
         )
         self.assertEqual(res_step3.status_code, status.HTTP_200_OK)
@@ -1740,7 +1744,7 @@ class TrackedCelebrationAPITests(APITestCase):
         self.assertEqual(res_step4.data['readiness_percent'], 100)
         self.assertTrue(all(m['completed'] for m in res_step4.data['milestones']))
 
-    def _ordered_celebration_url(self):
+    def _prepared_supplies_celebration_url(self):
         self.client.force_authenticate(user=self.user_a)
         celebration = TrackedCelebration.objects.create(
             user=self.user_a,
@@ -1748,11 +1752,12 @@ class TrackedCelebrationAPITests(APITestCase):
             planned_items=[{'product_id': self.prod_kalash.pk, 'quantity': 1}],
             priest_arranged=True,
             is_package_ordered=True,
+            supplies_state='ready',
         )
         return reverse('festivals:tracked-celebration-detail', kwargs={'pk': celebration.pk})
 
     def test_final_check_deadline_changes_without_completing_at_kathmandu_midnight(self):
-        detail_url = self._ordered_celebration_url()
+        detail_url = self._prepared_supplies_celebration_url()
         list_url = reverse('festivals:tracked-celebration-list-create')
         cases = (
             (datetime(2026, 12, 17, 12), 7, 'upcoming'),
@@ -1789,17 +1794,17 @@ class TrackedCelebrationAPITests(APITestCase):
 
     @patch('django.utils.timezone.now', return_value=datetime(2026, 12, 25, 12, tzinfo=dt_timezone.utc))
     def test_overdue_final_check_is_reversible_and_independent_of_package_order(self, _now):
-        detail_url = self._ordered_celebration_url()
-        # Repeat confirmation, toggle ordering with each final state, and undo confirmation.
-        for changes, ordered, confirmed, readiness in (
-            ({'final_check_done': True}, True, True, 100),
-            ({'final_check_done': True}, True, True, 100),
-            ({'is_package_ordered': False}, False, True, 75),
-            ({'is_package_ordered': True}, True, True, 100),
-            ({'final_check_done': False}, True, False, 75),
-            ({'final_check_done': False}, True, False, 75),
-            ({'is_package_ordered': False}, False, False, 50),
-            ({'is_package_ordered': True}, True, False, 75),
+        detail_url = self._prepared_supplies_celebration_url()
+        # Repeat confirmation and reversal, including ignored legacy purchase writes.
+        for changes, confirmed, readiness in (
+            ({'final_check_done': True}, True, 100),
+            ({'final_check_done': True}, True, 100),
+            ({'is_package_ordered': False}, True, 100),
+            ({'is_package_ordered': True}, True, 100),
+            ({'final_check_done': False}, False, 75),
+            ({'final_check_done': False}, False, 75),
+            ({'is_package_ordered': False}, False, 75),
+            ({'is_package_ordered': True}, False, 75),
         ):
             with self.subTest(changes=changes, confirmed=confirmed):
                 with CaptureQueriesContext(connection) as queries:
@@ -1812,10 +1817,410 @@ class TrackedCelebrationAPITests(APITestCase):
                 data = response.data
                 stored = TrackedCelebration.objects.get(pk=data['id'])
                 self.assertIs(stored.final_check_done, confirmed)
-                self.assertIs(stored.is_package_ordered, ordered)
+                self.assertTrue(stored.is_package_ordered)
+                self.assertFalse(data['is_package_ordered'])
                 self.assertIs(data['final_check_done'], confirmed)
                 self.assertEqual(data['readiness_percent'], readiness)
                 self.assertEqual(stored.get_milestones_and_readiness(), (data['milestones'], readiness))
                 final = next(m for m in data['milestones'] if m['key'] == 'final_fresh_check')
                 self.assertIs(final['completed'], confirmed)
                 self.assertEqual(final['status'], 'completed' if confirmed else 'overdue')
+
+    def _new_custom_plan(self, **values):
+        self.client.force_authenticate(user=self.user_a)
+        return TrackedCelebration.objects.create(
+            user=self.user_a, custom_title='Family celebration', target_date_ad=date(2026, 12, 24),
+            **values,
+        )
+
+    def _plan_response(self, plan, **changes):
+        url = reverse('festivals:tracked-celebration-detail', args=[plan.pk])
+        return self.client.patch(url, changes, format='json') if changes else self.client.get(url)
+
+    def _ceremony_booking(self, *, customer=None, booking_type='ceremony', status='confirmed', **values):
+        username = str(uuid4())
+        priest = User.objects.create_user(username=username, email=f'{username}@example.test', role='pandit')
+        pandit = PanditProfile.objects.create(user=priest, display_name='Ceremony guide')
+        start = datetime(2026, 12, 24, 6, tzinfo=dt_timezone.utc)
+        accepted = status in {'consulted', 'confirmed', 'completed', 'cancelled'}
+        confirmed = status in {'confirmed', 'completed', 'cancelled'}
+        return PanditBooking.objects.create(
+            **{
+                'customer': customer or self.user_a, 'pandit': pandit, 'city': 'Damak',
+                'preferred_date_ad': date(2026, 12, 24), 'quoted_fee': 2500,
+                'request_key': uuid4(), 'request_fingerprint': 'synthetic',
+                'scheduled_start_at': start, 'scheduled_end_at': start + timedelta(hours=1),
+                'accepted_at': start - timedelta(days=3) if accepted else None,
+                'hold_expires_at': start - timedelta(days=1) if accepted else None,
+                'customer_confirmed_at': start - timedelta(days=2) if confirmed else None,
+                'service_declared_at': start + timedelta(hours=2) if status == 'completed' else None,
+                'completed_at': start + timedelta(hours=3) if status == 'completed' else None,
+                'booking_type': booking_type, 'status': status,
+                **values,
+            },
+        )
+
+    def test_readiness_permutations_for_unsaved_valid_and_invalid_historical_plans(self):
+        day = date(2026, 12, 24)
+        plans = {
+            'unsaved': TrackedCelebration(target_date_ad=day, custom_title='Gathering'),
+            'unsaved_with_id': TrackedCelebration(pk=777777, target_date_ad=day, custom_title='Gathering'),
+            'saved': self._new_custom_plan(),
+            'saved_incomplete': TrackedCelebration.objects.create(user=self.user_a, target_date_ad=day),
+        }
+        for kind, lead, supplies, final in product(
+            plans, ('pending', 'ready', 'not_required'), ('pending', 'ready', 'not_required'), (False, True),
+        ):
+            with self.subTest(kind=kind, lead=lead, supplies=supplies, final=final):
+                plan = plans[kind]
+                plan.priest_arranged = lead == 'ready'
+                plan.ceremony_lead_not_required = lead == 'not_required'
+                plan.supplies_state = supplies
+                plan.final_check_done = final
+                milestones, score = plan.get_milestones_and_readiness()
+                if kind in ('unsaved', 'unsaved_with_id'):
+                    completed = 0
+                    self.assertTrue(all(row['source'] is None for row in milestones))
+                else:
+                    completed = sum((kind == 'saved', lead == 'ready', supplies == 'ready', final))
+                total = sum((2, lead != 'not_required', supplies != 'not_required'))
+                self.assertEqual(sum(row['completed'] for row in milestones), completed)
+                self.assertEqual(sum(row['applicable'] for row in milestones), total)
+                self.assertEqual(score, round(100 * completed / total))
+                self.assertEqual(score == 100, completed == total)
+
+    def test_historical_claims_can_be_resolved_without_changing_raw_fields(self):
+        plan = self._new_custom_plan(
+            is_package_ordered=True, pandit_booking_id=271, priest_arranged=True, final_check_done=True,
+        )
+        old = self._plan_response(plan)
+        self.assertIn('private', old.headers['Cache-Control'])
+        self.assertEqual((old.data['readiness_percent'], old.data['supplies_state']), (75, 'review_required'))
+        self.assertIsNone(old.data['pandit_booking_id'])
+        self.assertFalse(old.data['is_package_ordered'])
+        self.assertEqual(old.data['milestones'][1]['review_reason'], 'legacy_booking_unverified')
+        self.assertEqual(old.data['milestones'][2]['review_reason'], 'legacy_purchase_unverified')
+        resolved = self._plan_response(
+            plan, supplies_state='ready', ceremony_booking_id=None, readiness_version=1,
+            is_package_ordered=False, pandit_booking_id=999, readiness_percent=2, completed_steps=1,
+        )
+        self.assertEqual(resolved.status_code, 200, resolved.data)
+        self.assertEqual(resolved.data['readiness_percent'], 100)
+        self.assertIsNone(resolved.data['milestones'][1]['review_reason'])
+        self.assertIsNone(resolved.data['milestones'][2]['review_reason'])
+        plan.refresh_from_db()
+        self.assertEqual((plan.is_package_ordered, plan.pandit_booking_id), (True, 271))
+
+    def test_applicability_and_reversal_have_a_separate_denominator_and_urgency(self):
+        plan = self._new_custom_plan(priest_arranged=True)
+        excluded = self._plan_response(plan, readiness_version=1, ceremony_lead_not_required=True)
+        self.assertEqual(excluded.status_code, 200, excluded.data)
+        self.assertEqual((excluded.data['readiness_percent'], excluded.data['applicable_steps']), (33, 3))
+        self.assertFalse(excluded.data['priest_arranged'])
+        self.assertIsNone(excluded.data['milestones'][1]['urgency'])
+        self.assertFalse(excluded.data['milestones'][1]['completed'])
+        invalid = self._plan_response(plan, readiness_version=2, priest_arranged=True)
+        self.assertEqual(invalid.status_code, 400, invalid.data)
+        both = self._plan_response(plan, readiness_version=2, supplies_state='not_required')
+        self.assertEqual((both.data['readiness_percent'], both.data['applicable_steps']), (50, 2))
+        final = self._plan_response(plan, readiness_version=3, final_check_done=True)
+        self.assertEqual((final.data['readiness_percent'], final.data['completed_steps']), (100, 2))
+        reopened = self._plan_response(plan, readiness_version=4, supplies_state='pending', ceremony_lead_not_required=False)
+        self.assertEqual(reopened.status_code, 200, reopened.data)
+        self.assertEqual((reopened.data['readiness_percent'], reopened.data['applicable_steps']), (25, 4))
+        self.assertTrue(reopened.data['milestones'][3]['review_required'])
+
+    def test_equivalent_items_preserve_evidence_then_scope_change_fences_replays(self):
+        plan = self._new_custom_plan(
+            planned_items=[{'product_id': self.prod_kalash.pk, 'quantity': 2}],
+            priest_arranged=True, supplies_state='ready', final_check_done=True,
+        )
+        same = self._plan_response(
+            plan, readiness_version=1, notes='New notes',
+            planned_items=[{'product_id': self.prod_kalash.pk, 'quantity': 1, 'unit_price': '50'}] * 2,
+        )
+        self.assertEqual(same.data['readiness_percent'], 100)
+        denied = self._plan_response(plan, readiness_version=2, tier='grand', final_check_done=True)
+        self.assertEqual((denied.status_code, denied.data['code']), (409, 'preparation_scope_changed'))
+        stale_edit = self._plan_response(plan, tier='grand')
+        self.assertEqual((stale_edit.status_code, stale_edit.data['code']), (409, 'readiness_version_required'))
+        changed = self._plan_response(plan, readiness_version=2, tier='grand')
+        self.assertEqual(changed.status_code, 200, changed.data)
+        self.assertEqual(changed.data['readiness_percent'], 50)
+        self.assertTrue(changed.data['priest_arranged'])
+        self.assertTrue(changed.data['milestones'][3]['review_required'])
+        self.assertEqual(changed.data['supplies_state'], 'review_required')
+        cleared = self._plan_response(plan, final_check_done=False)
+        self.assertTrue(cleared.data['milestones'][3]['review_required'])
+        for old_version in (None, 2):
+            fields = {'readiness_version': old_version} if old_version is not None else {}
+            stale = self._plan_response(plan, final_check_done=True, **fields)
+            self.assertEqual(stale.status_code, 409, stale.data)
+        reconfirmed = self._plan_response(plan, readiness_version=3, final_check_done=True, supplies_state='ready')
+        self.assertEqual(reconfirmed.data['readiness_percent'], 100)
+        undo = self._plan_response(plan, readiness_version=4, final_check_done=False)
+        self.assertEqual(undo.data['readiness_percent'], 75)
+        self.assertEqual(self._plan_response(plan, final_check_done=True).status_code, 409)
+
+    def test_occurrence_change_reopens_lead_and_stale_unversioned_confirmation_cannot_restore_it(self):
+        plan = self._new_custom_plan(priest_arranged=True, final_check_done=True, supplies_state='ready')
+        changed = self._plan_response(plan, readiness_version=1, target_date_ad='2026-12-25', priest_arranged=False)
+        self.assertEqual(changed.status_code, 200, changed.data)
+        self.assertFalse(changed.data['priest_arranged'])
+        self.assertEqual(changed.data['milestones'][1]['review_reason'], 'scope_changed')
+        self.assertEqual(self._plan_response(plan, priest_arranged=False).status_code, 200)
+        self.assertEqual(self._plan_response(plan, priest_arranged=True).status_code, 409)
+        fresh = self._plan_response(plan, readiness_version=2, priest_arranged=True)
+        self.assertTrue(fresh.data['priest_arranged'])
+        self.assertFalse(fresh.data['milestones'][1]['review_required'])
+        self.assertEqual(self._plan_response(plan, priest_arranged=True).status_code, 409)
+
+    @patch('django.utils.timezone.now', return_value=datetime(2026, 12, 22, 12, tzinfo=dt_timezone.utc))
+    def test_canonical_booking_states_and_cancellation_preserve_independent_evidence(self, _now):
+        for status_name, completion in (
+            ('requested', False), ('consulted', False), ('confirmed', True),
+            ('completed', True), ('cancelled', False), ('declined', False),
+        ):
+            with self.subTest(booking=status_name):
+                plan = self._new_custom_plan()
+                booking = self._ceremony_booking(status=status_name)
+                linked = self._plan_response(plan, readiness_version=1, ceremony_booking_id=booking.pk)
+                self.assertEqual(linked.status_code, 200, linked.data)
+                self.assertEqual(linked.data['milestones'][1]['completed'], completion)
+                if status_name != 'confirmed':
+                    continue
+                competing_plan = self._new_custom_plan()
+                conflict = self._plan_response(competing_plan, readiness_version=1, ceremony_booking_id=booking.pk)
+                self.assertEqual((conflict.status_code, conflict.data['code']), (409, 'ceremony_booking_already_linked'))
+                manual = self._plan_response(plan, priest_arranged=True)
+                self.assertEqual(manual.data['milestones'][1]['source'], 'manual')
+                PanditBooking.objects.filter(pk=booking.pk).update(status='cancelled')
+                cancelled = self._plan_response(plan)
+                self.assertEqual(cancelled.data['ceremony_booking_state'], 'cancelled')
+                self.assertTrue(cancelled.data['milestones'][1]['completed'])
+                reverted = self._plan_response(plan, priest_arranged=False)
+                self.assertFalse(reverted.data['milestones'][1]['completed'])
+                self.assertEqual(reverted.data['ceremony_booking_id'], booking.pk)
+
+    def test_booking_links_reject_wrong_owner_consultation_and_incompatible_occurrence(self):
+        plan = self._new_custom_plan()
+        fixtures = (
+            self._ceremony_booking(customer=self.user_b),
+            self._ceremony_booking(booking_type='consultation'),
+            self._ceremony_booking(festival=self.fest_19),
+        )
+        for booking_id in (10**9, *(booking.pk for booking in fixtures)):
+            response = self._plan_response(plan, readiness_version=1, ceremony_booking_id=booking_id)
+            self.assertEqual(response.status_code, 400, response.data)
+        self.assertIsNone(self._plan_response(plan).data['ceremony_booking_id'])
+
+    def test_package_cap_top_up_and_clear_do_not_change_preparation(self):
+        from apps.orders.models import CartItem, Order
+
+        plan = self._new_custom_plan(planned_items=[
+            {'product_id': self.prod_kalash.pk, 'quantity': 6},
+            {'product_id': self.prod_kalash.pk, 'quantity': 6},
+        ])
+        url = reverse('festivals:tracked-celebration-add-package-to-cart', args=[plan.pk])
+        CartItem.objects.create(user=self.user_a, product=self.prod_kalash, quantity=3)
+        result = self.client.post(url, {'readiness_version': 1}, format='json')
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual((result.data['outcome'], result.data['total_units_added']), ('partial', 7))
+        line = result.data['lines'][0]
+        self.assertEqual((line['requested_quantity'], line['covered_quantity'], line['shortfall_quantity']), (12, 10, 2))
+        self.assertEqual(line['reason'], 'stock_capped')
+        second = self.client.post(url, {}, format='json')
+        self.assertEqual(second.data['outcome'], 'none_added')
+        self.assertEqual(second.data['cart']['cart_revision'], result.data['cart']['cart_revision'])
+        clear = self.client.delete(reverse('orders:cart-clear'))
+        self.assertEqual(clear.status_code, 204)
+        self.assertFalse(Order.objects.exists())
+        plan.refresh_from_db()
+        self.assertFalse(plan.is_package_ordered)
+        self.assertEqual(self._plan_response(plan).data['readiness_percent'], 25)
+        self.assertEqual(plan.readiness_version, 1)
+
+    def test_ambiguous_duplicate_festival_save_requires_exact_plan(self):
+        self.client.force_authenticate(user=self.user_a)
+        first, second = [
+            TrackedCelebration.objects.create(user=self.user_a, festival=self.fest_19)
+            for _ in range(2)
+        ]
+        response = self.client.post(
+            reverse('festivals:tracked-celebration-list-create'),
+            {'festival': self.fest_19.pk, 'notes': 'Pick the plan'}, format='json',
+        )
+        self.assertEqual((response.status_code, response.data['code']), (409, 'multiple_saved_plans'))
+        self.assertEqual(self._plan_response(first, notes='First').data['notes'], 'First')
+        second.refresh_from_db()
+        self.assertEqual(second.notes, '')
+
+    def test_untrusted_display_prices_cannot_break_plan_response(self):
+        malformed = [{'product_id': self.prod_kalash.pk, 'quantity': 2, 'unit_price': '1e9999999'}]
+        plan = self._new_custom_plan(planned_items=malformed)
+        self.assertEqual(self._plan_response(plan).data['planned_total_amount'], '0.00')
+        result = self._plan_response(
+            plan, planned_items=[{**malformed[0], 'unit_price': 'NaN', 'line_total': '-Infinity'}],
+        )
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(result.data['planned_total_amount'], '0.00')
+
+    @patch('django.utils.timezone.now', return_value=datetime(2026, 12, 24, 18, 15, tzinfo=dt_timezone.utc))
+    def test_kathmandu_deadline_and_list_agree_under_foreign_timezone(self, _now):
+        plan = self._new_custom_plan(final_check_done=True)
+        with timezone.override(dt_timezone.utc):
+            detail = self._plan_response(plan)
+            listing = self.client.get(reverse('festivals:tracked-celebration-list-create'))
+        self.assertEqual(listing.data, [detail.data])
+        self.assertEqual(detail.data['days_remaining'], -1)
+        final = detail.data['milestones'][3]
+        self.assertEqual((final['completed'], final['status'], final['urgency']), (True, 'completed', 'overdue'))
+
+    @patch('django.utils.timezone.now', return_value=datetime(2026, 12, 24, 12, tzinfo=dt_timezone.utc))
+    def test_expired_and_review_held_bookings_do_not_earn_credit(self, _now):
+        for booking, state in (
+            (self._ceremony_booking(status='requested'), 'expired'),
+            (self._ceremony_booking(status='consulted'), 'expired'),
+            (self._ceremony_booking(review_required_at=datetime(2026, 12, 23, tzinfo=dt_timezone.utc)),
+             'review_required'),
+        ):
+            with self.subTest(state=state):
+                plan = self._new_custom_plan()
+                response = self._plan_response(plan, readiness_version=1, ceremony_booking_id=booking.pk)
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertEqual(response.data['ceremony_booking_state'], state)
+                self.assertFalse(response.data['milestones'][1]['completed'])
+
+    def test_import_full_and_zero_delta_then_rolls_back_on_response_failure(self):
+        from apps.orders.models import CartItem
+
+        plan = self._new_custom_plan(planned_items=[{'product_id': self.prod_kalash.pk, 'quantity': 3}])
+        url = reverse('festivals:tracked-celebration-add-package-to-cart', args=[plan.pk])
+        with patch('apps.festivals.views.serialize_cart', side_effect=RuntimeError('synthetic failure')):
+            with self.assertRaisesRegex(RuntimeError, 'synthetic failure'):
+                self.client.post(url, {}, format='json')
+        self.assertFalse(CartItem.objects.exists())
+        response = self.client.post(url, {}, format='json')
+        self.assertEqual((response.data['outcome'], response.data['total_units_added']), ('full', 3))
+        repeated = self.client.post(url, {}, format='json')
+        self.assertEqual((repeated.data['outcome'], repeated.data['total_units_added']), ('already_sufficient', 0))
+        self.assertEqual(repeated.data['cart']['cart_revision'], response.data['cart']['cart_revision'])
+
+    def test_festival_assignment_does_not_create_a_new_duplicate_or_block_exact_legacy_edits(self):
+        custom = self._new_custom_plan()
+        old, inherited = [
+            TrackedCelebration.objects.create(user=self.user_a, festival=self.fest_19)
+            for _ in range(2)
+        ]
+        denied = self._plan_response(custom, festival=self.fest_19.pk, readiness_version=1)
+        self.assertEqual((denied.status_code, denied.data['code']), (409, 'festival_already_tracked'))
+        custom.refresh_from_db()
+        self.assertIsNone(custom.festival_id)
+        self.assertEqual(custom.readiness_version, 1)
+        renamed = self._plan_response(old, festival=self.fest_19.pk, notes='Exact plan')
+        self.assertEqual(renamed.status_code, 200, renamed.data)
+        inherited.refresh_from_db()
+        self.assertEqual(inherited.notes, '')
+        moved = self._plan_response(custom, festival=self.fest_soon.pk, readiness_version=1)
+        self.assertEqual(moved.status_code, 200, moved.data)
+        self.assertEqual(moved.data['festival'], self.fest_soon.pk)
+
+    def test_catalog_deletion_cannot_detach_confirmed_plan_occurrence(self):
+        ritual = LifeRitual.objects.create(slug='tracked-event', name_en='Ceremony')
+        plan = self._new_custom_plan(festival=self.fest_19, life_ritual=ritual, supplies_state='ready', final_check_done=True)
+        admin = User.objects.create_user(username='planner-admin', email='planner-admin@example.test', role='admin')
+        self.client.force_authenticate(user=admin)
+        for instance, route in ((self.fest_19, 'festivals:festival-detail'), (ritual, 'rituals:ritual-detail')):
+            with self.subTest(route=route):
+                with self.assertRaises(ProtectedError):
+                    instance.delete()
+                response = self.client.delete(reverse(route, args=[instance.slug]))
+                self.assertEqual((response.status_code, response.data['code']), (409, 'occasion_has_saved_plans'))
+        response = self.client.delete(reverse('festivals:festival-detail', args=[self.fest_soon.slug]))
+        self.assertEqual(response.status_code, 204)
+        plan.refresh_from_db()
+        self.assertEqual((plan.festival_id, plan.life_ritual_id), (self.fest_19.pk, ritual.pk))
+        self.assertEqual((plan.supplies_state, plan.final_check_done, plan.readiness_version), ('ready', True, 1))
+
+    def test_versioned_positive_evidence_rejects_legacy_reversals_and_material_changes(self):
+        plan = self._new_custom_plan()
+        prepared = self._plan_response(plan, readiness_version=1, priest_arranged=True, final_check_done=True)
+        self.assertEqual(prepared.status_code, 200, prepared.data)
+        for legacy in (
+            {'priest_arranged': False}, {'final_check_done': False},
+            {'target_date_ad': '2026-12-25'}, {'tier': 'grand'},
+        ):
+            denied = self._plan_response(plan, **legacy)
+            self.assertEqual((denied.status_code, denied.data['code']), (409, 'readiness_version_required'))
+        note = self._plan_response(plan, notes='Cosmetic change')
+        self.assertEqual(note.status_code, 200, note.data)
+        self.assertTrue(note.data['priest_arranged'])
+        self.assertTrue(note.data['final_check_done'])
+        undone = self._plan_response(plan, readiness_version=3, priest_arranged=False, final_check_done=False)
+        self.assertEqual(undone.status_code, 200, undone.data)
+        same = self._plan_response(plan, priest_arranged=False, final_check_done=False)
+        self.assertEqual(same.status_code, 200, same.data)
+        self.assertEqual(same.data['readiness_version'], undone.data['readiness_version'])
+
+    def test_material_occurrence_edit_requires_version_for_canonical_booking_or_explicit_exclusion(self):
+        booking = self._ceremony_booking()
+        for evidence in ({'ceremony_booking_id': booking.pk}, {'ceremony_lead_not_required': True}):
+            with self.subTest(evidence=evidence):
+                plan = self._new_custom_plan(**evidence)
+                denied = self._plan_response(plan, target_date_ad='2026-12-25')
+                self.assertEqual((denied.status_code, denied.data['code']), (409, 'readiness_version_required'))
+                accepted = self._plan_response(plan, readiness_version=1, target_date_ad='2026-12-25')
+                self.assertEqual(accepted.status_code, 200, accepted.data)
+                self.assertTrue(accepted.data['milestones'][1]['review_required'])
+                self.assertIsNone(accepted.data['ceremony_booking_id'])
+
+    def test_list_uses_one_observation_across_kathmandu_midnight(self):
+        same_day = self._new_custom_plan()
+        other_day = self._new_custom_plan()
+        TrackedCelebration.objects.filter(pk=other_day.pk).update(target_date_ad=date(2026, 12, 25))
+        before = datetime(2026, 12, 24, 18, 14, 59, tzinfo=dt_timezone.utc)
+        after = before + timedelta(seconds=1)
+        with patch('django.utils.timezone.now', side_effect=chain((before,), repeat(after))):
+            response = self.client.get(reverse('festivals:tracked-celebration-list-create'))
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            [(row['id'], row['days_remaining'], row['is_today'], row['is_past']) for row in response.data],
+            [(same_day.pk, 0, True, False), (other_day.pk, 1, False, False)],
+        )
+        self.assertEqual(response.data[0]['milestones'][3]['urgency'], 'due_now')
+
+    def test_versioned_reversal_and_same_value_takeover_fence_delayed_legacy_toggles(self):
+        for field in ('priest_arranged', 'final_check_done'):
+            for value in (False, True):
+                with self.subTest(field=field, value=value):
+                    plan = self._new_custom_plan(**{field: True})
+                    changed = self._plan_response(plan, readiness_version=1, **{field: value})
+                    self.assertEqual(changed.status_code, 200, changed.data)
+                    self.assertIs(changed.data[field], value)
+                    self.assertEqual(changed.data['readiness_version'], 2)
+                    repeated = self._plan_response(plan, readiness_version=2, **{field: value})
+                    self.assertEqual(repeated.status_code, 200, repeated.data)
+                    self.assertEqual(repeated.data['readiness_version'], 2)
+                    stale = self._plan_response(plan, **{field: not value})
+                    self.assertEqual((stale.status_code, stale.data['code']), (409, 'readiness_version_required'))
+                    notes = self._plan_response(plan, notes='Cosmetic')
+                    self.assertEqual(notes.status_code, 200, notes.data)
+                    self.assertIs(notes.data[field], value)
+                    self.assertEqual(notes.data['readiness_version'], 3)
+                    if not value:
+                        unchanged = self._plan_response(plan, **{field: False})
+                        self.assertEqual(unchanged.status_code, 200, unchanged.data)
+                        self.assertEqual(unchanged.data['readiness_version'], 3)
+
+    @patch('django.utils.timezone.now', return_value=datetime(2026, 12, 24, 12, tzinfo=dt_timezone.utc))
+    def test_list_reads_each_plan_once_and_preserves_both_groups_order(self, _now):
+        dates = (26, 22, 24, 21, 22, 26)
+        plans = [self._new_custom_plan() for _ in dates]
+        for plan, day in zip(plans, dates, strict=True):
+            TrackedCelebration.objects.filter(pk=plan.pk).update(target_date_ad=date(2026, 12, day))
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(reverse('festivals:tracked-celebration-list-create'))
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual([row['id'] for row in response.data], [plans[i].pk for i in (2, 0, 5, 4, 1, 3)])
+        table = TrackedCelebration._meta.db_table
+        self.assertEqual(sum(f'FROM "{table}"' in query['sql'] for query in queries), 1)

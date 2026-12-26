@@ -18,7 +18,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.festivals.models import TrackedCelebration
+from apps.festivals.models import Festival, TrackedCelebration
 from apps.marketplace.models import Product, Shop
 from .models import CartItem, CartState, Checkout, Order, OrderItem, OrderTrackingEvent, PaymentTransaction
 from .test_checkout import CheckoutFixtures, PROVIDER, khalti_session
@@ -198,7 +198,7 @@ class CheckoutPostgresTests(CheckoutFixtures, TransactionTestCase):
         review = self.review()
         event = TrackedCelebration.objects.create(
             user=self.buyer, custom_title='Synthetic gathering', target_date_ad=date(2026, 12, 20),
-            planned_items=[{'product_id': self.product.pk, 'quantity': 3}],
+            planned_items=[{'product_id': self.product.pk, 'quantity': 5}],
         )
         package = reverse('festivals:tracked-celebration-add-package-to-cart', args=[event.pk])
         imported, stale = self.race(
@@ -210,7 +210,8 @@ class CheckoutPostgresTests(CheckoutFixtures, TransactionTestCase):
         self.assertEqual((stale.status_code, stale.data['code']), (409, 'cart_changed'))
         self.assertEqual(CartItem.objects.get().quantity, 5)
         event.refresh_from_db()
-        self.assertTrue(event.is_package_ordered)
+        self.assertFalse(event.is_package_ordered)
+        self.assertIsNone(event.supplies_state)
 
         current = self.review()
         purchased, imported_again = self.race(
@@ -219,9 +220,65 @@ class CheckoutPostgresTests(CheckoutFixtures, TransactionTestCase):
         )
         self.assertEqual(purchased.status_code, 201, purchased.data)
         self.assertEqual(imported_again.status_code, 200, imported_again.data)
-        self.assertEqual(CartItem.objects.get().quantity, 3)
+        self.assertEqual(CartItem.objects.get().quantity, 5)
         self.assertEqual((OrderItem.objects.get().quantity, OrderItem.objects.get().reservation_state), (5, 'reserved'))
         self.assert_counts(1, 1, 0, 5)
+
+    def test_plan_save_fences_stale_attestation_and_package_import(self):
+        event = TrackedCelebration.objects.create(
+            user=self.buyer, custom_title='Gathering', target_date_ad=date(2026, 12, 20),
+            planned_items=[{'product_id': self.product.pk, 'quantity': 2}],
+        )
+        detail = reverse('festivals:tracked-celebration-detail', args=[event.pk])
+        package = reverse('festivals:tracked-celebration-add-package-to-cart', args=[event.pk])
+
+        def resize(quantity, version):
+            return self.actor_client(self.buyer).patch(
+                detail, {'planned_items': [{'product_id': self.product.pk, 'quantity': quantity}],
+                         'readiness_version': version}, format='json',
+            )
+
+        saved, stale = self.race(
+            lambda: resize(3, 1),
+            lambda: self.actor_client(self.buyer).patch(
+                detail, {'supplies_state': 'ready', 'readiness_version': 1}, format='json',
+            ),
+        )
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual((stale.status_code, stale.data['code']), (409, 'readiness_version_changed'))
+        changed, stale_import = self.race(
+            lambda: resize(4, 2),
+            lambda: self.actor_client(self.buyer).post(package, {'readiness_version': 2}, format='json'),
+        )
+        self.assertEqual(changed.status_code, 200, changed.data)
+        self.assertEqual(stale_import.status_code, 409, stale_import.data)
+        self.assertFalse(CartItem.objects.exists())
+
+    def test_concurrent_festival_assignments_accept_only_one_new_association(self):
+        festival = Festival.objects.create(
+            slug='synthetic-festival', name_en='Synthetic festival', date_start=date(2026, 12, 20),
+            bs_year=2083, bs_month=9, bs_day=5,
+        )
+        first, second = [
+            TrackedCelebration.objects.create(
+                user=self.buyer, custom_title=title, target_date_ad=festival.date_start,
+            )
+            for title in ('First plan', 'Second plan')
+        ]
+
+        def assign(plan):
+            return self.actor_client(self.buyer).patch(
+                reverse('festivals:tracked-celebration-detail', args=[plan.pk]),
+                {'festival': festival.pk, 'readiness_version': 1}, format='json',
+            )
+
+        accepted, rejected = self.race(lambda: assign(first), lambda: assign(second))
+        self.assertEqual(accepted.status_code, 200, accepted.data)
+        self.assertEqual((rejected.status_code, rejected.data['code']), (409, 'festival_already_tracked'))
+        self.assertEqual(
+            list(TrackedCelebration.objects.filter(user=self.buyer, festival=festival).values_list('pk', flat=True)),
+            [first.pk],
+        )
 
     def test_last_unit_cannot_be_oversold_by_two_customers(self):
         Product.objects.filter(pk=self.product.pk).update(stock=1)

@@ -2,14 +2,17 @@ import logging
 import re
 from datetime import date
 
+from django.contrib.auth import get_user_model
 from django.db import DatabaseError, transaction
 from django.db.models import Q
+from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import filters, permissions, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -31,6 +34,7 @@ from .models import (
     RitualStep,
     TrackedCelebration,
 )
+from .readiness import KATHMANDU, MAX_PRODUCT_ID, package_quantities, positive_integer
 from .serializers import (
     FestivalDetailSerializer,
     FestivalListSerializer,
@@ -40,7 +44,9 @@ from .serializers import (
     LifeRitualStepSerializer,
     PujaItemSerializer,
     RitualStepSerializer,
+    ReadinessConflict,
     TrackedCelebrationSerializer,
+    check_readiness_version,
 )
 
 
@@ -133,7 +139,17 @@ def _festival_search_labels_and_dates(token):
     return condition
 
 
-class FestivalViewSet(viewsets.ModelViewSet):
+class ProtectTrackedCatalogDeletion:
+    def perform_destroy(self, instance):
+        try:
+            super().perform_destroy(instance)
+        except ProtectedError:
+            raise ReadinessConflict(
+                'occasion_has_saved_plans', 'This occasion is linked to saved celebration plans.',
+            ) from None
+
+
+class FestivalViewSet(ProtectTrackedCatalogDeletion, viewsets.ModelViewSet):
     """
     Public read endpoints + Admin-only CRUD for Nepali festivals.
 
@@ -496,7 +512,7 @@ class PujaItemViewSet(viewsets.ModelViewSet):
         return qs
 
 
-class LifeRitualViewSet(viewsets.ModelViewSet):
+class LifeRitualViewSet(ProtectTrackedCatalogDeletion, viewsets.ModelViewSet):
     """
     Public read + Admin-only CRUD for occasion-based Traditional Nepali Life Rituals.
 
@@ -624,228 +640,209 @@ class LifeRitualItemViewSet(viewsets.ModelViewSet):
 
 
 
-class TrackedCelebrationListCreateView(APIView):
-    """
-    GET  /api/festivals/tracked/ — List user's tracked celebrations (upcoming first, then past).
-    POST /api/festivals/tracked/ — Track a new celebration (or upsert if festival already tracked).
-    """
-
+class PrivateCelebrationView(APIView):
     permission_classes = [permissions.IsAuthenticated]
+
+    def check_permissions(self, request):
+        super().check_permissions(request)
+        if not request.user.is_active:
+            raise PermissionDenied()
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        add_never_cache_headers(response)
+        return response
+
+
+def _lock_plan_owner(user):
+    # Serialize festival associations while tolerating existing duplicate plans.
+    get_user_model().objects.select_for_update(no_key=True).only('id').get(pk=user.pk)
+
+
+def _owned_plans(user):
+    return TrackedCelebration.objects.filter(user=user).select_related(
+        'festival', 'life_ritual', 'ceremony_booking',
+    )
+
+
+class TrackedCelebrationListCreateView(PrivateCelebrationView):
+    """List personal plans, or explicitly save a plan."""
 
     def get(self, request):
-        today = timezone.localdate()
-        base_qs = TrackedCelebration.objects.filter(user=request.user).select_related(
-            'festival', 'life_ritual'
-        )
-        upcoming = list(base_qs.filter(target_date_ad__gte=today).order_by('target_date_ad', 'id'))
-        past = list(base_qs.filter(target_date_ad__lt=today).order_by('-target_date_ad', '-id'))
+        observed_at = timezone.now()
+        today = observed_at.astimezone(KATHMANDU).date()
+        upcoming, past = [], []
+        for plan in _owned_plans(request.user).order_by('target_date_ad', 'id'):
+            (upcoming if plan.target_date_ad >= today else past).append(plan)
+        past.reverse()
         serializer = TrackedCelebrationSerializer(
-            upcoming + past, many=True, context={'request': request}
+            upcoming + past, many=True, context={'request': request, 'observed_at': observed_at},
         )
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        return Response(serializer.data)
 
+    @transaction.atomic
     def post(self, request):
+        context = {'request': request}
+        existing = None
+        if not isinstance(request.data, dict):
+            raise ValidationError({'detail': 'Supply a celebration plan object.'})
+        raw_festival = request.data.get('festival')
+        if raw_festival is not None:
+            _lock_plan_owner(request.user)
+            field = TrackedCelebrationSerializer(context=context).fields['festival']
+            festival = field.run_validation(raw_festival)
+            if festival is not None:
+                matches = list(_owned_plans(request.user).select_for_update(of=('self',)).filter(
+                    festival_id=festival.pk,
+                )[:2])
+                if len(matches) > 1:
+                    raise ReadinessConflict('multiple_saved_plans', 'Open the specific saved plan to update it.')
+                existing = matches[0] if matches else None
         serializer = TrackedCelebrationSerializer(
-            data=request.data, context={'request': request}
+            existing, data=request.data, partial=existing is not None, context=context,
         )
         serializer.is_valid(raise_exception=True)
-        validated = serializer.validated_data
-        festival = validated.get('festival')
-
-        if festival is not None:
-            existing = TrackedCelebration.objects.filter(
-                user=request.user,
-                festival=festival,
-            ).first()
-            if existing is not None:
-                update_serializer = TrackedCelebrationSerializer(
-                    existing,
-                    data=request.data,
-                    partial=True,
-                    context={'request': request},
-                )
-                update_serializer.is_valid(raise_exception=True)
-                instance = update_serializer.save()
-                return Response(
-                    TrackedCelebrationSerializer(instance, context={'request': request}).data,
-                    status=status.HTTP_200_OK,
-                )
-
-        instance = TrackedCelebration.objects.create(user=request.user, **validated)
-        return Response(
-            TrackedCelebrationSerializer(instance, context={'request': request}).data,
-            status=status.HTTP_201_CREATED,
-        )
+        if existing is not None:
+            serializer.save()
+            return Response(serializer.data)
+        serializer.save(user=request.user)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
-class TrackedCelebrationDetailView(APIView):
-    """GET / PATCH / DELETE /api/festivals/tracked/<id>/ — Owner-isolated tracked celebration."""
-
-    permission_classes = [permissions.IsAuthenticated]
-
-    def _get_object(self, request, pk):
-        return get_object_or_404(
-            TrackedCelebration.objects.select_related('festival', 'life_ritual'),
-            pk=pk,
-            user=request.user,
-        )
+class TrackedCelebrationDetailView(PrivateCelebrationView):
+    """Read, update or delete one owned plan."""
 
     def get(self, request, pk):
-        celebration = self._get_object(request, pk)
-        return Response(
-            TrackedCelebrationSerializer(celebration, context={'request': request}).data,
-            status=status.HTTP_200_OK,
-        )
+        celebration = get_object_or_404(_owned_plans(request.user), pk=pk)
+        return Response(TrackedCelebrationSerializer(celebration, context={'request': request}).data)
 
+    @transaction.atomic
     def patch(self, request, pk):
-        celebration = self._get_object(request, pk)
+        if not isinstance(request.data, dict):
+            raise ValidationError({'detail': 'Supply a celebration plan object.'})
+        if 'festival' in request.data:
+            _lock_plan_owner(request.user)
+        celebration = get_object_or_404(_owned_plans(request.user).select_for_update(of=('self',)), pk=pk)
         serializer = TrackedCelebrationSerializer(
-            celebration,
-            data=request.data,
-            partial=True,
-            context={'request': request},
+            celebration, data=request.data, partial=True, context={'request': request},
         )
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response(
-            TrackedCelebrationSerializer(celebration, context={'request': request}).data,
-            status=status.HTTP_200_OK,
-        )
+        return Response(serializer.data)
 
+    @transaction.atomic
     def delete(self, request, pk):
-        celebration = self._get_object(request, pk)
+        celebration = get_object_or_404(_owned_plans(request.user).select_for_update(of=('self',)), pk=pk)
         celebration.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class TrackedCelebrationAddPackageToCartView(APIView):
-    """
-    POST /api/festivals/tracked/<id>/add-package-to-cart/
-    Atomically adds all active verified planned_items (respecting calculated quantities
-    and available stock) into the authenticated user's Cart.
-    """
+def _import_package_line(user, product, product_id, requested, item):
+    before = item.quantity if item else 0
+    limit = 0
+    reason = None
+    if product is None:
+        reason = 'missing'
+    elif (
+        not product.is_available
+        or not product.shop
+        or product.shop.owner_id == user.pk
+        or not product.shop.is_active
+        or not product.shop.is_verified
+    ):
+        reason = 'unavailable'
+    elif product.stock <= 0:
+        reason = 'out_of_stock'
+    else:
+        limit = product.stock
+    covered = min(limit, requested)
+    added = max(0, covered - before)
+    if added:
+        if item:
+            item.quantity += added
+            item.save(update_fields=['quantity'])
+        else:
+            CartItem.objects.create(user=user, product=product, quantity=added)
+    shortfall = requested - covered
+    if reason is None:
+        reason = 'stock_capped' if shortfall else 'added' if added else 'already_sufficient'
+    return {
+        'product_id': product_id, 'name': product.name_en if product else f'Product #{product_id}',
+        'requested_quantity': requested, 'previous_quantity': before, 'added_quantity': added,
+        'covered_quantity': covered, 'shortfall_quantity': shortfall, 'reason': reason,
+    }
+
+
+_IMPORT_SKIP_REASONS = {
+    'missing': 'Product no longer exists.',
+    'unavailable': 'Product or shop is currently unavailable.',
+    'out_of_stock': 'Out of stock.',
+    'stock_capped': 'Available stock cannot cover the requested quantity.',
+}
+
+
+class TrackedCelebrationAddPackageToCartView(PrivateCelebrationView):
+    """Top up the caller's cart to saved quantities, without changing readiness."""
 
     permission_classes = [IsBuyer]
 
+    @transaction.atomic
     def post(self, request, pk):
-        celebration = get_object_or_404(TrackedCelebration, pk=pk, user=request.user)
-        raw_items = request.data.get('items') if isinstance(request.data, dict) else None
-        items_to_add = raw_items if isinstance(raw_items, list) and raw_items else (
-            celebration.planned_items or []
+        celebration = get_object_or_404(
+            TrackedCelebration.objects.select_for_update(), pk=pk, user=request.user,
         )
-        if not items_to_add:
-            return Response(
-                {'detail': 'No planned package items are saved for this celebration yet.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        parsed_entries = []
-        for entry in items_to_add:
-            if not isinstance(entry, dict):
-                continue
+        if not isinstance(request.data, dict):
+            raise ValidationError({'detail': 'Supply a package import object.'})
+        body = request.data
+        if 'readiness_version' in body:
             try:
-                pid = int(entry.get('product_id'))
-                qty = int(entry.get('quantity', 1))
-            except (TypeError, ValueError):
-                continue
-            if pid > 0 and qty > 0:
-                parsed_entries.append({
-                    'product_id': pid,
-                    'quantity': qty,
-                    'name': entry.get('name', ''),
-                })
+                expected = positive_integer(body['readiness_version'], MAX_PRODUCT_ID)
+            except ValueError:
+                raise ValidationError({'readiness_version': 'Use a positive version number.'}) from None
+            check_readiness_version(celebration, expected)
+            if 'items' in body:
+                raise ValidationError({'items': 'Versioned imports use the saved package only.'})
+        items = body.get('items', [])
+        if not isinstance(items, list):
+            raise ValidationError({'items': 'Supply a list of package items.'})
+        try:
+            quantities = package_quantities(items or celebration.planned_items, strict=True)
+        except ValueError:
+            raise ValidationError({'items': 'Supply valid product IDs and package quantities.'}) from None
+        if not quantities:
+            raise ValidationError({'detail': 'No planned package items are saved for this celebration yet.'})
 
-        if not parsed_entries:
-            return Response(
-                {'detail': 'Planned items do not contain any valid product entries.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        product_ids = sorted({e['product_id'] for e in parsed_entries})
-        added_count = 0
-        total_units_added = 0
-        skipped_items = []
-
-        with transaction.atomic():
-            cart = lock_cart(request.user.pk)
-            locked_products = lock_cart_products(product_ids)
-
-            for entry in parsed_entries:
-                pid = entry['product_id']
-                requested_qty = entry['quantity']
-                product = locked_products.get(pid)
-
-                if product is None:
-                    skipped_items.append({
-                        'product_id': pid,
-                        'name': entry['name'] or f'Product #{pid}',
-                        'reason': 'Product no longer exists.',
-                    })
-                    continue
-
-                if (
-                    not product.is_available
-                    or not product.shop
-                    or product.shop.owner_id == request.user.pk
-                    or not product.shop.is_active
-                    or not product.shop.is_verified
-                ):
-                    skipped_items.append({
-                        'product_id': pid,
-                        'name': product.name_en,
-                        'reason': 'Product or shop is currently unavailable.',
-                    })
-                    continue
-
-                if product.stock <= 0:
-                    skipped_items.append({
-                        'product_id': pid,
-                        'name': product.name_en,
-                        'reason': 'Out of stock.',
-                    })
-                    continue
-
-                existing_cart = CartItem.objects.filter(
-                    user=request.user, product=product
-                ).first()
-                if existing_cart is not None:
-                    target_qty = min(existing_cart.quantity + requested_qty, product.stock)
-                    units_added_now = max(0, target_qty - existing_cart.quantity)
-                    if units_added_now <= 0:
-                        skipped_items.append({
-                            'product_id': pid,
-                            'name': product.name_en,
-                            'reason': f'Cart already holds maximum available stock ({product.stock}).',
-                        })
-                        continue
-                    existing_cart.quantity = target_qty
-                    existing_cart.save(update_fields=['quantity'])
-                    added_count += 1
-                    total_units_added += units_added_now
-                else:
-                    capped_qty = min(requested_qty, product.stock)
-                    CartItem.objects.create(
-                        user=request.user,
-                        product=product,
-                        quantity=capped_qty,
-                    )
-                    added_count += 1
-                    total_units_added += capped_qty
-
-            if added_count:
-                advance_cart(cart)
-                TrackedCelebration.objects.filter(pk=celebration.pk, is_package_ordered=False).update(
-                    is_package_ordered=True, updated_at=timezone.now(),
-                )
-            cart_payload = serialize_cart(cart, list(cart_items(request.user.pk).order_by('-added_at', 'pk')), request)
-
-        return Response(
-            {
-                'tracked_celebration_id': celebration.id,
-                'added_count': added_count,
-                'total_units_added': total_units_added,
-                'skipped_items': skipped_items,
-                'cart': cart_payload,
-            },
-            status=status.HTTP_200_OK,
-        )
+        cart = lock_cart(request.user.pk)
+        products = lock_cart_products(quantities)
+        existing = {
+            item.product_id: item
+            for item in CartItem.objects.filter(user=request.user, product_id__in=quantities)
+        }
+        lines = [
+            _import_package_line(request.user, products.get(pid), pid, requested, existing.get(pid))
+            for pid, requested in quantities.items()
+        ]
+        added_count = sum(line['added_quantity'] > 0 for line in lines)
+        total_units_added = sum(line['added_quantity'] for line in lines)
+        total_shortfall = sum(line['shortfall_quantity'] for line in lines)
+        if added_count:
+            advance_cart(cart)
+        skipped = [
+            {'product_id': line['product_id'], 'name': line['name'], 'reason': _IMPORT_SKIP_REASONS[line['reason']]}
+            for line in lines if line['shortfall_quantity']
+        ]
+        if total_shortfall:
+            outcome = 'partial' if total_units_added else 'none_added'
+        else:
+            outcome = 'full' if total_units_added else 'already_sufficient'
+        return Response({
+            'tracked_celebration_id': celebration.pk,
+            'added_count': added_count,
+            'total_units_added': total_units_added,
+            'total_units_requested': sum(quantities.values()),
+            'total_units_shortfall': total_shortfall,
+            'outcome': outcome,
+            'lines': lines,
+            'skipped_items': skipped,
+            'cart': serialize_cart(cart, list(cart_items(request.user.pk).order_by('-added_at', 'pk')), request),
+        })

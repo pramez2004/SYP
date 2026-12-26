@@ -9,8 +9,6 @@ from django.db.migrations.recorder import MigrationRecorder
 from django.test import TransactionTestCase
 from django.utils import timezone
 
-from .models import PanditBooking
-
 PREVIOUS = ('pandits', '0001_initial')
 INTEGRITY = ('pandits', '0002_booking_integrity')
 
@@ -42,11 +40,13 @@ class BookingMigrationTests(TransactionTestCase):
         engine.migrate(engine.loader.graph.leaf_nodes())
 
     def turn_on(self):
-        MigrationExecutor(connection).migrate([INTEGRITY])
+        engine = MigrationExecutor(connection)
+        engine.migrate([INTEGRITY])
+        return engine.loader.project_state([INTEGRITY]).apps.get_model('pandits', 'PanditBooking')
 
     def test_legacy_values_survive_forwards_and_empty_canonical_reversal(self):
-        self.turn_on()
-        migrated = PanditBooking.objects.get(pk=self.claim.pk)
+        booking_model = self.turn_on()
+        migrated = booking_model.objects.get(pk=self.claim.pk)
         for field in (
             'preferred_date_ad', 'preferred_date_bs', 'confirmed_date_ad', 'status', 'is_paid', 'payment_method',
             'quoted_fee', 'platform_commission_rate', 'platform_commission_amount', 'pandit_payout_amount', 'advance_amount',
@@ -59,23 +59,24 @@ class BookingMigrationTests(TransactionTestCase):
         self.assertIsNone(migrated.service_declared_at)
         MigrationExecutor(connection).migrate([PREVIOUS])
         self.assertNotIn(INTEGRITY, MigrationRecorder(connection).applied_migrations())
-        self.turn_on()
-        self.assertTrue(PanditBooking.objects.get(pk=self.claim.pk).is_paid)
+        booking_model = self.turn_on()
+        self.assertTrue(booking_model.objects.get(pk=self.claim.pk).is_paid)
 
     def test_reversal_refuses_canonical_appointment_or_review_history(self):
-        self.turn_on()
+        booking_model = self.turn_on()
         start_at = timezone.now() + timedelta(days=2)
-        canonical = PanditBooking.objects.create(
+        canonical = booking_model.objects.create(
             customer_id=self.customer.pk, pandit_id=self.profile.pk, city='Damak',
             preferred_date_ad=start_at.date(), scheduled_start_at=start_at, scheduled_end_at=start_at + timedelta(hours=1),
-            request_key=uuid4(), request_fingerprint='a' * 64,
+            request_key=uuid4(), request_fingerprint='a' * 64, booking_code='CB-CANONICAL-001',
+            quoted_fee=Decimal('2500.00'),
         )
         with self.assertRaisesRegex(IrreversibleError, 'forward migration'):
             MigrationExecutor(connection).migrate([PREVIOUS])
         self.assertIn(INTEGRITY, MigrationRecorder(connection).applied_migrations())
-        self.assertIsNotNone(PanditBooking.objects.get(pk=canonical.pk).scheduled_start_at)
+        self.assertIsNotNone(booking_model.objects.get(pk=canonical.pk).scheduled_start_at)
         canonical.delete()
-        PanditBooking.objects.filter(pk=self.claim.pk).update(review_required_at=timezone.now())
+        booking_model.objects.filter(pk=self.claim.pk).update(review_required_at=timezone.now())
         with self.assertRaisesRegex(IrreversibleError, 'forward migration'):
             MigrationExecutor(connection).migrate([PREVIOUS])
-        self.assertTrue(PanditBooking.objects.get(pk=self.claim.pk).is_paid)
+        self.assertTrue(booking_model.objects.get(pk=self.claim.pk).is_paid)
