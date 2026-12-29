@@ -1148,8 +1148,17 @@ export interface CelebrationPackagesResponse {
 
 export type MilestoneStatus = 'completed' | 'due_now' | 'upcoming' | 'overdue';
 
+export type PreparationKey = 'plan_scale' | 'book_pandit' | 'order_package' | 'final_fresh_check';
+export type BookingEvidence = PanditBookingLifecycle | 'review_required' | 'unavailable';
+export type SuppliesState = 'ready' | 'pending' | 'not_required';
+
 export interface CelebrationMilestone {
-  key: string;
+  key: PreparationKey;
+  applicable: boolean;
+  urgency: Exclude<MilestoneStatus, 'completed'> | null;
+  source: 'saved_plan' | 'manual' | 'booking' | null;
+  review_required: boolean;
+  review_reason: 'legacy_purchase_unverified' | 'legacy_booking_unverified' | 'scope_changed' | 'booking_needs_review' | null;
   title_en: string;
   title_ne: string;
   description_en: string;
@@ -1190,6 +1199,13 @@ export interface TrackedCelebration {
   final_check_done: boolean;
   notes: string;
   readiness_percent: number;
+  applicable_steps: number;
+  completed_steps: number;
+  readiness_version: number;
+  ceremony_lead_not_required: boolean;
+  ceremony_booking_id: number | null;
+  ceremony_booking_state: BookingEvidence | null;
+  supplies_state: SuppliesState | 'review_required';
   milestones: CelebrationMilestone[];
   created_at: string;
   updated_at: string;
@@ -1207,14 +1223,30 @@ export interface TrackedCelebrationPayload {
   city?: string;
   budget_npr?: number | string | null;
   planned_items?: SmartPackageItem[];
-  is_package_ordered?: boolean;
-  pandit_booking_id?: number | null;
+  ceremony_lead_not_required?: boolean;
+  ceremony_booking_id?: number | null;
+  supplies_state?: SuppliesState;
   priest_arranged?: boolean;
   final_check_done?: boolean;
   notes?: string;
 }
 
+export interface PackageImportLine {
+  product_id: number;
+  name: string;
+  requested_quantity: number;
+  previous_quantity: number;
+  added_quantity: number;
+  covered_quantity: number;
+  shortfall_quantity: number;
+  reason: 'missing' | 'unavailable' | 'out_of_stock' | 'stock_capped' | 'already_sufficient' | 'added';
+}
+
 export interface AddTrackedPackageToCartResponse {
+  lines: PackageImportLine[];
+  total_units_requested: number;
+  total_units_shortfall: number;
+  outcome: 'none_added' | 'already_sufficient' | 'partial' | 'full';
   tracked_celebration_id: number;
   added_count: number;
   total_units_added: number;

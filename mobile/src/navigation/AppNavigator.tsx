@@ -89,6 +89,8 @@ export type AppStackParamList = {
         festivalId?: number;
         ritualId?: number;
         trackedId?: number;
+        custom?: boolean;
+        occasion?: { name_en: string; name_ne: string; slug: string; date_start?: string };
       }
     | undefined;
   AiAssistant:

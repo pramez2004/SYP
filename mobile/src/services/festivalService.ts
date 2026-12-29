@@ -52,34 +52,35 @@ export async function getFestivalRituals(slug: string): Promise<RitualStep[]> {
 }
 
 export async function getFestivalChecklist(slug: string): Promise<FestivalChecklistResponse> {
-  const { data } = await apiClient.get<FestivalChecklistResponse>(
-    API_ENDPOINTS.festivalChecklist(slug),
-  );
+  const { data } = await apiClient.get<FestivalChecklistResponse>(API_ENDPOINTS.festivalChecklist(slug));
   return data;
 }
 
-export async function fetchTrackedCelebrations(): Promise<TrackedCelebration[]> {
-  const { data } = await apiClient.get<TrackedCelebration[]>(
-    API_ENDPOINTS.TRACKED_CELEBRATIONS,
-  );
+export async function fetchTrackedCelebrations(authSession: number): Promise<TrackedCelebration[]> {
+  const { data } = await apiClient.get<TrackedCelebration[]>(API_ENDPOINTS.TRACKED_CELEBRATIONS, {
+    authSession,
+  });
   return data;
 }
 
 export async function fetchTrackedCelebrationDetail(
   id: number,
+  authSession: number,
 ): Promise<TrackedCelebration> {
-  const { data } = await apiClient.get<TrackedCelebration>(
-    API_ENDPOINTS.trackedCelebrationDetail(id),
-  );
+  const { data } = await apiClient.get<TrackedCelebration>(API_ENDPOINTS.trackedCelebrationDetail(id), {
+    authSession,
+  });
   return data;
 }
 
 export async function createTrackedCelebration(
   payload: TrackedCelebrationPayload,
+  authSession: number,
 ): Promise<TrackedCelebration> {
   const { data } = await apiClient.post<TrackedCelebration>(
     API_ENDPOINTS.TRACKED_CELEBRATIONS,
     payload,
+    { authSession },
   );
   return data;
 }
@@ -87,24 +88,30 @@ export async function createTrackedCelebration(
 export async function updateTrackedCelebration(
   id: number,
   payload: TrackedCelebrationPayload,
+  version: number,
+  authSession: number,
 ): Promise<TrackedCelebration> {
   const { data } = await apiClient.patch<TrackedCelebration>(
     API_ENDPOINTS.trackedCelebrationDetail(id),
-    payload,
+    { ...payload, readiness_version: version },
+    { authSession },
   );
   return data;
 }
 
-export async function deleteTrackedCelebration(id: number): Promise<void> {
-  await apiClient.delete(API_ENDPOINTS.trackedCelebrationDetail(id));
+export async function deleteTrackedCelebration(id: number, authSession: number): Promise<void> {
+  await apiClient.delete(API_ENDPOINTS.trackedCelebrationDetail(id), { authSession });
 }
 
 export async function addTrackedPackageToCart(
   id: number,
+  version: number,
+  authSession: number,
 ): Promise<AddTrackedPackageToCartResponse> {
   const { data } = await apiClient.post<AddTrackedPackageToCartResponse>(
     API_ENDPOINTS.trackedCelebrationAddPackage(id),
-    {},
+    { readiness_version: version },
+    { authSession },
   );
   return data;
 }

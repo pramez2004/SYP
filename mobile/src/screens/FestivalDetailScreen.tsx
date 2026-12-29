@@ -6,7 +6,6 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { useFocusEffect } from '@react-navigation/native';
 import {
   Pressable,
   RefreshControl,
@@ -48,7 +47,6 @@ import { useKathmanduToday } from '../hooks/useKathmanduToday';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import {
-  fetchTrackedCelebrations,
   getFestivalChecklist,
   getFestivalDetail,
   getFestivalRituals,
@@ -59,7 +57,6 @@ import {
   FestivalDetail,
   PujaItem,
   RitualStep,
-  TrackedCelebration,
 } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { festivalDaysUntil, formatDaysUntilLabel } from '../utils/dateUtils';
@@ -207,7 +204,6 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
   const [cartNotice, setCartNotice] = useState('');
   const [cartError, setCartError] = useState('');
   const [orderingChecklist, setOrderingChecklist] = useState(false);
-  const [trackedMatch, setTrackedMatch] = useState<TrackedCelebration | null>(null);
 
   const storageKey = `${CHECKLIST_STORAGE_PREFIX}${slug}`;
 
@@ -288,19 +284,6 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
     loadStoredTicks();
     loadDetail();
   }, [loadStoredTicks, loadDetail]);
-
-  useFocusEffect(
-    useCallback(() => {
-      if (!festival?.id) return;
-      fetchTrackedCelebrations()
-        .then((list) => {
-          setTrackedMatch(list.find((c) => c.festival === festival.id) || null);
-        })
-        .catch(() => {
-          setTrackedMatch(null);
-        });
-    }, [festival?.id]),
-  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -543,11 +526,17 @@ export default function FestivalDetailScreen({ route, navigation }: any) {
       </Card>
 
       <PlanTrackActionCard
-        trackedMatch={trackedMatch}
-        onPress={() =>
+        festivalId={festival.id}
+        onPress={(trackedId) =>
           navigation.navigate('CelebrationPlanner', {
             festivalId: festival.id,
-            trackedId: trackedMatch?.id,
+            trackedId,
+            occasion: {
+              name_en: festival.name_en,
+              name_ne: festival.name_ne,
+              slug: festival.slug,
+              date_start: festival.date_start,
+            },
           })
         }
       />

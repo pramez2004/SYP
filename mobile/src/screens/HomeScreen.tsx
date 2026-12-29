@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useFocusEffect } from '@react-navigation/native';
+import { HomeEntry, useOwnedPlans } from '../components/planner/Entries';
 import {
   FlatList,
+  useWindowDimensions,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -40,24 +41,17 @@ import { useKathmanduToday } from '../hooks/useKathmanduToday';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import {
-  fetchTrackedCelebrations,
   getFestivalDetail,
   getTodayFestivals,
   getUpcomingFestivals,
 } from '../services/festivalService';
-import { FestivalDetail, FestivalSummary, TrackedCelebration } from '../types/api';
-import { toNepaliDigits } from '../utils/bsCalendar';
+import { FestivalDetail, FestivalSummary } from '../types/api';
 import { festivalDaysUntil, formatDaysUntilLabel, homeFestivalView } from '../utils/dateUtils';
 import { extractReadableError } from '../utils/errorMessages';
-import {
-  computeDaysRemainingFromIso,
-  formatCountdownBadgeLabel,
-  getLocalizedTierShortLabel,
-  getLocalizedTrackedTitle,
-} from '../utils/plannerUtils';
-
 export default function HomeScreen({ navigation }: any) {
   const insets = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
+  const stackActions = fontScale > 1.2;
   const { user } = useAuth();
   const { t, language, toggleLanguage } = useLanguage();
   const today = useKathmanduToday();
@@ -70,7 +64,7 @@ export default function HomeScreen({ navigation }: any) {
   const [heroCandidates, setHeroCandidates] = useState<FestivalSummary[]>([]);
   const [loadedDay, setLoadedDay] = useState<string | null>(null);
   const [heroDetail, setHeroDetail] = useState<FestivalDetail | null>(null);
-  const [trackedCelebrations, setTrackedCelebrations] = useState<TrackedCelebration[]>([]);
+  const plans = useOwnedPlans();
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -120,19 +114,6 @@ export default function HomeScreen({ navigation }: any) {
     }
   }, [selectedTradition, t.common.loadFailed, t.common.networkError, today]);
 
-  const loadTracked = useCallback(async () => {
-    if (!user) {
-      setTrackedCelebrations([]);
-      return;
-    }
-    try {
-      const list = await fetchTrackedCelebrations();
-      setTrackedCelebrations(list);
-    } catch {
-      // Keep Home responsive if tracked fetch fails
-    }
-  }, [user]);
-
   const lastDay = useRef(today);
   useEffect(() => {
     void loadData(lastDay.current !== today);
@@ -140,16 +121,10 @@ export default function HomeScreen({ navigation }: any) {
     return () => { latestLoad.current++; };
   }, [loadData, today]);
 
-  useFocusEffect(
-    useCallback(() => {
-      loadTracked();
-    }, [loadTracked]),
-  );
-
   const onRefresh = () => {
     setRefreshing(true);
     loadData();
-    loadTracked();
+    plans.reload();
   };
 
   const getFestivalName = (f: FestivalSummary) =>
@@ -319,155 +294,62 @@ export default function HomeScreen({ navigation }: any) {
     );
   };
 
+  const headerActions = (
+    <View style={styles.headerActions}>
+      <Pressable
+        onPress={toggleLanguage}
+        accessibilityRole="button"
+        accessibilityLabel={t.profile.switchLanguage}
+        style={({ pressed }) => [
+          styles.langMedallion,
+          pressed && styles.langMedallionPressed,
+        ]}
+      >
+        <Text maxFontSizeMultiplier={1.25} style={styles.langMedallionText}>
+          {t.profile.switchShort}
+        </Text>
+      </Pressable>
+      <Pressable
+        onPress={() => navigation.navigate('GlobalSearch')}
+        accessibilityRole="button"
+        accessibilityLabel={t.search.buttonLabel}
+        style={({ pressed }) => [
+          styles.searchCircleBtn,
+          pressed && styles.langMedallionPressed,
+        ]}
+      >
+        <AppIcon
+          name="search"
+          size={ICON_SIZES.sm}
+          color={colors.textPrimary}
+        />
+      </Pressable>
+      <ProfileAvatarButton />
+    </View>
+  );
+
   const renderHeader = () => (
     <View>
       <ScreenHeader
         eyebrow={greetingEyebrow}
         eyebrowStyle={styles.homeEyebrow}
         title={t.app.name}
-        titleStyle={styles.homeTitle}
+        titleStyle={[styles.homeTitle, stackActions && TYPOGRAPHY.title]}
         subtitle={t.app.tagline}
-        rightAccessory={
-          <View style={styles.headerActions}>
-            <Pressable
-              onPress={toggleLanguage}
-              accessibilityRole="button"
-              accessibilityLabel={t.profile.switchLanguage}
-              style={({ pressed }) => [
-                styles.langMedallion,
-                pressed && styles.langMedallionPressed,
-              ]}
-            >
-              <Text maxFontSizeMultiplier={1.25} style={styles.langMedallionText}>
-                {t.profile.switchShort}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => navigation.navigate('GlobalSearch')}
-              accessibilityRole="button"
-              accessibilityLabel={t.search.buttonLabel}
-              style={({ pressed }) => [
-                styles.searchCircleBtn,
-                pressed && styles.langMedallionPressed,
-              ]}
-            >
-              <AppIcon
-                name="search"
-                size={ICON_SIZES.sm}
-                color={colors.textPrimary}
-              />
-            </Pressable>
-            <ProfileAvatarButton />
-          </View>
-        }
+        rightAccessory={stackActions ? undefined : headerActions}
       />
-
-      {!loading && !errorMessage ? renderRoyalCrimsonHero() : null}
-
-      {!loading && !errorMessage && trackedCelebrations.length > 0 ? (
-        <View style={styles.trackedSection}>
-          <View style={styles.trackedSectionHeader}>
-            <SectionHeader
-              title={t.planner.homeSectionTitle}
-              subtitle={t.planner.homeSectionSubtitle}
-              icon={
-                <AppIcon
-                  name="clock"
-                  size={ICON_SIZES.md}
-                  color={colors.primary}
-                />
-              }
-            />
-          </View>
-
-          {trackedCelebrations.map((trackedItem) => {
-            const title = getLocalizedTrackedTitle(trackedItem, language);
-            const remaining = computeDaysRemainingFromIso(trackedItem.target_date_ad, today)
-              ?? trackedItem.days_remaining;
-            const countdownLabel = formatCountdownBadgeLabel(
-              remaining,
-              t.planner,
-              language,
-            );
-            const guestsDisplay =
-              language === 'ne'
-                ? toNepaliDigits(trackedItem.guest_count)
-                : String(trackedItem.guest_count);
-            const tierDisplay = getLocalizedTierShortLabel(
-              trackedItem.tier,
-              language,
-            );
-            const summaryLine = t.planner.guestTierSummary
-              .replace('{guests}', guestsDisplay)
-              .replace('{tier}', tierDisplay);
-            const readinessText =
-              language === 'ne'
-                ? `${toNepaliDigits(trackedItem.readiness_percent)}%`
-                : `${trackedItem.readiness_percent}%`;
-
-            return (
-              <Pressable
-                key={trackedItem.id}
-                onPress={() =>
-                  navigation.navigate('CelebrationPlanner', {
-                    trackedId: trackedItem.id,
-                    festivalId: trackedItem.festival ?? undefined,
-                    ritualId: trackedItem.life_ritual ?? undefined,
-                  })
-                }
-                accessibilityRole="button"
-                accessibilityLabel={`${title}, ${countdownLabel}, ${summaryLine}`}
-                style={({ pressed }) => [
-                  styles.trackedCard,
-                  pressed && styles.saathiBannerPressed,
-                ]}
-              >
-                <View style={styles.trackedTopRow}>
-                  <View style={styles.trackedTitleWrap}>
-                    <Text numberOfLines={1} style={styles.trackedTitle}>
-                      {title}
-                    </Text>
-                    <Text numberOfLines={1} style={styles.trackedMeta}>
-                      {summaryLine}
-                    </Text>
-                  </View>
-
-                  <View
-                    style={[
-                      styles.trackedBadge,
-                      remaining === 0 && styles.trackedBadgeToday,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.trackedBadgeText,
-                        remaining === 0 &&
-                          styles.trackedBadgeTextToday,
-                      ]}
-                    >
-                      {countdownLabel}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.trackedProgressRow}>
-                  <Text style={styles.trackedReadinessLabel}>
-                    {t.planner.readinessLabel}
-                  </Text>
-                  <Text style={styles.trackedReadinessPct}>{readinessText}</Text>
-                </View>
-                <View style={styles.trackedTrack}>
-                  <View
-                    style={[
-                      styles.trackedFill,
-                      { width: `${trackedItem.readiness_percent}%` },
-                    ]}
-                  />
-                </View>
-              </Pressable>
-            );
-          })}
+      {stackActions && (
+        <View style={{ alignItems: 'flex-end', marginHorizontal: SPACING.lg, marginBottom: SPACING.md }}>
+          {headerActions}
         </View>
+      )}
+
+      {!loading && !errorMessage && (!heroFestival || heroFestival.id !== plans.rows?.[0]?.festival)
+        ? renderRoyalCrimsonHero() : null}
+      {!loading && !errorMessage && user ? (
+        <HomeEntry list={plans} detail={slug=>navigation.navigate('FestivalDetail',{slug})} open={(trackedId) =>
+          navigation.navigate('CelebrationPlanner', trackedId ? { trackedId } : undefined)
+        } />
       ) : null}
 
       {!loading && !errorMessage ? (
@@ -628,7 +510,7 @@ export default function HomeScreen({ navigation }: any) {
         styles.listContent,
         { paddingBottom: Math.max(insets.bottom, SPACING.md) + SPACING.lg },
       ]}
-      data={loading || errorMessage ? [] : upcomingFestivals}
+      data={loading || errorMessage ? [] : upcomingFestivals.filter(item => item.id !== plans.rows?.[0]?.festival)}
       keyExtractor={(item) => String(item.id)}
       renderItem={renderFestivalItem}
       ListHeaderComponent={renderHeader}
@@ -892,87 +774,6 @@ function createStyles(colors: ThemeColors, isDark: boolean) {
     saathiSubtitle: {
       ...TYPOGRAPHY.body,
       color: colors.textSecondary,
-    },
-    trackedSection: {
-      marginBottom: SPACING.md,
-    },
-    trackedSectionHeader: {
-      paddingHorizontal: SPACING.lg,
-    },
-    trackedCard: {
-      marginHorizontal: SPACING.lg,
-      marginBottom: SPACING.sm,
-      borderRadius: BORDER_RADIUS.lg,
-      backgroundColor: colors.surface,
-      borderWidth: BORDER_WIDTH.hairline,
-      borderColor: colors.medallionRing,
-      padding: SPACING.md,
-      ...SHADOWS.sm,
-    },
-    trackedTopRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'flex-start',
-      gap: SPACING.sm,
-      marginBottom: SPACING.sm,
-    },
-    trackedTitleWrap: {
-      flex: 1,
-      minWidth: 0,
-    },
-    trackedTitle: {
-      ...TYPOGRAPHY.subtitle,
-      fontWeight: FONT_WEIGHTS.bold,
-      color: colors.textPrimary,
-    },
-    trackedMeta: {
-      ...TYPOGRAPHY.caption,
-      color: colors.textSecondary,
-      marginTop: 2,
-    },
-    trackedBadge: {
-      paddingHorizontal: SPACING.sm,
-      paddingVertical: 4,
-      borderRadius: BORDER_RADIUS.full,
-      backgroundColor: colors.statusUpcomingBg,
-      flexShrink: 0,
-    },
-    trackedBadgeToday: {
-      backgroundColor: colors.statusTodayBg,
-    },
-    trackedBadgeText: {
-      ...TYPOGRAPHY.caption,
-      fontWeight: FONT_WEIGHTS.bold,
-      color: colors.statusUpcomingText,
-    },
-    trackedBadgeTextToday: {
-      color: colors.statusTodayText,
-    },
-    trackedProgressRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: 4,
-    },
-    trackedReadinessLabel: {
-      ...TYPOGRAPHY.caption,
-      color: colors.textSecondary,
-    },
-    trackedReadinessPct: {
-      ...TYPOGRAPHY.caption,
-      fontWeight: FONT_WEIGHTS.bold,
-      color: colors.success,
-    },
-    trackedTrack: {
-      height: 6,
-      borderRadius: BORDER_RADIUS.full,
-      backgroundColor: colors.surfaceElevated,
-      overflow: 'hidden',
-    },
-    trackedFill: {
-      height: '100%',
-      borderRadius: BORDER_RADIUS.full,
-      backgroundColor: colors.success,
     },
   });
 }

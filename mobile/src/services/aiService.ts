@@ -88,12 +88,12 @@ export async function scanHandwrittenPujaList(
 }
 
 export async function generateCelebrationPackages(
-  payload: CelebrationPackagesPayload,
+  payload: CelebrationPackagesPayload, authSession: number,
 ): Promise<CelebrationPackagesResponse> {
   const { data } = await apiClient.post<CelebrationPackagesResponse>(
     API_ENDPOINTS.AI_CELEBRATION_PACKAGES,
     payload,
-    { timeout: 25000 },
+    { timeout: 25000, authSession },
   );
   return data;
 }

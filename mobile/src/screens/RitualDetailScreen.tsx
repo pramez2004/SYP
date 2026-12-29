@@ -6,7 +6,6 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { useFocusEffect } from '@react-navigation/native';
 import {
   Pressable,
   RefreshControl,
@@ -45,7 +44,6 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
-import { fetchTrackedCelebrations } from '../services/festivalService';
 import { addToCart } from '../services/orderService';
 import { fetchRecommendedPandits } from '../services/panditService';
 import {
@@ -57,7 +55,6 @@ import {
   LifeRitualDetail,
   LifeRitualItem,
   PanditSummary,
-  TrackedCelebration,
 } from '../types/api';
 import { toNepaliDigits } from '../utils/bsCalendar';
 import { extractReadableError } from '../utils/errorMessages';
@@ -221,7 +218,6 @@ export default function RitualDetailScreen({ route, navigation }: any) {
   const [cartNotice, setCartNotice] = useState('');
   const [cartError, setCartError] = useState('');
   const [orderingChecklist, setOrderingChecklist] = useState(false);
-  const [trackedMatch, setTrackedMatch] = useState<TrackedCelebration | null>(null);
 
   const storageKey = `${RITUAL_TICKS_PREFIX}${slug}`;
 
@@ -306,19 +302,6 @@ export default function RitualDetailScreen({ route, navigation }: any) {
     loadStoredTicks();
     loadDetail();
   }, [loadDetail, loadStoredTicks]);
-
-  useFocusEffect(
-    useCallback(() => {
-      if (!ritual?.id) return;
-      fetchTrackedCelebrations()
-        .then((list) => {
-          setTrackedMatch(list.find((c) => c.life_ritual === ritual.id) || null);
-        })
-        .catch(() => {
-          setTrackedMatch(null);
-        });
-    }, [ritual?.id]),
-  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -571,11 +554,16 @@ export default function RitualDetailScreen({ route, navigation }: any) {
       </Card>
 
       <PlanTrackActionCard
-        trackedMatch={trackedMatch}
-        onPress={() =>
+        ritualId={ritual.id}
+        onPress={(trackedId) =>
           navigation.navigate('CelebrationPlanner', {
             ritualId: ritual.id,
-            trackedId: trackedMatch?.id,
+            trackedId,
+            occasion: {
+              name_en: ritual.name_en,
+              name_ne: ritual.name_ne,
+              slug: ritual.slug,
+            },
           })
         }
       />
