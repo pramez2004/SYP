@@ -31,8 +31,9 @@ export const API_ENDPOINTS = {
   festivalChecklist: (slug: string) => `/api/festivals/${slug}/checklist/`,
   TRACKED_CELEBRATIONS: '/api/festivals/tracked/',
   trackedCelebrationDetail: (id: number) => `/api/festivals/tracked/${id}/`,
-  trackedCelebrationAddPackage: (id: number) =>
-    `/api/festivals/tracked/${id}/add-package-to-cart/`,
+  trackedPackageReview: (id: number) => `/api/festivals/tracked/${id}/package-review/`,
+  trackedPackageImport: (id: number) => `/api/festivals/tracked/${id}/import-reviewed-package/`,
+  stopTracking: (id: number) => `/api/festivals/tracked/${id}/stop-tracking/`,
 
   // Traditional Life Rituals (Occasion-Based)
   RITUALS: '/api/rituals/',

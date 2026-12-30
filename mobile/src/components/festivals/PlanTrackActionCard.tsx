@@ -40,6 +40,9 @@ export function PlanTrackActionCard({
           onPress={() => onPress(matches.length === 1 ? matches[0].id : undefined)}
         />
       )}
+      {!failed && !!ritualId && matches.length === 1 && (
+        <Action title={a.separate} onPress={() => onPress()} />
+      )}
     </View>
   );
 }

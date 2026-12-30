@@ -1231,7 +1231,35 @@ export interface TrackedCelebrationPayload {
   notes?: string;
 }
 
+export interface PackageReviewLine {
+  product_id: number;
+  requested_quantity: number;
+  previous_quantity: number;
+  covered_quantity: number;
+  added_quantity: number;
+  available: boolean;
+  name?: string;
+  name_ne?: string;
+  shop_id?: number;
+  merchant_reference?: string;
+  shop_name?: string;
+  shop_city?: string;
+}
+
+export interface PackageReview {
+  tracked_celebration_id: number;
+  readiness_version: number;
+  cart_revision: string;
+  review_proof: string;
+  expires_at: string;
+  lines: PackageReviewLine[];
+}
+
 export interface PackageImportLine {
+  shop_id?: number;
+  merchant_reference?: string;
+  shop_name?: string;
+  shop_city?: string;
   product_id: number;
   name: string;
   requested_quantity: number;

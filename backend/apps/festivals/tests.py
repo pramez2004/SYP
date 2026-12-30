@@ -34,6 +34,8 @@ from apps.festivals.models import (
 from apps.marketplace.models import Product, Shop
 from apps.pandits.models import PanditBooking, PanditProfile
 
+from .test_package_review import import_package, reviewed_package, stop_tracking
+
 User = get_user_model()
 
 
@@ -1593,7 +1595,8 @@ class TrackedCelebrationAPITests(APITestCase):
         self.assertIsNone(patch_res.data['pandit_booking_id'])
         self.assertIsNone(TrackedCelebration.objects.get(pk=res1.data['id']).pandit_booking_id)
 
-        del_res = self.client.delete(detail_url)
+        current = TrackedCelebration.objects.get(pk=res1.data['id'])
+        del_res = self.client.delete(stop_tracking(current, patch_res.data['readiness_version']))
         self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(self.client.get(detail_url).status_code, status.HTTP_404_NOT_FOUND)
 
@@ -1671,11 +1674,8 @@ class TrackedCelebrationAPITests(APITestCase):
             ],
         )
 
-        url = reverse(
-            'festivals:tracked-celebration-add-package-to-cart',
-            kwargs={'pk': celebration.id},
-        )
-        res = self.client.post(url, {}, format='json')
+        body, _ = reviewed_package(self, celebration)
+        res = import_package(self.client, celebration, body)
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res.data['added_count'], 2)
         self.assertEqual(res.data['total_units_added'], 5)
@@ -2021,15 +2021,17 @@ class TrackedCelebrationAPITests(APITestCase):
             {'product_id': self.prod_kalash.pk, 'quantity': 6},
             {'product_id': self.prod_kalash.pk, 'quantity': 6},
         ])
-        url = reverse('festivals:tracked-celebration-add-package-to-cart', args=[plan.pk])
         CartItem.objects.create(user=self.user_a, product=self.prod_kalash, quantity=3)
-        result = self.client.post(url, {'readiness_version': 1}, format='json')
+        body, lines = reviewed_package(self, plan)
+        self.assertEqual([line['requested_quantity'] for line in lines], [12])
+        result = import_package(self.client, plan, body)
         self.assertEqual(result.status_code, 200, result.data)
         self.assertEqual((result.data['outcome'], result.data['total_units_added']), ('partial', 7))
         line = result.data['lines'][0]
         self.assertEqual((line['requested_quantity'], line['covered_quantity'], line['shortfall_quantity']), (12, 10, 2))
         self.assertEqual(line['reason'], 'stock_capped')
-        second = self.client.post(url, {}, format='json')
+        fresh, _ = reviewed_package(self, plan)
+        second = import_package(self.client, plan, fresh)
         self.assertEqual(second.data['outcome'], 'none_added')
         self.assertEqual(second.data['cart']['cart_revision'], result.data['cart']['cart_revision'])
         clear = self.client.delete(reverse('orders:cart-clear'))
@@ -2095,14 +2097,15 @@ class TrackedCelebrationAPITests(APITestCase):
         from apps.orders.models import CartItem
 
         plan = self._new_custom_plan(planned_items=[{'product_id': self.prod_kalash.pk, 'quantity': 3}])
-        url = reverse('festivals:tracked-celebration-add-package-to-cart', args=[plan.pk])
+        body, _ = reviewed_package(self, plan)
         with patch('apps.festivals.views.serialize_cart', side_effect=RuntimeError('synthetic failure')):
             with self.assertRaisesRegex(RuntimeError, 'synthetic failure'):
-                self.client.post(url, {}, format='json')
+                import_package(self.client, plan, body)
         self.assertFalse(CartItem.objects.exists())
-        response = self.client.post(url, {}, format='json')
+        response = import_package(self.client, plan, body)
         self.assertEqual((response.data['outcome'], response.data['total_units_added']), ('full', 3))
-        repeated = self.client.post(url, {}, format='json')
+        fresh, _ = reviewed_package(self, plan)
+        repeated = import_package(self.client, plan, fresh)
         self.assertEqual((repeated.data['outcome'], repeated.data['total_units_added']), ('already_sufficient', 0))
         self.assertEqual(repeated.data['cart']['cart_revision'], response.data['cart']['cart_revision'])
 

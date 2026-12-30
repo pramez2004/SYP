@@ -17,7 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.authentication.permissions import IsAdminUser
-from apps.orders.cart import IsBuyer, advance_cart, cart_items, lock_cart, lock_cart_products
+from apps.orders.cart import IsBuyer, advance_cart, cart_items
 from apps.orders.models import CartItem
 from apps.orders.serializers import serialize_cart
 from config.list_queries import StableOrderingFilter, filter_global_search, global_search_tokens
@@ -34,7 +34,10 @@ from .models import (
     RitualStep,
     TrackedCelebration,
 )
-from .readiness import KATHMANDU, MAX_PRODUCT_ID, package_quantities, positive_integer
+from .package_review import (
+    PackageReview, PreconditionRequired, ReviewParser, invalid_request, locked_cart, review_fields,
+)
+from .readiness import KATHMANDU, MAX_PRODUCT_ID, positive_integer
 from .serializers import (
     FestivalDetailSerializer,
     FestivalListSerializer,
@@ -730,46 +733,53 @@ class TrackedCelebrationDetailView(PrivateCelebrationView):
         serializer.save()
         return Response(serializer.data)
 
+    def delete(self, request, pk):
+        get_object_or_404(TrackedCelebration, pk=pk, user=request.user)
+        raise PreconditionRequired('readiness_version_required')
+
+
+class StopTrackingView(PrivateCelebrationView):
     @transaction.atomic
     def delete(self, request, pk):
-        celebration = get_object_or_404(_owned_plans(request.user).select_for_update(of=('self',)), pk=pk)
-        celebration.delete()
+        plan = get_object_or_404(TrackedCelebration.objects.select_for_update(), pk=pk, user=request.user)
+        versions = request.query_params.getlist('readiness_version')
+        if request.body or request.query_params.keys() - {'readiness_version'} or len(versions) > 1:
+            raise invalid_request()
+        if not versions:
+            raise PreconditionRequired('readiness_version_required')
+        try:
+            version = positive_integer(versions[0], MAX_PRODUCT_ID)
+        except ValueError:
+            raise invalid_request() from None
+        check_readiness_version(plan, version)
+        plan.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-def _import_package_line(user, product, product_id, requested, item):
-    before = item.quantity if item else 0
-    limit = 0
-    reason = None
-    if product is None:
-        reason = 'missing'
-    elif (
-        not product.is_available
-        or not product.shop
-        or product.shop.owner_id == user.pk
-        or not product.shop.is_active
-        or not product.shop.is_verified
-    ):
-        reason = 'unavailable'
-    elif product.stock <= 0:
-        reason = 'out_of_stock'
-    else:
-        limit = product.stock
-    covered = min(limit, requested)
-    added = max(0, covered - before)
+def _import_package_line(user, review, line):
+    pid = line['product_id']
+    added = line['added_quantity']
+    item = review.items.get(pid)
     if added:
         if item:
             item.quantity += added
             item.save(update_fields=['quantity'])
         else:
-            CartItem.objects.create(user=user, product=product, quantity=added)
-    shortfall = requested - covered
-    if reason is None:
-        reason = 'stock_capped' if shortfall else 'added' if added else 'already_sufficient'
+            CartItem.objects.create(user=user, product_id=pid, quantity=added)
+    shortfall = line['requested_quantity'] - line['covered_quantity']
+    if pid not in review.products:
+        reason = 'missing'
+    elif not line['available']:
+        reason = 'unavailable'
+    elif not line['covered_quantity']:
+        reason = 'out_of_stock'
+    elif shortfall:
+        reason = 'stock_capped'
+    else:
+        reason = 'added' if added else 'already_sufficient'
     return {
-        'product_id': product_id, 'name': product.name_en if product else f'Product #{product_id}',
-        'requested_quantity': requested, 'previous_quantity': before, 'added_quantity': added,
-        'covered_quantity': covered, 'shortfall_quantity': shortfall, 'reason': reason,
+        **line, 'name': line.get('name', 'Unavailable product'),
+        'shortfall_quantity': shortfall, 'reason': reason,
     }
 
 
@@ -782,46 +792,35 @@ _IMPORT_SKIP_REASONS = {
 
 
 class TrackedCelebrationAddPackageToCartView(PrivateCelebrationView):
-    """Top up the caller's cart to saved quantities, without changing readiness."""
+    """Retired. Unversioned callers must never bypass reviewed import."""
 
     permission_classes = [IsBuyer]
 
+    def post(self, request, pk):
+        get_object_or_404(TrackedCelebration, pk=pk, user=request.user)
+        raise PreconditionRequired()
+
+
+class PackageReviewView(PrivateCelebrationView):
+    permission_classes = [IsBuyer]
+    parser_classes = [ReviewParser]
+    importing = False
+
     @transaction.atomic
     def post(self, request, pk):
-        celebration = get_object_or_404(
-            TrackedCelebration.objects.select_for_update(), pk=pk, user=request.user,
-        )
-        if not isinstance(request.data, dict):
-            raise ValidationError({'detail': 'Supply a package import object.'})
-        body = request.data
-        if 'readiness_version' in body:
-            try:
-                expected = positive_integer(body['readiness_version'], MAX_PRODUCT_ID)
-            except ValueError:
-                raise ValidationError({'readiness_version': 'Use a positive version number.'}) from None
-            check_readiness_version(celebration, expected)
-            if 'items' in body:
-                raise ValidationError({'items': 'Versioned imports use the saved package only.'})
-        items = body.get('items', [])
-        if not isinstance(items, list):
-            raise ValidationError({'items': 'Supply a list of package items.'})
-        try:
-            quantities = package_quantities(items or celebration.planned_items, strict=True)
-        except ValueError:
-            raise ValidationError({'items': 'Supply valid product IDs and package quantities.'}) from None
-        if not quantities:
-            raise ValidationError({'detail': 'No planned package items are saved for this celebration yet.'})
+        # Mask ownership before validation. Lock Cart before plan to match account
+        # deletion, then recheck ownership and version on the locked row.
+        plans = TrackedCelebration.objects.filter(user=request.user)
+        candidate = get_object_or_404(plans, pk=pk)
+        version, revision, proof = review_fields(request.data, importing=self.importing)
+        cart = locked_cart(request.user)
+        review = PackageReview(candidate, cart, version, revision)
+        celebration = review.plan
+        if not self.importing:
+            return Response(review.issue())
 
-        cart = lock_cart(request.user.pk)
-        products = lock_cart_products(quantities)
-        existing = {
-            item.product_id: item
-            for item in CartItem.objects.filter(user=request.user, product_id__in=quantities)
-        }
-        lines = [
-            _import_package_line(request.user, products.get(pid), pid, requested, existing.get(pid))
-            for pid, requested in quantities.items()
-        ]
+        review.verify(proof)
+        lines = [_import_package_line(request.user, review, line) for line in review.lines]
         added_count = sum(line['added_quantity'] > 0 for line in lines)
         total_units_added = sum(line['added_quantity'] for line in lines)
         total_shortfall = sum(line['shortfall_quantity'] for line in lines)
@@ -839,10 +838,14 @@ class TrackedCelebrationAddPackageToCartView(PrivateCelebrationView):
             'tracked_celebration_id': celebration.pk,
             'added_count': added_count,
             'total_units_added': total_units_added,
-            'total_units_requested': sum(quantities.values()),
+            'total_units_requested': sum(line['requested_quantity'] for line in lines),
             'total_units_shortfall': total_shortfall,
             'outcome': outcome,
             'lines': lines,
             'skipped_items': skipped,
             'cart': serialize_cart(cart, list(cart_items(request.user.pk).order_by('-added_at', 'pk')), request),
         })
+
+
+class ImportReviewedPackageView(PackageReviewView):
+    importing = True

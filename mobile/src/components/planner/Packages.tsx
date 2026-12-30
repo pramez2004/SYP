@@ -144,7 +144,7 @@ function ItemRow({
 }) {
   const { a, b, ne, number, language, money } = useCopy(),
     d = m.draft!;
-  const name = (ne && i.name_ne) || i.name || a.order_package + ' ' + number(i.product_id);
+  const name = (ne && i.name_ne) || i.name || a.order_package + ' ' + number(index + 1);
   const city = saved ? m.plan!.city : d.city;
   const alternative = i.shop_city && city && i.shop_city.toLowerCase() !== city.toLowerCase();
   const cost = price(i);
@@ -365,25 +365,24 @@ export function Supplies({ m }: { m: Controller }) {
                   <Panel>
                     <Label>{a.cartInfo}</Label>
                     {m.unknown && m.message !== a.cartUnknown && <Label bold>{a.cartUnknown}</Label>}
-                    {m.shopReview && (
-                      <Panel tone="warn">
-                        <Label bold>{a.shopChanged}</Label>
-                        {m.shopReview.details.map((detail, i) => (
-                          <Label key={i}>{detail}</Label>
-                        ))}
-                      </Panel>
-                    )}
                     {m.cart ? (
                       <Action
-                        primary
+                        primary={!m.purchaseBlocked}
                         icon="cart"
-                        title={m.shopReview ? a.confirmShop : a.importCart}
-                        onPress={m.importItems}
+                        title={a.reviewShops}
+                        onPress={m.reviewItems}
                       />
                     ) : (
-                      <Action title={a.retry} onPress={m.refresh} />
+                      <>
+                        <Label>{a.cartReadFailed}</Label>
+                        <Action title={a.retry} onPress={m.refresh} />
+                      </>
                     )}
-                    <Action title={b.viewCartAction} onPress={() => m.navigation.navigate('Cart')} />
+                    <Action
+                      primary={m.purchaseBlocked}
+                      title={m.purchaseBlocked ? a.checkPurchase : b.viewCartAction}
+                      onPress={() => m.navigation.navigate('Cart')}
+                    />
                   </Panel>
                 </>
               )}
@@ -394,6 +393,80 @@ export function Supplies({ m }: { m: Controller }) {
         <Label>{a.omitted}</Label>
       )}
       <Applicability m={m} />
+    </>
+  );
+}
+
+export function CartReview({ m }: { m: Controller }) {
+  const { a, ne, language, number } = useCopy();
+  if (!m.shopReview || !m.plan) return null;
+  const { lines } = m.shopReview;
+  return (
+    <>
+      <Label kind="heading">{a.reviewShops}</Label>
+      <Label>{a.reviewLimit}</Label>
+      {m.merchantChanged && (
+        <Panel tone="warn">
+          <Label bold>{a.merchantChanged}</Label>
+        </Panel>
+      )}
+      {lines.map((line) => {
+        const saved = m.plan!.planned_items.find((i) => i.product_id === line.product_id)!;
+        const changed =
+          line.available &&
+          shopDiffers(saved, {
+            id: line.product_id,
+            shop_name: line.shop_name!,
+            shop_city: line.shop_city!,
+          });
+        const name = line.available
+          ? (ne && line.name_ne) || line.name
+          : (ne && saved.name_ne) || saved.name || a.order_package;
+        return (
+          <Panel key={line.product_id} tone={changed || !line.available ? 'warn' : 'normal'}>
+            <Label bold>{name}</Label>
+            {changed && (
+              <>
+                <Label bold>{a.shopChanged}</Label>
+                <Label>
+                  {[a.savedShop, saved.shop_name, localizeCity(saved.shop_city, language)]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Label>
+              </>
+            )}
+            {line.available ? (
+              <Label bold>
+                {[a.currentShop, line.shop_name, localizeCity(line.shop_city, language)]
+                  .filter(Boolean)
+                  .join(' · ')}
+                {'\n'}
+                {a.sellerCode} · {line.merchant_reference}
+              </Label>
+            ) : (
+              <Label bold>{a.unavailable}</Label>
+            )}
+            <Label>
+              {a.requestedQty} · {number(line.requested_quantity)} · {a.inCart} ·{' '}
+              {number(line.previous_quantity)}
+            </Label>
+            <Label bold>
+              {a.upTo} · {number(line.added_quantity)}
+            </Label>
+            {line.covered_quantity < line.requested_quantity && (
+              <Label>
+                {a.short} · {number(line.requested_quantity - line.covered_quantity)}
+              </Label>
+            )}
+          </Panel>
+        );
+      })}
+      <Action
+        primary
+        title={lines.some((l) => l.added_quantity > 0) ? a.confirmShop : a.confirmZero}
+        onPress={m.importItems}
+      />
+      <Action quiet title={a.cancel} onPress={() => m.go('supplies')} />
     </>
   );
 }
@@ -410,8 +483,13 @@ export function CartResult({ m }: { m: Controller }) {
         shopDiffers(i, line.product_detail),
     ),
   );
-  const name = (id: number, fallback: string) =>
-    (ne && plan.planned_items.find((i) => i.product_id === id)?.name_ne) || fallback;
+  const name = (id: number, fallback: string) => {
+    const saved = plan.planned_items.find((i) => i.product_id === id);
+    const hidden = r.lines.some(
+      (l) => l.product_id === id && ['missing', 'unavailable'].includes(l.reason),
+    );
+    return (ne && saved?.name_ne) || (hidden ? saved?.name || a.order_package : fallback);
+  };
   return (
     <>
       <Label kind="heading">{a[r.outcome]}</Label>
@@ -447,6 +525,13 @@ export function CartResult({ m }: { m: Controller }) {
         {r.lines.map((l) => (
           <Panel key={l.product_id}>
             <Label bold>{name(l.product_id, l.name)}</Label>
+            {!!l.shop_name && (
+              <Label>
+                {l.shop_name} · {localizeCity(l.shop_city, language)}
+                  {'\n'}
+                  {a.sellerCode} · {l.merchant_reference}
+              </Label>
+            )}
             <Label>
               {a.requestedQty} · {number(l.requested_quantity)}
             </Label>
@@ -478,6 +563,9 @@ export function CartResult({ m }: { m: Controller }) {
           </Label>
           <Label>{a.pricing}</Label>
         </Panel>
+      )}
+      {r.total_units_shortfall > 0 && (
+        <Action title={a.reviewShops} onPress={() => m.enter('supplies')} />
       )}
       <Action
         primary

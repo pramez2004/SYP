@@ -3,6 +3,8 @@ import type {
   TrackedCelebrationPayload as Patch,
   PreparationKey,
   Product,
+  PackageReview,
+  CartResponse,
   PanditBookingSummary,
   SmartPackageItem as Item,
   AddTrackedPackageToCartResponse as Result,
@@ -17,6 +19,7 @@ export type Page =
   | 'lead'
   | 'bookings'
   | 'supplies'
+  | 'cartReview'
   | 'final'
   | 'configure'
   | 'tiers'
@@ -295,7 +298,7 @@ export function adjust(i: Item, delta: number) {
 }
 
 // B1 saves a display snapshot. Only the live product and Cart have a shop ID.
-export function shopDiffers(saved: Item, product: Product) {
+export function shopDiffers(saved: Item, product: Pick<Product, 'id' | 'shop_name' | 'shop_city'>) {
   if (product.id !== saved.product_id) throw new Error('Unexpected product');
   return Boolean(
     (saved.shop_name && saved.shop_name.trim() !== product.shop_name.trim()) ||
@@ -308,6 +311,45 @@ export function guestStep(input: string, delta: -1 | 1) {
   if (!/^\d{1,3}$/.test(input)) return input;
   const value = Number(input);
   return value > 500 ? input : String(Math.min(500, Math.max(1, value + delta)));
+}
+
+// Display only a complete server review for this saved list and Cart read.
+export function checkedReview(plan: Plan, cart: CartResponse, review: PackageReview) {
+  const requested = quantities(plan.planned_items);
+  if (
+    review.tracked_celebration_id !== plan.id ||
+    review.readiness_version !== plan.readiness_version ||
+    review.cart_revision !== cart.cart_revision ||
+    typeof review.review_proof !== 'string' ||
+    !review.review_proof ||
+    !Number.isFinite(Date.parse(review.expires_at)) ||
+    !Array.isArray(review.lines) ||
+    !review.lines.length
+  )
+    throw new Error('Invalid review');
+  for (const l of review.lines) {
+    if (
+      !requested.has(l.product_id) ||
+      requested.get(l.product_id) !== l.requested_quantity ||
+      !integer(l.covered_quantity) ||
+      l.covered_quantity > l.requested_quantity ||
+      !integer(l.previous_quantity) ||
+      l.previous_quantity !== (cart.items.find((i) => i.product === l.product_id)?.quantity ?? 0) ||
+      l.added_quantity !== Math.max(0, l.covered_quantity - l.previous_quantity) ||
+      typeof l.available !== 'boolean' ||
+      (l.available
+        ? !id(l.shop_id ?? 0) ||
+          !/^[0-9A-F]{4}(-[0-9A-F]{4}){2}$/.test(l.merchant_reference ?? '') ||
+          !l.shop_name ||
+          !l.name ||
+          ![l.shop_name, l.shop_city, l.name, l.name_ne ?? ''].every((v) => typeof v === 'string')
+        : l.covered_quantity !== 0)
+    )
+      throw new Error('Invalid review line');
+    requested.delete(l.product_id);
+  }
+  if (requested.size) throw new Error('Incomplete review');
+  return review;
 }
 
 export function importSummary(p: Plan, r: Result) {

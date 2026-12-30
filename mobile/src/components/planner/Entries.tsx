@@ -66,7 +66,9 @@ export function SavedRow({
   const [name, target, guests, note, ready, steps] = metadata(p);
   const key = JSON.stringify(metadata(p));
   const duplicate = rows.some((r) => r.id !== p.id && JSON.stringify(metadata(r)) === key);
-  const planId = duplicate ? a.planId.replace('{id}', number(p.id)) : '';
+  const planId = duplicate
+    ? a.planId.replace('{id}', number(rows.findIndex((row) => row.id === p.id) + 1))
+    : '';
   const spacious = fontScale > 1.2;
   return (
     <Pressable

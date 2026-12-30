@@ -3,15 +3,19 @@ import { AppState } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { AppStackParamList } from '../../navigation/AppNavigator';
-import type { CartResponse, CelebrationPackagesResponse, FestivalSummary } from '../../types/api';
+import type {
+  CartResponse,
+  PackageReview,
+  CelebrationPackagesResponse,
+  FestivalSummary,
+} from '../../types/api';
 import { useAuth } from '../../context/AuthContext';
 import { useKathmanduToday } from '../../hooks/useKathmanduToday';
 import { isAuthSessionCurrent } from '../../services/apiClient';
 import * as plans from '../../services/festivalService';
 import { generateCelebrationPackages } from '../../services/aiService';
-import { getProductDetail } from '../../services/marketplaceService';
+import { loadCheckoutJournal } from '../../utils/checkoutRecovery';
 import { getCart } from '../../services/orderService';
-import { localizeCity } from '../../utils/marketplaceUtils';
 import { canShop } from '../../utils/shopping';
 import { getDefaultFutureIsoDate } from '../../utils/plannerUtils';
 import { ownedPlans } from './Entries';
@@ -33,7 +37,7 @@ import {
   rebase,
   validDate,
   validScale,
-  shopDiffers,
+  checkedReview,
   importSummary,
   quantities,
 } from './model';
@@ -64,7 +68,18 @@ export function usePlanner({ navigation, route }: Props) {
   const [message, setMessage] = useState('');
   const [result, setResult] = useState<{ response: Result; plan: Plan }>();
   const [cart, setCart] = useState<CartResponse>();
-  const [shopReview, setShopReview] = useState<{ key: string; details: string[] }>();
+  const [shopReview, setShopReview] = useState<PackageReview>();
+  const [merchantChanged, setMerchantChanged] = useState(false);
+  const [purchaseBlocked, setPurchaseBlocked] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [creationUnknown, setCreationUnknown] = useState(false);
+  const creating = useRef(false);
+  const importing = useRef(false);
+  const activeReview = useRef<PackageReview | undefined>(undefined);
+  function clearReview() {
+    activeReview.current = undefined;
+    setShopReview(undefined);
+  }
   const [unknown, setUnknown] = useState(false);
   const [conflictPage, setConflictPage] = useState<Page>('edit');
   const [duplicates, setDuplicates] = useState<Plan[]>();
@@ -88,7 +103,7 @@ export function usePlanner({ navigation, route }: Props) {
   const notify = setMessage;
   const canChooseBooking = user?.role === 'customer' && !!plan && canLinkBooking(plan);
   const go = (to: Page) => {
-    setShopReview(undefined);
+    clearReview();
     setPage(to);
     setMessage('');
     setDuplicates(undefined);
@@ -97,7 +112,13 @@ export function usePlanner({ navigation, route }: Props) {
   const current = () => active.current && navigation.isFocused() && isAuthSessionCurrent(session);
   const generation = epoch.current;
   const allowed = () =>
-    current() && !removed && !running.current && !stale && !busy && epoch.current === generation;
+    current() &&
+    !removed &&
+    !unavailable &&
+    !running.current &&
+    !stale &&
+    !busy &&
+    epoch.current === generation;
   const latest = useRef(() => {});
   // All plan operations share one synchronous gate. Refresh requests during a write
   // are coalesced into a read, never into a replay of the user's action.
@@ -157,15 +178,33 @@ export function usePlanner({ navigation, route }: Props) {
     setPlan(p);
     setStale(false);
   }
+  function responseOf(error: unknown) {
+    return (error as { response?: { status: number; data?: { code?: string } } })?.response;
+  }
   async function reload(valid: () => boolean, reset = false) {
     const id = currentId.current;
     if (id) {
-      const p = checkedPlan(await plans.fetchTrackedCelebrationDetail(id, session), id);
-      if (valid()) adopt(p, reset);
+      try {
+        const p = checkedPlan(await plans.fetchTrackedCelebrationDetail(id, session), id);
+        if (valid()) {
+          setUnavailable(false);
+          adopt(p, reset);
+        }
+      } catch (error) {
+        if (responseOf(error)?.status !== 404) throw error;
+        if (valid()) {
+          setStale(false);
+          setUnavailable(true);
+        }
+      }
     } else {
       const list = await ownedPlans(session);
       if (valid()) {
         setRows(list);
+        if (creating.current) {
+          setCreationUnknown(true);
+          setDuplicates(creationMatches(list));
+        }
         setStale(false);
       }
     }
@@ -183,9 +222,19 @@ export function usePlanner({ navigation, route }: Props) {
   }
   const refresh = () =>
     run(async (valid) => {
-      setShopReview(undefined);
+      clearReview();
+      if (page === 'cartReview') setPage('supplies');
+      if (importing.current) setUnknown(true);
       await reload(valid);
-      if (valid() && canBuy && (page === 'supplies' || page === 'result' || unknown))
+      if (
+        valid() &&
+        canBuy &&
+        (page === 'supplies' ||
+          page === 'result' ||
+          page === 'cartReview' ||
+          importing.current ||
+          unknown)
+      )
         await cartRead(valid);
     }, true);
   latest.current = refresh;
@@ -198,33 +247,51 @@ export function usePlanner({ navigation, route }: Props) {
       });
       return () => {
         active.current = false;
+        activeReview.current = undefined;
         epoch.current++;
         sub.remove();
       };
     }, [session, today]),
   );
 
-  function create() {
-    if (!rows || (!params.custom && matches.length)) return;
+  function creationMatches(list: Plan[]) {
+    return params.custom
+      ? list.filter(
+          (p) =>
+            !p.festival &&
+            !p.life_ritual &&
+            p.custom_title.trim() === name.trim() &&
+            p.target_date_ad === iso,
+        )
+      : matching(list, params.festivalId, params.ritualId);
+  }
+
+  function create(separate = false) {
+    if (!rows || (params.festivalId && matches.length)) return;
     if (longCity && !allCities) return notify(a.cityLimit);
     if (!validDate(iso, params.festivalId) || (params.custom && !name.trim())) return notify(a.invalid);
     return run(async (valid) => {
       const list = await ownedPlans(session);
       if (!valid()) return;
       setRows(list);
-      const existing = params.custom
-        ? list.filter(
-            (p) =>
-              !p.festival &&
-              !p.life_ritual &&
-              p.custom_title.trim() === name.trim() &&
-              p.target_date_ad === iso,
-          )
-        : matching(list, params.festivalId, params.ritualId);
-      if (existing.length) {
-        if (params.custom) setDuplicates(existing);
+      const existing = creationMatches(list);
+      // An explicit second creation applies only to the matches the customer saw.
+      const reviewed =
+        separate &&
+        duplicates &&
+        existing.length === duplicates.length &&
+        existing.every((p) =>
+          duplicates.some((d) => d.id === p.id && d.readiness_version === p.readiness_version),
+        );
+      if (
+        (existing.length || creating.current) &&
+        (!reviewed || (!!params.festivalId && !!existing.length))
+      ) {
+        if (!params.festivalId || !existing.length) setDuplicates(existing);
         return;
       }
+      setDuplicates(undefined);
+      creating.current = true;
       try {
         const saved = checkedPlan(
           await plans.createTrackedCelebration(
@@ -246,12 +313,15 @@ export function usePlanner({ navigation, route }: Props) {
           (params.ritualId && params.ritualId !== saved.life_ritual)
         )
           throw new Error();
+        creating.current = false;
+        setCreationUnknown(false);
         currentId.current = saved.id;
         adopt(saved, true);
         notify(a.saved);
       } catch {
         if (!valid()) return;
-        notify(a.failed);
+        setCreationUnknown(true);
+        notify(a.creationUnknown);
       }
       await reload(valid, true);
     });
@@ -297,16 +367,25 @@ export function usePlanner({ navigation, route }: Props) {
   function remove() {
     if (!plan) return;
     return run(async (valid) => {
-      const check = checkedPlan(await plans.fetchTrackedCelebrationDetail(plan.id, session), plan.id);
-      if (!valid()) return;
-      if (check.readiness_version !== plan.readiness_version) {
-        adopt(check);
-        return;
-      }
-      await plans.deleteTrackedCelebration(plan.id, session);
-      if (valid()) {
-        setPage('home');
-        setRemoved(true);
+      try {
+        const check = checkedPlan(await plans.fetchTrackedCelebrationDetail(plan.id, session), plan.id);
+        if (!valid()) return;
+        if (check.readiness_version !== plan.readiness_version) {
+          adopt(check);
+          return;
+        }
+        await plans.deleteTrackedCelebration(plan.id, plan.readiness_version, session);
+        if (valid()) {
+          setPage('home');
+          setRemoved(true);
+        }
+      } catch (error) {
+        if (!valid()) return;
+        const changed = responseOf(error)?.data?.code === 'readiness_version_changed';
+        if (changed) minimumVersion.current = plan.readiness_version + 1;
+        notify(changed ? a.conflict : a.failed);
+        // A missing write route on an old server is not evidence of deletion.
+        await reload(valid);
       }
     });
   }
@@ -380,90 +459,122 @@ export function usePlanner({ navigation, route }: Props) {
       update({ tier, planned_items: items });
     }
   }
-  function importItems() {
-    if (!plan || !canBuy || !cart || !plan.planned_items.length) return;
+  async function purchaseReady(valid: () => boolean) {
+    if (!user || !valid()) return false;
+    let blocked = true;
+    try {
+      blocked = !!(await loadCheckoutJournal(user.id, valid)).pending;
+    } catch {
+      // Unknown local purchase state is unsafe to overwrite.
+    }
+    if (!valid()) return false;
+    setPurchaseBlocked(blocked);
+    if (blocked) {
+      go('supplies');
+      notify(a.pendingPurchase);
+    }
+    return !blocked;
+  }
+
+  async function recoverImport(error: unknown, valid: () => boolean, sent: boolean) {
+    if (!valid() || !plan) return;
+    go('supplies');
+    const response = responseOf(error);
+    const code = response?.data?.code;
+    const changed = code === 'readiness_version_changed';
+    if (changed) minimumVersion.current = plan.readiness_version + 1;
+    if (code === 'merchant_changed') setMerchantChanged(true);
+    const uncertain = sent && (!response || response.status >= 500 || response.status === 408);
+    if (uncertain) setUnknown(true);
+    notify(
+      uncertain
+        ? a.cartUnknown
+        : changed
+          ? a.conflict
+          : code === 'cart_changed'
+            ? a.cartChanged
+            : code === 'merchant_changed'
+              ? a.merchantChanged
+              : code === 'offer_changed'
+                ? a.offerChanged
+                : code === 'quantity_changed'
+                  ? a.quantityChanged
+                  : code === 'review_expired' || code === 'review_invalid'
+                    ? a.reviewExpired
+                    : a.shopCheckFailed,
+    );
+    await reload(valid);
+    if (valid()) await cartRead(valid);
+  }
+
+  function reviewItems() {
+    if (!plan || !canBuy || !cart || !plan.planned_items.length || page !== 'supplies') return;
     return run(async (valid) => {
+      if (!(await purchaseReady(valid))) return;
       const before = await cartRead(valid);
       if (!valid()) return;
       if (!before || cart.cart_revision !== before.cart_revision) {
-        setShopReview(undefined);
-        notify(a.cartChanged);
-        return;
-      }
-      // Compare each saved shop with the fresh cart, or the public listing for
-      // products absent from it. Bound concurrent reads for large legacy plans.
-      const items = plan.planned_items.filter((i) => i.shop_name || i.shop_city);
-      const products = new Map(before.items.map((line) => [line.product, line.product_detail]));
-      const missing = [...new Set(items.map((i) => i.product_id))].filter((id) => !products.has(id));
-      try {
-        for (let n = 0; n < missing.length; n += 4) {
-          await Promise.all(
-            missing.slice(n, n + 4).map(async (id) => {
-              try {
-                products.set(id, await getProductDetail(id));
-              } catch (error) {
-                // B1 still accepts missing/unlisted lines and reports their shortage.
-                if ((error as { response?: { status: number } }).response?.status !== 404) throw error;
-              }
-            }),
-          );
-          if (!valid()) return;
-        }
-        const changes = items.flatMap((i) => {
-          const current = products.get(i.product_id);
-          if (!current || !shopDiffers(i, current)) return [];
-          const name = (language === 'ne' && current.name_ne) || current.name_en;
-          const saved = [i.shop_name, localizeCity(i.shop_city, language)].filter(Boolean).join(' · ');
-          const live = [current.shop_name, localizeCity(current.shop_city, language)]
-            .filter(Boolean)
-            .join(' · ');
-          return [
-            {
-              id: current.id,
-              shop: current.shop,
-              city: current.shop_city,
-              text: [name, a.savedShop + ' · ' + saved, a.currentShop + ' · ' + live].join('\n'),
-            },
-          ];
-        });
-        const key = JSON.stringify([plan.id, plan.readiness_version, before.cart_revision, changes]);
-        // A previously reviewed difference can disappear (including a removed
-        // listing). The action for the old shop must never authorize that change.
-        if (shopReview ? shopReview.key !== key : changes.length > 0) {
-          setShopReview(
-            changes.length ? { key, details: changes.map((change) => change.text) } : undefined,
-          );
-          notify(changes.length ? a.shopChanged : a.reviewExpired);
-          return;
-        }
-        setShopReview(undefined);
-      } catch {
-        if (valid()) {
-          setShopReview(undefined);
-          notify(a.shopCheckFailed);
-        }
+        notify(before ? a.cartChanged : a.cartReadFailed);
         return;
       }
       try {
-        const response = await plans.addTrackedPackageToCart(plan.id, plan.readiness_version, session);
-        importSummary(plan, response);
+        const review = checkedReview(
+          plan,
+          before,
+          await plans.reviewTrackedPackage(
+            plan.id,
+            plan.readiness_version,
+            before.cart_revision,
+            session,
+          ),
+        );
         if (!valid()) return;
+        go('cartReview');
+        activeReview.current = review;
+        setShopReview(review);
+      } catch (error) {
+        await recoverImport(error, valid, false);
+      }
+    });
+  }
+
+  function importItems() {
+    if (!plan || !canBuy || !shopReview || page !== 'cartReview' || activeReview.current !== shopReview)
+      return;
+    return run(async (valid) => {
+      activeReview.current = undefined;
+      if (!(await purchaseReady(valid)) || !valid()) return;
+      try {
+        importing.current = true;
+        const response = await plans.addTrackedPackageToCart(shopReview, session);
+        if (!valid()) return;
+        importSummary(plan, response);
+        if (
+          !response.cart?.cart_revision ||
+          !Array.isArray(response.cart.items) ||
+          response.lines.some((line) => {
+            const reviewed = shopReview.lines.find((r) => r.product_id === line.product_id);
+            return (
+              !reviewed ||
+              line.previous_quantity !== reviewed.previous_quantity ||
+              line.added_quantity > reviewed.added_quantity ||
+              (line.added_quantity > 0 && line.shop_id !== reviewed.shop_id)
+            );
+          })
+        )
+          throw new Error('Inconsistent import');
+        importing.current = false;
         setCart(response.cart);
         setUnknown(false);
+        setMerchantChanged(false);
         setResult({ response, plan });
         go('result');
       } catch (error) {
-        if (!valid()) return;
-        if ((error as { response?: { status: number } }).response?.status === 409) {
-          minimumVersion.current = plan.readiness_version + 1;
-          notify(a.conflict);
-        } else {
-          setUnknown(true);
-          notify(a.cartUnknown);
-          await cartRead(valid);
-        }
+        if (valid()) importing.current = false;
+        await recoverImport(error, valid, true);
+        return;
       }
-      if (valid()) await reload(valid);
+      await reload(valid);
     });
   }
   function enter(dest: Page) {
@@ -494,7 +605,13 @@ export function usePlanner({ navigation, route }: Props) {
     cart,
     unknown,
     shopReview,
+    reviewItems,
     importItems,
+    merchantChanged,
+    purchaseBlocked,
+    unavailable,
+    creationUnknown,
+    createSeparate: () => create(true),
     canBuy,
     canChooseBooking,
     busy,
@@ -535,7 +652,7 @@ export function usePlanner({ navigation, route }: Props) {
       longCity,
       allCities,
       setAllCities,
-      save: create,
+      save: () => create(),
     },
     navigation,
     user,

@@ -19,6 +19,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.festivals.models import Festival, TrackedCelebration
+from apps.festivals.test_package_review import import_package, reviewed_package, stop_tracking
 from apps.marketplace.models import Product, Shop
 from .models import CartItem, CartState, Checkout, Order, OrderItem, OrderTrackingEvent, PaymentTransaction
 from .test_checkout import CheckoutFixtures, PROVIDER, khalti_session
@@ -193,6 +194,158 @@ class CheckoutPostgresTests(CheckoutFixtures, TransactionTestCase):
         self.assertEqual(CartItem.objects.get().quantity, 2)
         self.assert_counts(0, 0, 0, 10)
 
+    def package_plan(self, quantity=5):
+        return TrackedCelebration.objects.create(
+            user=self.buyer, custom_title='Family celebration', target_date_ad=date(2026, 12, 20),
+            planned_items=[{'product_id': self.product.pk, 'quantity': quantity}],
+        )
+
+    def import_as_buyer(self, plan, body):
+        return import_package(self.actor_client(self.buyer), plan, body)
+
+    def test_competing_reviewed_imports_for_same_and_different_plans_are_serialized(self):
+        first = self.package_plan()
+        other = self.package_plan(7)
+        for competitor in (first, other):
+            with self.subTest(plan=competitor.pk):
+                body, _ = reviewed_package(self, first)
+                competing_body, _ = reviewed_package(self, competitor)
+                winner, rejected = self.race(
+                    lambda: self.import_as_buyer(first, body),
+                    lambda: self.import_as_buyer(competitor, competing_body),
+                )
+                self.assertEqual((winner.status_code, winner.data['total_units_added']), (200, 5))
+                self.assertEqual((rejected.status_code, rejected.data['code']), (409, 'cart_changed'))
+                self.assertEqual(self.review()['cart_revision'], winner.data['cart']['cart_revision'])
+                self.assertEqual(CartItem.objects.get().quantity, 5)
+                self.assertEqual(self.client.delete(reverse('orders:cart-clear')).status_code, 204)
+
+    def test_seller_move_wins_before_import_and_import_wins_before_later_move(self):
+        self.cart_item()
+        plan = self.package_plan()
+        body, _ = reviewed_package(self, plan)
+        replacement = Shop.objects.create(owner=self.seller, name=self.shop.name, city=self.shop.city, is_verified=True)
+        product_url = reverse('marketplace:product-detail', args=[self.product.pk])
+
+        def move(shop):
+            return self.actor_client(self.seller).patch(product_url, {'shop': shop.pk}, format='json')
+
+        generation = CartState.objects.get().generation
+        moved, refused = self.race(lambda: move(replacement), lambda: self.import_as_buyer(plan, body))
+        self.assertEqual(moved.status_code, 200)
+        self.assertEqual((refused.status_code, refused.data['code']), (409, 'merchant_changed'))
+        self.assertEqual(CartItem.objects.get().quantity, 2)
+        self.assertEqual(CartState.objects.get().generation, generation)
+        fresh, _ = reviewed_package(self, plan)
+        accepted, moved_back = self.race(lambda: self.import_as_buyer(plan, fresh), lambda: move(self.shop))
+        self.assertEqual((accepted.status_code, moved_back.status_code), (200, 200))
+        self.assertEqual(accepted.data['total_units_added'], 3)
+        self.assertEqual(accepted.data['lines'][0]['shop_id'], replacement.pk)
+        self.assertEqual(self.review()['items'][0]['product_detail']['shop'], self.shop.pk)
+
+    def test_seller_suspension_in_either_order_serializes_with_import(self):
+        plan = self.package_plan()
+        body, _ = reviewed_package(self, plan)
+
+        def suspend():
+            seller = get_user_model().objects.get(pk=self.seller.pk)
+            seller.is_active = False
+            seller.save(update_fields=['is_active'])
+
+        _, refused = self.race(suspend, lambda: self.import_as_buyer(plan, body))
+        self.assertEqual((refused.status_code, refused.data['code']), (409, 'offer_changed'))
+        self.assertFalse(CartItem.objects.exists())
+        self.seller.is_active = True
+        self.seller.save(update_fields=['is_active'])
+        fresh, _ = reviewed_package(self, plan)
+        accepted, _ = self.race(lambda: self.import_as_buyer(plan, fresh), suspend)
+        self.assertEqual(accepted.status_code, 200, accepted.data)
+        self.assertEqual(CartItem.objects.get().quantity, 5)
+        self.assertFalse(get_user_model().objects.get(pk=self.seller.pk).is_active)
+
+    def test_plan_import_takes_single_sorted_union_for_cart_and_new_products(self):
+        other = self.make_product('Cart only', '12.00', 7)
+        self.cart_item(product=other)
+        plan = self.package_plan()
+        body, _ = reviewed_package(self, plan)
+        locks = []
+        user_table = get_user_model()._meta.db_table
+        plan_table = TrackedCelebration._meta.db_table
+        tables = ['marketplace_product', 'marketplace_shop', user_table, plan_table]
+
+        def observe(execute, sql, params, many, context):
+            for table in tables:
+                if sql.startswith('SELECT') and f'FROM "{table}"' in sql and 'FOR ' in sql:
+                    locks.append((table, sql, params))
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(observe):
+            added = self.import_as_buyer(plan, body)
+        self.assertEqual(added.status_code, 200, added.content)
+        self.assertEqual([table for table, _, _ in locks], tables)
+        self.assertEqual(set(locks[0][2]), {self.product.pk, other.pk})
+        for table, sql, _ in locks[:2]:
+            self.assertIn(f'ORDER BY "{table}"."id" ASC FOR ', sql)
+        # Django may order a single selected column by its ordinal or alias.
+        seller_sql = locks[2][1]
+        self.assertTrue(seller_sql.startswith(f'SELECT "{user_table}"."id"'))
+        self.assertRegex(seller_sql, rf'ORDER BY (1|"pk"|"{user_table}"\."id") ASC FOR NO KEY UPDATE')
+
+        self.assertCountEqual(CartItem.objects.values_list('quantity', flat=True), [2, 5])
+
+    def test_import_blocked_on_product_leaves_plan_free_for_festival_edit(self):
+        plan = self.package_plan()
+        body, _ = reviewed_package(self, plan)
+        started = Event()
+        pids = []
+
+        def contender(pid):
+            pids.append(pid)
+            started.set()
+            return self.import_as_buyer(plan, body)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                Product.objects.select_for_update().get(pk=self.product.pk)
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT pg_backend_pid()')
+                    holder = cursor.fetchone()[0]
+                future = pool.submit(_new_db_session, contender)
+                self.assertTrue(started.wait(TIMEOUT))
+                self.wait_for_blocker(pids[0], holder)
+                # The edit path must still be able to take user then plan.
+                get_user_model().objects.select_for_update(no_key=True, nowait=True).get(pk=self.buyer.pk)
+                TrackedCelebration.objects.select_for_update(nowait=True).get(pk=plan.pk)
+                changed = self.client.patch(
+                    reverse('festivals:tracked-celebration-detail', args=[plan.pk]),
+                    {'festival': None, 'notes': 'Newer save', 'readiness_version': 1}, format='json',
+                )
+                self.assertEqual(changed.status_code, 200, changed.data)
+            refused = future.result(TIMEOUT)
+        self.assertEqual((refused.status_code, refused.data['code']), (409, 'readiness_version_changed'))
+        self.assertFalse(CartItem.objects.exists())
+
+    def test_stale_stop_tracking_loses_after_save_and_late_edit_cannot_resurrect_plan(self):
+        plan = self.package_plan()
+        detail = reverse('festivals:tracked-celebration-detail', args=[plan.pk])
+
+        def edit(version):
+            return self.actor_client(self.buyer).patch(
+                detail, {'notes': 'Edited elsewhere', 'readiness_version': version}, format='json',
+            )
+
+        def stop(version):
+            return self.actor_client(self.buyer).delete(stop_tracking(plan, version))
+
+        saved, refused = self.race(lambda: edit(1), lambda: stop(1))
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual((refused.status_code, refused.data['code']), (409, 'readiness_version_changed'))
+        plan.refresh_from_db()
+        self.assertEqual((plan.notes, plan.readiness_version), ('Edited elsewhere', 2))
+        removed, late = self.race(lambda: stop(2), lambda: edit(2))
+        self.assertEqual((removed.status_code, late.status_code), (204, 404))
+        self.assertFalse(TrackedCelebration.objects.filter(pk=plan.pk).exists())
+
     def test_festival_import_wins_and_original_checkout_cannot_consume_its_addition(self):
         self.cart_item()
         review = self.review()
@@ -200,9 +353,9 @@ class CheckoutPostgresTests(CheckoutFixtures, TransactionTestCase):
             user=self.buyer, custom_title='Synthetic gathering', target_date_ad=date(2026, 12, 20),
             planned_items=[{'product_id': self.product.pk, 'quantity': 5}],
         )
-        package = reverse('festivals:tracked-celebration-add-package-to-cart', args=[event.pk])
+        body, _ = reviewed_package(self, event)
         imported, stale = self.race(
-            lambda: self.actor_client(self.buyer).post(package, {}, format='json'),
+            lambda: self.import_as_buyer(event, body),
             lambda: self.submit_as(review),
         )
         self.assertEqual(imported.status_code, 200, imported.data)
@@ -214,12 +367,17 @@ class CheckoutPostgresTests(CheckoutFixtures, TransactionTestCase):
         self.assertIsNone(event.supplies_state)
 
         current = self.review()
+        before_purchase, _ = reviewed_package(self, event)
         purchased, imported_again = self.race(
             lambda: self.submit_as(current),
-            lambda: self.actor_client(self.buyer).post(package, {}, format='json'),
+            lambda: self.import_as_buyer(event, before_purchase),
         )
         self.assertEqual(purchased.status_code, 201, purchased.data)
-        self.assertEqual(imported_again.status_code, 200, imported_again.data)
+        self.assertEqual((imported_again.status_code, imported_again.data['code']), (409, 'cart_changed'))
+        self.assertFalse(CartItem.objects.exists())
+        # A deliberate fresh review can still top up after purchase.
+        after_purchase, _ = reviewed_package(self, event)
+        self.assertEqual(self.import_as_buyer(event, after_purchase).status_code, 200)
         self.assertEqual(CartItem.objects.get().quantity, 5)
         self.assertEqual((OrderItem.objects.get().quantity, OrderItem.objects.get().reservation_state), (5, 'reserved'))
         self.assert_counts(1, 1, 0, 5)
@@ -230,7 +388,6 @@ class CheckoutPostgresTests(CheckoutFixtures, TransactionTestCase):
             planned_items=[{'product_id': self.product.pk, 'quantity': 2}],
         )
         detail = reverse('festivals:tracked-celebration-detail', args=[event.pk])
-        package = reverse('festivals:tracked-celebration-add-package-to-cart', args=[event.pk])
 
         def resize(quantity, version):
             return self.actor_client(self.buyer).patch(
@@ -246,12 +403,14 @@ class CheckoutPostgresTests(CheckoutFixtures, TransactionTestCase):
         )
         self.assertEqual(saved.status_code, 200, saved.data)
         self.assertEqual((stale.status_code, stale.data['code']), (409, 'readiness_version_changed'))
+        event.refresh_from_db()
+        body, _ = reviewed_package(self, event)
         changed, stale_import = self.race(
             lambda: resize(4, 2),
-            lambda: self.actor_client(self.buyer).post(package, {'readiness_version': 2}, format='json'),
+            lambda: self.import_as_buyer(event, body),
         )
         self.assertEqual(changed.status_code, 200, changed.data)
-        self.assertEqual(stale_import.status_code, 409, stale_import.data)
+        self.assertEqual((stale_import.status_code, stale_import.data['code']), (409, 'readiness_version_changed'))
         self.assertFalse(CartItem.objects.exists())
 
     def test_concurrent_festival_assignments_accept_only_one_new_association(self):

@@ -2,6 +2,7 @@ import apiClient from './apiClient';
 import { API_ENDPOINTS } from '../constants/config';
 import {
   AddTrackedPackageToCartResponse,
+  PackageReview,
   FestivalChecklistResponse,
   FestivalDetail,
   FestivalSummary,
@@ -99,18 +100,39 @@ export async function updateTrackedCelebration(
   return data;
 }
 
-export async function deleteTrackedCelebration(id: number, authSession: number): Promise<void> {
-  await apiClient.delete(API_ENDPOINTS.trackedCelebrationDetail(id), { authSession });
-}
-
-export async function addTrackedPackageToCart(
+export async function deleteTrackedCelebration(
   id: number,
   version: number,
   authSession: number,
+): Promise<void> {
+  await apiClient.delete(API_ENDPOINTS.stopTracking(id), {
+    authSession,
+    params: { readiness_version: version },
+  });
+}
+
+export async function reviewTrackedPackage(
+  id: number,
+  version: number,
+  revision: string,
+  authSession: number,
+): Promise<PackageReview> {
+  const { data } = await apiClient.post<PackageReview>(
+    API_ENDPOINTS.trackedPackageReview(id),
+    { readiness_version: version, cart_revision: revision },
+    { authSession },
+  );
+  return data;
+}
+
+export async function addTrackedPackageToCart(
+  review: PackageReview,
+  authSession: number,
 ): Promise<AddTrackedPackageToCartResponse> {
+  const { tracked_celebration_id, readiness_version, cart_revision, review_proof } = review;
   const { data } = await apiClient.post<AddTrackedPackageToCartResponse>(
-    API_ENDPOINTS.trackedCelebrationAddPackage(id),
-    { readiness_version: version },
+    API_ENDPOINTS.trackedPackageImport(tracked_celebration_id),
+    { readiness_version, cart_revision, review_proof },
     { authSession },
   );
   return data;

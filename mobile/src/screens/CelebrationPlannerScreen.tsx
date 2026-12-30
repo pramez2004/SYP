@@ -15,7 +15,7 @@ import { Controller, Props, usePlanner } from '../components/planner/usePlanner'
 import { Dashboard, Preview } from '../components/planner/Dashboard';
 import { SavedRow } from '../components/planner/Entries';
 import { Edit, Conflict } from '../components/planner/Edit';
-import { Supplies, Packages, CartResult } from '../components/planner/Packages';
+import { Supplies, Packages, CartResult, CartReview } from '../components/planner/Packages';
 import { Ceremony, FinalStep, BookingPicker } from '../components/planner/Preparation';
 import { edits, Page } from '../components/planner/model';
 import { useAuth } from '../context/AuthContext';
@@ -48,6 +48,8 @@ function Content({ m }: { m: Controller }) {
       return <FinalStep m={m} />;
     case 'supplies':
       return <Supplies m={m} />;
+    case 'cartReview':
+      return <CartReview m={m} />;
     case 'result':
       return <CartResult m={m} />;
     default:
@@ -62,13 +64,14 @@ function Planner(props: Props) {
   const insets = useSafeAreaInsets();
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const list =
-    !m.plan && !!m.rows && (m.isList || (!props.route.params?.custom && m.matches.length > 0));
+    !m.plan && !!m.rows && (m.isList || (!!props.route.params?.festivalId && m.matches.length > 0));
   const back: Partial<Record<Page, Page>> = {
     tiers: m.choices ? 'configure' : 'supplies',
     review: 'tiers',
     bookings: 'lead',
     configure: 'supplies',
     result: 'supplies',
+    cartReview: 'supplies',
     conflict: m.conflictPage === 'edit' ? 'edit' : 'configure',
   };
   const editing = m.page === 'conflict' ? m.conflictPage : m.page;
@@ -108,6 +111,7 @@ function Planner(props: Props) {
     bookings: a.chooseBooking,
     final: a.final_fresh_check,
     supplies: a.order_package,
+    cartReview: a.reviewShops,
     configure: a.customize,
     tiers: a.tiers,
     review: a.reviewPackage,
@@ -122,13 +126,17 @@ function Planner(props: Props) {
   }[m.page];
   // Keep native focus on real controls. In particular, never move it from
   // Cart or a booking when a previous page finishes refreshing.
-  const spoken = m.stale
-    ? m.plan
-      ? a.stale
-      : a.lookup
-    : m.duplicates
-      ? a.choose
-      : m.message || headingText;
+  const spoken = m.unavailable
+    ? a.removedPlan
+    : m.stale
+      ? m.plan
+        ? a.stale
+        : a.lookup
+      : m.duplicates
+        ? [m.creationUnknown && a.creationUnknown, m.duplicates.length && a.existingPlan]
+            .filter(Boolean)
+            .join(' ') || a.choose
+        : m.message || headingText;
   useEffect(() => {
     if (spoken && navigation.isFocused()) AccessibilityInfo.announceForAccessibility(spoken);
   }, [spoken, navigation]);
@@ -142,7 +150,16 @@ function Planner(props: Props) {
           <Action primary title={a.retry} disabled={m.busy} onPress={m.refresh} />
         </Panel>
       )}
-      {(m.page !== 'conflict' || m.message !== a.conflict) && !!m.message && (
+      {m.unavailable && (
+        <Panel tone="warn">
+          <Label bold>{a.removedPlan}</Label>
+          {dirty && <Label>{a.draftHere}</Label>}
+        </Panel>
+      )}
+      {m.creationUnknown && !m.unavailable && m.message !== a.creationUnknown && (
+        <Label bold>{a.creationUnknown}</Label>
+      )}
+      {!m.unavailable && (m.page !== 'conflict' || m.message !== a.conflict) && !!m.message && (
         <Panel>
           <Label bold>{m.message}</Label>
         </Panel>
@@ -196,14 +213,28 @@ function Planner(props: Props) {
         keyboardShouldPersistTaps="handled"
       >
         {status}
-        <Locked.Provider value={m.busy || m.stale}>
+        <Locked.Provider value={m.busy || m.stale || m.unavailable}>
           {!!m.duplicates && (
             <Panel tone="warn">
-              <Label bold>{a.choose}</Label>
+              {!!m.duplicates.length && <Label bold>{m.plan ? a.choose : a.existingPlan}</Label>}
               {m.duplicates.map((p) => (
                 <SavedRow key={p.id} plan={p} rows={m.duplicates!} open={m.open} />
               ))}
+              {!m.plan && (!props.route.params?.festivalId || !m.duplicates.length) && (
+                <Action
+                  title={props.route.params?.festivalId ? a.newPlan : a.separate}
+                  onPress={m.createSeparate}
+                />
+              )}
               <Action quiet title={a.cancel} onPress={() => m.setDuplicates(undefined)} />
+            </Panel>
+          )}
+          {!m.plan && !!props.route.params?.ritualId && !m.duplicates && !!m.matches.length && (
+            <Panel>
+              <Label bold>{a.choose}</Label>
+              {m.matches.map((p) => (
+                <SavedRow key={p.id} plan={p} rows={m.matches} open={m.open} />
+              ))}
             </Panel>
           )}
           <Content m={m} />

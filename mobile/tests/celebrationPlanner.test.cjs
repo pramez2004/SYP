@@ -218,7 +218,7 @@ test('full, none, already sufficient and reduced stock respect server coverage r
   assert.throws(() => model.importSummary(plan(), { ...outcome(), total_units_added: 22 }));
   assert.throws(() => model.importSummary(plan({ id: 8 }), outcome()));
 });
-test('B1 write adapter pins the session, exact ID and version and never posts client quantities to import', async () => {
+test('Protected write adapter pins the session, exact ID and version and never posts client quantities to import', async () => {
   const calls = [];
   const api = {};
   for (const method of ['patch', 'post', 'get', 'delete'])
@@ -231,7 +231,9 @@ test('B1 write adapter pins the session, exact ID and version and never posts cl
     '../constants/config': {
       API_ENDPOINTS: {
         trackedCelebrationDetail: (id) => 'plan/' + id,
-        trackedCelebrationAddPackage: (id) => 'import/' + id,
+        trackedPackageReview: (id) => 'review/' + id,
+        trackedPackageImport: (id) => 'import/' + id,
+        stopTracking: (id) => 'stop/' + id,
       },
     },
   });
@@ -252,8 +254,18 @@ test('B1 write adapter pins the session, exact ID and version and never posts cl
       { authSession: 4 },
     ]);
   }
-  await service.addTrackedPackageToCart(7, 3, 4);
-  assert.deepEqual(calls.pop(), ['post', 'import/7', { readiness_version: 3 }, { authSession: 4 }]);
+  const fields = { readiness_version: 3, cart_revision: 'r1' };
+  await service.reviewTrackedPackage(7, 3, 'r1', 4);
+  assert.deepEqual(calls.pop(), ['post', 'review/7', fields, { authSession: 4 }]);
+  const protectedFields = { ...fields, review_proof: 'reviewed' };
+  await service.addTrackedPackageToCart({ ...protectedFields, tracked_celebration_id: 7, lines }, 4);
+  assert.deepEqual(calls.pop(), ['post', 'import/7', protectedFields, { authSession: 4 }]);
+  await service.deleteTrackedCelebration(7, 3, 4);
+  assert.deepEqual(calls.pop(), [
+    'delete',
+    'stop/7',
+    { params: { readiness_version: 3 }, authSession: 4 },
+  ]);
 });
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -296,9 +308,31 @@ function screen(params = { trackedId: 7 }) {
       calls.push(patch);
       return record;
     },
-    addTrackedPackageToCart: async (...args) => {
-      calls.push(args);
-      return outcome();
+    reviewTrackedPackage: async (id, version, revision, session) => {
+      state.reviews.push([id, version, revision, session]);
+      return {
+        tracked_celebration_id: id,
+        readiness_version: version,
+        cart_revision: revision,
+        expires_at: '2030-01-01T00:00:00Z',
+        review_proof: 'proof-' + state.reviews.length,
+        lines: outcome().lines.map((l) => ({
+          ...l,
+          available: true,
+          shop_id: 77,
+          merchant_reference: 'E1A1-A224-B344',
+          shop_name: 'Original',
+          shop_city: 'Damak',
+        })),
+      };
+    },
+    addTrackedPackageToCart: async (review, session) => {
+      calls.push([review.review_proof, session]);
+      return {
+        ...outcome(),
+        cart: { cart_revision: 'after', items: [] },
+        lines: outcome().lines.map((l, n) => ({ ...l, shop_id: review.lines[n].shop_id })),
+      };
     },
     deleteTrackedCelebration: async (...args) => calls.push(args),
   };
@@ -306,7 +340,15 @@ function screen(params = { trackedId: 7 }) {
     api,
     calls,
     list: [],
-    cart: { cart_revision: 'r1', items: [] },
+    cart: {
+      cart_revision: 'r1',
+      items: [
+        { product: 1, quantity: 3 },
+        { product: 2, quantity: 2 },
+      ],
+    },
+    reviews: [],
+    journal: async () => ({ pending: null }),
     cartReads: 0,
     change: (p) => (record = p),
     expire: () => session++,
@@ -343,7 +385,7 @@ function screen(params = { trackedId: 7 }) {
     '../../services/aiService': {
       generateCelebrationPackages: async (payload) => state.recommend(payload),
     },
-    '../../services/marketplaceService': { getProductDetail: async (id) => state.product(id) },
+    '../../utils/checkoutRecovery': { loadCheckoutJournal: (...args) => state.journal(...args) },
     '../../services/orderService': {
       getCart: async () => {
         state.cartReads++;
@@ -585,8 +627,9 @@ test('uncertain imports refresh Cart, block retry if unavailable and never confi
   const m = await s.start();
   m.enter('supplies');
   await tick();
-  s.api.addTrackedPackageToCart = async (...args) => {
-    s.calls.push(args);
+  await s.render().reviewItems();
+  s.api.addTrackedPackageToCart = async (r, session) => {
+    s.calls.push([r.review_proof, session]);
     s.cart = null;
     throw Error();
   };
@@ -596,18 +639,22 @@ test('uncertain imports refresh Cart, block retry if unavailable and never confi
   assert.equal(s.cartReads, 3);
   assert.equal(v.plan.supplies_state, 'pending');
   await v.importItems();
-  assert.deepEqual(s.calls, [[7, 3, 4]]);
+  assert.deepEqual(s.calls, [['proof-1', 4]]);
 });
 test('changed cart revision requires another explicit top-up action and result keeps the reviewed list', async () => {
   const s = screen();
   (await s.start()).enter('supplies');
   await tick();
-  s.cart = { cart_revision: 'r2', items: [] };
-  await s.render().importItems();
+  s.cart = { ...s.cart, cart_revision: 'r2' };
+  await s.render().reviewItems();
+  assert.equal(s.calls.length, 0);
+  assert.equal(s.reviews.length, 0);
+  await s.render().reviewItems();
+  assert.deepEqual(s.reviews, [[7, 3, 'r2', 4]]);
   assert.equal(s.calls.length, 0);
   await s.render().importItems();
   assert.equal(s.render().result.response.total_units_shortfall, 12);
-  assert.deepEqual(s.calls, [[7, 3, 4]]);
+  assert.deepEqual(s.calls, [['proof-1', 4]]);
 });
 test('stop tracking preflights the exact plan and refuses deletion after an intervening version change', async () => {
   const s = screen();
@@ -616,7 +663,7 @@ test('stop tracking preflights the exact plan and refuses deletion after an inte
   await m.remove();
   assert.deepEqual(s.calls, []);
   await s.render().remove();
-  assert.deepEqual(s.calls, [[7, 4]]);
+  assert.deepEqual(s.calls, [[7, 4, 4]]);
 });
 
 test('a reloaded package preserves deliberate line changes but takes remote edits to other quantities', () => {
@@ -762,6 +809,7 @@ test('returning from Cart to the import result refreshes current quantities with
   const s = screen();
   (await s.start()).enter('supplies');
   await tick();
+  await s.render().reviewItems();
   await s.render().importItems();
   assert.equal(s.render().page, 'result');
   s.blur();
@@ -783,62 +831,91 @@ test('saved shop comparison uses exact product identity and recognizes changed n
   assert.equal(model.adjust(saved, 1).shop_name, saved.shop_name);
 });
 
+async function supplies(s) {
+  (await s.start()).enter('supplies');
+  await tick();
+  return s.render();
+}
+function rejectImport(s, code) {
+  const accept = s.api.addTrackedPackageToCart;
+  s.api.addTrackedPackageToCart = async (r, session) => {
+    s.calls.push([r.review_proof, session]);
+    throw { response: { status: 409, data: { code } } };
+  };
+  return () => (s.api.addTrackedPackageToCart = accept);
+}
 test('changed shop requires review and a fresh action bound to the same live association', async () => {
   const s = screen();
   s.change(
     plan({ planned_items: lines.map((i) => ({ ...i, shop_name: 'Original', shop_city: 'Damak' })) }),
   );
-  let shop = 88;
-  s.product = (id) => ({ id, shop, name_en: 'Flowers', shop_name: 'New', shop_city: 'Itahari' });
-  s.cart.items = [1, 2].map((product) => ({
-    product,
-    product_detail: { id: product, shop: 77, shop_name: 'Original', shop_city: 'Damak' },
-  }));
-  (await s.start()).enter('supplies');
-  await tick();
-  const view = s.render();
-  await Promise.all([view.importItems(), view.importItems()]);
+  const review = s.api.reviewTrackedPackage;
+  s.api.reviewTrackedPackage = async (...args) => {
+    const r = await review(...args);
+    Object.assign(r.lines[2], {
+      shop_id: 87 + s.reviews.length,
+      shop_name: 'New',
+      shop_city: 'Itahari',
+    });
+    return r;
+  };
+  const view = await supplies(s);
+  await Promise.all([view.reviewItems(), view.reviewItems()]);
   assert.equal(s.calls.length, 0);
-  assert.equal(s.render().shopReview.details.length, 1);
-  assert.match(s.render().shopReview.details[0], /Flowers.*Original.*New.*Itahari/s);
-  shop++;
+  assert.equal(s.render().shopReview.lines.length, 3);
+  assert.equal(s.render().shopReview.lines[2].shop_id, 88);
+  const restore = rejectImport(s, 'merchant_changed');
   await s.render().importItems();
-  assert.equal(s.calls.length, 0);
-  await s.render().importItems();
-  assert.deepEqual(s.calls, [[7, 3, 4]]);
+  assert.equal(s.render().message, 'merchantChanged');
   assert.equal(s.render().shopReview, undefined);
+  assert.equal(s.render().stale, false);
+  restore();
+  await s.render().reviewItems();
+  assert.equal(s.render().shopReview.lines[2].shop_id, 89);
+  assert.equal(s.render().merchantChanged, true);
+  await s.render().importItems();
+  assert.deepEqual(s.calls, [
+    ['proof-1', 4],
+    ['proof-2', 4],
+  ]);
+  assert.equal(s.render().page, 'result');
 });
 
 test('Nepali merchant reviews localize cities without treating equal translations as equal shop data', async () => {
   const s = screen();
   s.language = 'ne';
-  s.change(
-    plan({ planned_items: lines.map((i) => ({ ...i, shop_name: 'Original', shop_city: 'Damak' })) }),
-  );
+  const review = s.api.reviewTrackedPackage;
   let city = 'Itahari';
-  s.product = (id) => ({ id, shop: 11, name_en: 'Flowers', shop_name: 'New', shop_city: city });
-  (await s.start()).enter('supplies');
-  await tick();
-  await s.render().importItems();
-  const review = s.render().shopReview;
-  assert.match(review.details[0], /Original · दमक.*New · इटहरी/s);
+  s.api.reviewTrackedPackage = async (...args) => {
+    const r = await review(...args);
+    r.lines[0].shop_city = city;
+    return r;
+  };
+  await (await supplies(s)).reviewItems();
+  const first = s.render().shopReview;
+  assert.equal(marketplace.localizeCity(first.lines[0].shop_city, 'ne'), 'इटहरी');
   city = 'इटहरी';
+  rejectImport(s, 'offer_changed');
   await s.render().importItems();
-  assert.equal(s.calls.length, 0);
-  assert.notEqual(s.render().shopReview.key, review.key);
+  assert.equal(s.render().message, 'offerChanged');
+  await s.render().reviewItems();
+  assert.notEqual(s.render().shopReview.review_proof, first.review_proof);
+  assert.notEqual(s.render().shopReview.lines[0].shop_city, first.lines[0].shop_city);
+  assert.equal(s.calls.length, 1);
 });
 
-test('merchant lookup failure and an expired session cannot import, missing products still reach B1 shortage reporting', async () => {
+test('review failure and expired session block import, missing lines remain eligible for shortage reporting', async () => {
   for (const status of [404, 503, 200]) {
     const s = screen();
-    s.change(plan({ planned_items: lines.map((i) => ({ ...i, shop_name: 'A' })) }));
-    s.product = (id) => {
-      if (status !== 200) throw { response: { status } };
-      s.expire();
-      return { id, shop_name: 'A' };
+    const review = s.api.reviewTrackedPackage;
+    s.api.reviewTrackedPackage = async (...args) => {
+      if (status === 503) throw { response: { status } };
+      const r = await review(...args);
+      if (status === 200) s.expire();
+      else r.lines[2] = { ...r.lines[2], available: false, shop_id: undefined };
+      return r;
     };
-    (await s.start()).enter('supplies');
-    await tick();
+    await (await supplies(s)).reviewItems();
     await s.render().importItems();
     assert.equal(s.calls.length, status === 404 ? 1 : 0);
     if (status === 503) assert.equal(s.render().message, 'shopCheckFailed');
@@ -890,7 +967,7 @@ test('production booking route retains its internal name and has customer titles
   }
 });
 
-test('saved rows keep full content and accessible plan identity, using IDs only to resolve identical labels', () => {
+test('saved rows keep full content and accessible plan identity, using ordinals only to resolve identical labels', () => {
   const { jsx, jsxs } = require('react/jsx-runtime');
   const source = readFileSync(path.join(__dirname, '../src/components/planner/Entries.tsx'), 'utf8');
   const { outputText } = ts.transpileModule(source, {
@@ -934,7 +1011,7 @@ test('saved rows keep full content and accessible plan identity, using IDs only 
     exports.SavedRow({ plan: p, rows: [p, { ...p, id: 8, ...other }], open: (id) => opened.push(id) })
       .props;
   const different = row({ notes: 'Morning' });
-  const fallback = t.preparation.planId.replace('{id}', String(p.id));
+  const fallback = t.preparation.planId.replace('{id}', '1');
   assert.ok(!different.accessibilityLabel.includes(fallback));
   assert.equal(different.accessibilityRole, 'button');
   for (const value of [p.title_en, p.notes, p.target_date_ad, t.preparation.target, '1/4', '25%'])
@@ -945,25 +1022,283 @@ test('saved rows keep full content and accessible plan identity, using IDs only 
 });
 
 test('confirmation expires when a reviewed shop reverts or disappears before import', async () => {
-  for (const reverted of [true, false]) {
+  for (const code of ['merchant_changed', 'offer_changed']) {
     const s = screen();
-    s.change(plan({ planned_items: lines.map((i) => ({ ...i, shop_name: 'Saved shop' })) }));
-    s.product = (id) => ({ id, shop: 2, shop_name: 'New shop', name_en: lines[id - 1].name });
-    (await s.start()).enter('supplies');
-    await tick();
-    await s.render().importItems();
-    const review = s.render();
-    assert.equal(review.shopReview.details.length, 3);
-    s.product = (id) => {
-      if (!reverted) throw { response: { status: 404 } };
-      return { id, shop: 1, shop_name: 'Saved shop' };
-    };
-    await review.importItems();
-    await review.importItems();
-    assert.equal(s.calls.length, 0);
-    assert.equal(s.render().message, 'reviewExpired');
+    await (await supplies(s)).reviewItems();
+    const page = s.render();
+    const restore = rejectImport(s, code);
+    await page.importItems();
+    await page.importItems();
+    assert.equal(s.calls.length, 1);
     assert.equal(s.render().shopReview, undefined);
+    assert.equal(s.render().result, undefined);
+    restore();
+    await s.render().reviewItems();
     await s.render().importItems();
+    assert.deepEqual(s.calls, [
+      ['proof-1', 4],
+      ['proof-2', 4],
+    ]);
+  }
+});
+test('legacy display data never authorizes import, and cancel, blur and repeated taps retire review actions', async () => {
+  const s = screen();
+  await (await supplies(s)).reviewItems();
+  const first = s.render();
+  assert.equal(first.page, 'cartReview');
+  first.go('supplies');
+  await first.importItems();
+  assert.equal(s.calls.length, 0);
+  await s.render().reviewItems();
+  const second = s.render();
+  s.blur();
+  s.resume();
+  await tick();
+  await second.importItems();
+  assert.equal(s.calls.length, 0);
+  await s.render().reviewItems();
+  const third = s.render();
+  await Promise.all([third.importItems(), third.importItems()]);
+  assert.deepEqual(s.calls, [['proof-3', 4]]);
+});
+
+test('review response must cover each saved product, current quantities, version and Cart exactly', async () => {
+  const s = screen();
+  const valid = await s.api.reviewTrackedPackage(7, 3, 'r1', 4);
+  const [one, two, three] = valid.lines;
+  for (const changes of [
+    { cart_revision: 'other' },
+    { readiness_version: 4 },
+    { tracked_celebration_id: 1 },
+    { review_proof: '' },
+    { lines: [one, one, two] },
+    { lines: [one, two] },
+    { lines: [{ ...one, previous_quantity: 4, added_quantity: 6 }, two, three] },
+    { lines: [{ ...one, added_quantity: 9 }, two, three] },
+    { lines: [{ ...one, shop_id: undefined }, two, three] },
+    { lines: [{ ...one, merchant_reference: undefined }, two, three] },
+    { lines: [{ ...one, available: false }, two, three] },
+  ])
+    assert.throws(() => model.checkedReview(plan(), s.cart, { ...valid, ...changes }));
+});
+
+test('pending and unreadable purchase journals block review or last-moment import without blocking preparation', async () => {
+  for (const timing of ['before', 'during']) {
+    for (const unreadable of [false, true]) {
+      const s = screen();
+      const page = await supplies(s);
+      if (timing === 'during') await page.reviewItems();
+      s.journal = async (id, valid) => {
+        assert.equal(id, 5);
+        assert.equal(valid(), true);
+        if (unreadable) throw Error();
+        return { pending: { key: 'open' } };
+      };
+      if (timing === 'during') await s.render().importItems();
+      else await page.reviewItems();
+      const blocked = s.render();
+      assert.equal(blocked.message, 'pendingPurchase');
+      assert.equal(blocked.shopReview, undefined);
+      assert.equal(blocked.page, 'supplies');
+      assert.equal(s.calls.length, 0);
+      await blocked.patch({ supplies_state: 'ready' }, 'supplies');
+      assert.equal(s.render().plan.supplies_state, 'ready');
+      s.journal = async () => ({ pending: null, walletKeys: ['previous'] });
+      s.blur();
+      s.render();
+      s.resume();
+      await tick();
+      await s.render().reviewItems();
+      assert.equal(s.render().page, 'cartReview');
+      assert.equal(s.render().purchaseBlocked, false);
+    }
+  }
+});
+
+test('non-plan conflicts retain the current plan version, refresh Cart and require a new review', async () => {
+  for (const [code, message] of [
+    ['cart_changed', 'cartChanged'],
+    ['quantity_changed', 'quantityChanged'],
+    ['review_invalid', 'reviewExpired'],
+    ['review_expired', 'reviewExpired'],
+  ]) {
+    const s = screen();
+    await (await supplies(s)).reviewItems();
+    const restore = rejectImport(s, code);
+    await s.render().importItems();
+    const page = s.render();
+    assert.equal(page.message, message);
+    assert.equal(page.plan.readiness_version, 3);
+    assert.equal(page.stale, false);
+    assert.equal(page.shopReview, undefined);
+    assert.equal(s.cartReads, 3);
+    restore();
+    await page.importItems();
+    assert.equal(s.calls.length, 1);
+    await s.render().reviewItems();
+    await s.render().importItems();
+    assert.equal(s.render().result.response.total_units_added, 17);
+  }
+});
+
+test('zero-add outcome does not reuse its proof, a restock needs a fresh deliberate review', async () => {
+  const s = screen();
+  const review = s.api.reviewTrackedPackage;
+  const submit = s.api.addTrackedPackageToCart;
+  s.api.reviewTrackedPackage = async (...args) => {
+    const r = await review(...args);
+    return { ...r, lines: r.lines.map((l) => ({ ...l, added_quantity: 0, covered_quantity: 0 })) };
+  };
+  s.api.addTrackedPackageToCart = async (r) => {
+    s.calls.push(r.review_proof);
+    return { ...outcome([0, 0, 0], [3, 2, 0], [0, 0, 0]), cart: s.cart };
+  };
+  await (await supplies(s)).reviewItems();
+  const old = s.render();
+  await old.importItems();
+  assert.equal(s.render().result.response.outcome, 'none_added');
+  s.api.reviewTrackedPackage = review;
+  s.api.addTrackedPackageToCart = submit;
+  await old.importItems();
+  assert.deepEqual(s.calls, ['proof-1']);
+  s.render().enter('supplies');
+  await tick();
+  await s.render().reviewItems();
+  assert.equal(s.calls.length, 1);
+  await s.render().importItems();
+  assert.equal(s.render().result.response.total_units_added, 17);
+  assert.deepEqual(s.calls[1], ['proof-2', 4]);
+});
+
+test('lost import response requires a fresh review after Cart reconciliation', async () => {
+  const s = screen();
+  await (await supplies(s)).reviewItems();
+  s.api.addTrackedPackageToCart = async (r) => {
+    s.calls.push(r.review_proof);
+    s.cart = { ...s.cart, cart_revision: 'updated' };
+    throw Error();
+  };
+  await s.render().importItems();
+  assert.equal(s.render().cart.cart_revision, 'updated');
+  assert.equal(s.render().unknown, true);
+  assert.equal(s.render().shopReview, undefined);
+  await s.render().importItems();
+  await s.render().reviewItems();
+  assert.deepEqual(s.calls, ['proof-1']);
+  assert.deepEqual(s.reviews[1], [7, 3, 'updated', 4]);
+});
+
+test('a delete conflict after preflight preserves local edits and requires fresh confirmation', async () => {
+  const s = screen();
+  const page = await s.start();
+  page.go('edit');
+  page.update({ notes: 'my draft' });
+  const remove = s.api.deleteTrackedCelebration;
+  s.api.deleteTrackedCelebration = async (...args) => {
+    s.calls.push(args);
+    s.change(plan({ readiness_version: 4, guest_count: 22, notes: 'from tablet' }));
+    throw { response: { status: 409, data: { code: 'readiness_version_changed' } } };
+  };
+  const old = s.render();
+  await old.remove();
+  const conflict = s.render();
+  assert.equal(conflict.page, 'conflict');
+  assert.equal(conflict.plan.notes, 'from tablet');
+  assert.equal(conflict.draft.notes, 'my draft');
+  assert.equal(conflict.draft.guest_count, '22');
+  assert.equal(conflict.removed, false);
+  s.api.deleteTrackedCelebration = remove;
+  await old.remove();
+  assert.deepEqual(s.calls, [[7, 3, 4]]);
+  conflict.go('edit');
+  await s.render().remove();
+  assert.equal(s.render().removed, true);
+  assert.deepEqual(s.calls[1], [7, 4, 4]);
+});
+
+test('a missing delete route is distinct from an unavailable saved plan, without destructive fallback', async () => {
+  for (const gone of [false, true]) {
+    const s = screen();
+    const page = await s.start();
+    page.go('edit');
+    page.update({ notes: 'draft' });
+    s.api.deleteTrackedCelebration = async (...args) => {
+      s.calls.push(args);
+      if (gone)
+        s.api.fetchTrackedCelebrationDetail = async () => {
+          throw { response: { status: 404 } };
+        };
+      throw { response: { status: 404 } };
+    };
+    await s.render().remove();
+    assert.equal(s.render().unavailable, gone);
+    assert.equal(s.render().draft.notes, 'draft');
+    assert.equal(s.render().removed, false);
     assert.deepEqual(s.calls, [[7, 3, 4]]);
+  }
+});
+
+test('duplicate Save taps and an uncertain custom or ritual create reconcile to an explicit choice', async () => {
+  for (const ritual of [false, true]) {
+    const s = screen(ritual ? { ritualId: 6 } : { custom: true });
+    const initial = await s.start();
+    initial.preview.setName('House');
+    initial.preview.setDate('2026-12-24');
+    initial.preview.setLead('excluded');
+    const saved = plan({
+      festival: null,
+      life_ritual: ritual ? 6 : null,
+      custom_title: 'House',
+      target_date_ad: '2026-12-24',
+    });
+    s.api.createTrackedCelebration = async (body) => {
+      s.calls.push(body);
+      s.list = [saved];
+      throw Error();
+    };
+    const current = s.render();
+    await Promise.all([current.preview.save(), current.preview.save()]);
+    assert.equal(s.calls.length, 1);
+    assert.equal(s.render().creationUnknown, true);
+    assert.equal(s.render().preview.iso, saved.target_date_ad);
+    assert.equal(s.render().preview.lead, 'excluded');
+    assert.equal(s.render().duplicates[0].id, saved.id);
+    await s.render().preview.save();
+    assert.equal(s.calls.length, 1);
+    s.render().open(saved.id);
+    assert.deepEqual(s.navigate, [['CelebrationPlanner', { trackedId: saved.id }]]);
+    s.api.createTrackedCelebration = async (body) => {
+      s.calls.push(body);
+      return { ...saved, id: 8 };
+    };
+    s.api.fetchTrackedCelebrationDetail = async () => ({ ...saved, id: 8 });
+    await s.render().createSeparate();
+    assert.equal(s.calls.length, 2);
+    assert.equal(s.render().plan.id, 8);
+  }
+});
+
+test('uncertain creation with a failed refresh keeps draft and requires explicit retry even if no match appears', async () => {
+  for (const params of [{ festivalId: 9 }, { custom: true }]) {
+    const s = screen(params);
+    const m = await s.start();
+    m.preview.setName('House');
+    m.preview.setDate('2026-11-08');
+    const save = s.api.createTrackedCelebration;
+    s.api.createTrackedCelebration = async (body) => {
+      s.calls.push(body);
+      s.list = null;
+      throw Error();
+    };
+    await s.render().preview.save();
+    assert.equal(s.render().stale, true);
+    s.list = [];
+    s.api.createTrackedCelebration = save;
+    await s.render().refresh();
+    assert.deepEqual(s.render().duplicates, []);
+    await s.render().preview.save();
+    assert.equal(s.calls.length, 1);
+    await s.render().createSeparate();
+    assert.equal(s.calls.length, 2);
   }
 });
